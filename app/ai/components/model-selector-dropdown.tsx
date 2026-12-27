@@ -15,7 +15,6 @@ import {
 } from '@/components/ai-elements/model-selector'
 import { Button } from '@/components/ui/button'
 import { CheckIcon } from 'lucide-react'
-import type { GatewayLanguageModelEntry } from '@ai-sdk/gateway'
 import { useState } from 'react'
 import { useInputStore } from '@/app/ai/store/input-store'
 
@@ -24,7 +23,7 @@ interface ModelSelectorDropdownProps {
   placeholder?: string
 }
 
-export const ModelSelectorDropdown = ({ className, placeholder = '选择模型' }: ModelSelectorDropdownProps) => {
+export const ModelSelectorDropdown = ({ placeholder = '选择模型' }: ModelSelectorDropdownProps) => {
   const [open, setOpen] = useState(false)
 
   const selectedModel = useInputStore((state) => state.selectedModel)
@@ -40,17 +39,14 @@ export const ModelSelectorDropdown = ({ className, placeholder = '选择模型' 
   const selectedModelName = selectedModelData?.name || placeholder
   const selectedModelProvider = selectedModelData?.specification?.provider || ''
 
-  const groupedModels = models.reduce(
-    (acc, modelItem) => {
-      const brand = modelItem.specification?.provider || 'other'
-      if (!acc[brand]) {
-        acc[brand] = []
-      }
-      acc[brand].push(modelItem)
-      return acc
-    },
-    {} as Record<string, GatewayLanguageModelEntry[]>
-  )
+  const groupedModels = models.reduce<Record<string, typeof models>>((acc, modelItem) => {
+    const brand = modelItem.specification?.provider || 'other'
+    if (!acc[brand]) {
+      acc[brand] = []
+    }
+    acc[brand].push(modelItem)
+    return acc
+  }, {})
 
   return (
     <ModelSelector open={open} onOpenChange={setOpen}>
@@ -76,9 +72,9 @@ export const ModelSelectorDropdown = ({ className, placeholder = '选择模型' 
                     <ModelSelectorLogo provider={modelItem.specification.provider} />
                   )}
                   <ModelSelectorName>{modelItem.name}</ModelSelectorName>
-                  {(modelItem.specification as any)?.apiProvider && (
+                  {modelItem.specification?.apiProvider && (
                     <ModelSelectorLogoGroup>
-                      <ModelSelectorLogo provider={(modelItem.specification as any).apiProvider} />
+                      <ModelSelectorLogo provider={modelItem.specification.apiProvider} />
                     </ModelSelectorLogoGroup>
                   )}
                   {selectedModel === modelItem.id ? (

@@ -2,12 +2,10 @@ import { useConversationStore } from '../store/conversation-store'
 import { useUIStore } from '../store/ui-store'
 import { getAiMessages } from '@/app/actions'
 import { generateAiConversationTitle } from '@/app/actions'
-import { UseMessageOperationsReturn, ApiResponse } from '@/types/ai'
-import { AiMessage } from '@/generated/prisma/client'
+import type { UseMessageOperationsReturn, ApiResponse, AiMessage } from '@/types/ai'
 import { UIMessage } from 'ai'
 
 export function useMessageOperations(): UseMessageOperationsReturn {
-  const setAiFirstMsg = useConversationStore((state) => state.setAiFirstMsg)
   const updateConversationList = useConversationStore((state) => state.updateConversationList)
   const setMessagesLoading = useUIStore((state) => state.setMessagesLoading)
 
@@ -55,7 +53,6 @@ export function useMessageOperations(): UseMessageOperationsReturn {
   return {
     fetchMessages,
     generateConversationTitle,
-    processMessages,
-    setAiFirstMsg
+    processMessages
   }
 }

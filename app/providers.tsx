@@ -4,7 +4,7 @@ import '@/lib/date'
 import { ThemeProvider, useTheme } from 'next-themes'
 import { Toaster } from '@/components/ui/sonner'
 import { ClerkProvider } from '@clerk/nextjs'
-import { dark } from '@clerk/themes'
+import { dark } from '@clerk/ui/themes'
 
 function ClerkWithThemeProvider({ children }: { children: React.ReactNode }) {
   const { resolvedTheme } = useTheme()
@@ -12,7 +12,7 @@ function ClerkWithThemeProvider({ children }: { children: React.ReactNode }) {
   return (
     <ClerkProvider
       appearance={{
-        baseTheme: resolvedTheme === 'dark' ? dark : undefined
+        theme: resolvedTheme === 'dark' ? dark : undefined
       }}
     >
       {children}

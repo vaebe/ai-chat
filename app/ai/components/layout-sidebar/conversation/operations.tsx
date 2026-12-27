@@ -1,5 +1,5 @@
 import React, { useState } from 'react'
-import { AiConversation } from '@/generated/prisma/client'
+import type { AiConversation } from '@/types/ai'
 import { useOperations } from './use-operations'
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from '@/components/ui/dropdown-menu'
 import { Icon } from '@iconify/react'

@@ -1,5 +1,5 @@
-import React, { useState, useEffect } from 'react'
-import { AiConversation } from '@/generated/prisma/client'
+import { useState, useEffect } from 'react'
+import type { AiConversation } from '@/types/ai'
 import { useOperations } from './use-operations'
 import { ConversationOperations } from './operations'
 
@@ -10,23 +10,13 @@ interface ConversationItemProps {
 
 export const ConversationItem = ({ item, isActive }: ConversationItemProps) => {
   const { switchConversation } = useOperations()
-  const [isMenuOpen, setIsMenuOpen] = useState(false)
-  const [shouldShowOperations, setShouldShowOperations] = useState(false)
+  const [menuState, setMenuState] = useState<'closed' | 'open' | 'closing'>('closed')
 
   useEffect(() => {
-    if (isMenuOpen) {
-      setShouldShowOperations(true)
-    } else {
-      const timer = setTimeout(() => {
-        setShouldShowOperations(false)
-      }, 100)
-      return () => clearTimeout(timer)
-    }
-  }, [isMenuOpen])
-
-  const handleMenuOpenChange = (open: boolean) => {
-    setIsMenuOpen(open)
-  }
+    if (menuState !== 'closing') return
+    const timer = setTimeout(() => setMenuState('closed'), 100)
+    return () => clearTimeout(timer)
+  }, [menuState])
 
   return (
     <div
@@ -38,8 +28,8 @@ export const ConversationItem = ({ item, isActive }: ConversationItemProps) => {
       </p>
       <ConversationOperations
         conversation={item}
-        className={shouldShowOperations ? 'block' : 'hidden group-hover:block'}
-        onMenuOpenChange={handleMenuOpenChange}
+        className={menuState === 'closed' ? 'hidden group-hover:block' : 'block'}
+        onMenuOpenChange={(open) => setMenuState(open ? 'open' : 'closing')}
       />
     </div>
   )

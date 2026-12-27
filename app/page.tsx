@@ -4,17 +4,14 @@ import Link from 'next/link'
 import Image from 'next/image'
 import { Button } from '@/components/ui/button'
 import { MessageSquare, Zap, Search, ArrowRight, Sparkles } from 'lucide-react'
-import { ThemeSwitch } from '@/components/theme-switch'
-import { useTheme } from 'next-themes'
+import { ThemeSwitch, useHydratedTheme } from '@/components/theme-switch'
 import { useEffect, useState } from 'react'
 
 function HomeHeader() {
-  const { theme } = useTheme()
-  const [mounted, setMounted] = useState(false)
+  const themeSettings = useHydratedTheme()
   const [scrolled, setScrolled] = useState(false)
 
   useEffect(() => {
-    setMounted(true)
     const handleScroll = () => {
       setScrolled(window.scrollY > 20)
     }
@@ -22,7 +19,7 @@ function HomeHeader() {
     return () => window.removeEventListener('scroll', handleScroll)
   }, [])
 
-  if (!mounted) {
+  if (!themeSettings) {
     return (
       <header className="fixed top-4 left-4 right-4 z-50 mx-auto max-w-6xl">
         <div className="h-14 rounded-2xl bg-white/80 dark:bg-slate-900/80 backdrop-blur-xl" />
@@ -45,7 +42,7 @@ function HomeHeader() {
       >
         <div className="flex items-center gap-2 pl-2">
           <Image
-            src={theme === 'dark' ? '/logo/light.svg' : '/logo/dark.svg'}
+            src={themeSettings.theme === 'dark' ? '/logo/light.svg' : '/logo/dark.svg'}
             alt="AI Chat Logo"
             width={32}
             height={32}
@@ -152,14 +149,9 @@ function HeroSection() {
 }
 
 function PreviewSection() {
-  const { theme } = useTheme()
-  const [mounted, setMounted] = useState(false)
+  const themeSettings = useHydratedTheme()
 
-  useEffect(() => {
-    setMounted(true)
-  }, [])
-
-  if (!mounted) {
+  if (!themeSettings) {
     return null
   }
 
@@ -176,7 +168,7 @@ function PreviewSection() {
         <div className="relative max-w-4xl mx-auto">
           <div className="rounded-2xl overflow-hidden shadow-2xl shadow-orange-500/10 dark:shadow-slate-900/50 border border-orange-100 dark:border-slate-800">
             <Image
-              src={theme === 'dark' ? '/img/chat-dark.png' : '/img/chat-light.png'}
+              src={themeSettings.theme === 'dark' ? '/img/chat-dark.png' : '/img/chat-light.png'}
               alt="AI Chat Interface Preview"
               width={1200}
               height={800}
@@ -300,7 +292,7 @@ function Footer() {
               rel="noopener noreferrer"
               className="text-slate-600 dark:text-slate-400 hover:text-orange-600 dark:hover:text-orange-400 transition-colors cursor-pointer"
             >
-              <img height="28" width="28" src="https://cdn.simpleicons.org/github" />
+              <Image height={28} width={28} src="https://cdn.simpleicons.org/github" alt="GitHub" unoptimized />
             </Link>
           </div>
         </div>

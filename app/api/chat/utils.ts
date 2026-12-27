@@ -1,5 +1,5 @@
 import { getAiMessages } from '@/lib/ai-message'
-import { createTextStreamResponse, generateId, UIMessage } from 'ai'
+import { createUIMessageStream, createUIMessageStreamResponse, type UIMessage } from 'ai'
 import { z } from 'zod'
 
 export const ChatRequestSchema = z.object({
@@ -22,13 +22,6 @@ export const ChatRequestSchema = z.object({
     .optional()
 })
 
-interface CreateSystemPromptProps {
-  toolsDescription: string
-  enabledTools: string[]
-  timestamp: number
-  date: string
-}
-
 // 获取对话历史数据
 export async function loadChatHistory(id: string) {
   const { code, data, msg } = await getAiMessages(id)
@@ -49,36 +42,20 @@ export async function loadChatHistory(id: string) {
   return { code, data: list, msg }
 }
 
-// 返回自定义 错误消息 sse 流
+// 错误提示也作为普通文本消息展示。
 export function createErrorStreamResponse(msg: string) {
-  const textStream = new ReadableStream<string>({
-    start(controller) {
-      const messageId = generateId()
+  const stream = createUIMessageStream({
+    execute({ writer }) {
       const textId = 'txt-0'
-
-      const events = [
-        { type: 'start', messageId },
-        { type: 'start-step' },
-        { type: 'text-start', id: textId },
-        { type: 'text-delta', id: textId, delta: msg },
-        { type: 'text-end', id: textId },
-        { type: 'finish-step' },
-        { type: 'finish', finishReason: 'stop' }
-      ]
-
-      events.forEach((event) => {
-        controller.enqueue(`data: ${JSON.stringify(event)}\n\n`)
-      })
-
-      controller.enqueue(`data: [DONE]\n\n`)
-      controller.close()
+      writer.write({ type: 'start' })
+      writer.write({ type: 'start-step' })
+      writer.write({ type: 'text-start', id: textId })
+      writer.write({ type: 'text-delta', id: textId, delta: msg })
+      writer.write({ type: 'text-end', id: textId })
+      writer.write({ type: 'finish-step' })
+      writer.write({ type: 'finish', finishReason: 'stop' })
     }
   })
 
-  return createTextStreamResponse({
-    textStream,
-    headers: {
-      'Content-Type': 'text/event-stream'
-    }
-  })
+  return createUIMessageStreamResponse({ stream })
 }

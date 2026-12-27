@@ -4,13 +4,12 @@ import { CopyIcon } from 'lucide-react'
 import { Conversation, ConversationContent, ConversationScrollButton } from '@/components/ai-elements/conversation'
 import { Message, MessageContent, MessageResponse } from '@/components/ai-elements/message'
 import { Fragment } from 'react'
-import { ChatStatus, TextUIPart, UIMessage } from 'ai'
+import { ChatStatus, getToolName, isToolUIPart, TextUIPart, UIMessage } from 'ai'
 import { Loader } from '@/components/ai-elements/loader'
 import { Actions, Action } from '@/components/ai-elements/actions'
 import { Loading } from '@/components/ui/loading'
 import { Tool, ToolContent, ToolHeader, ToolInput, getStatusBadge } from '@/components/ai-elements/tool'
 import { Source, Sources, SourcesContent, SourcesTrigger } from '@/components/ai-elements/sources'
-import { ExaSearchResult } from '@exalabs/ai-sdk'
 import { toast } from 'sonner'
 
 function handleCopy(part: TextUIPart) {
@@ -120,28 +119,31 @@ interface ToolsInfoProps {
 }
 
 const WebSearchInfo = ({ message }: ToolsInfoProps) => {
-  const parts = message.parts.filter((item) => item.type === 'tool-web_search') as Array<{
-    output: ExaSearchResult[]
-  }>
+  const sources = new Map<string, string>()
+  for (const part of message.parts) {
+    if (!isToolUIPart(part) || !['web_search', 'web_fetch'].includes(getToolName(part))) continue
 
-  const results: ExaSearchResult[] = []
-
-  parts.forEach((part) => {
-    if (part?.output && Array.isArray(part.output)) {
-      results.push(...(part.output as ExaSearchResult[]))
+    // 历史搜索消息可能直接存储了结果数组。
+    const { output } = part
+    const results = output && typeof output === 'object' && 'results' in output ? output.results : output
+    if (!Array.isArray(results)) continue
+    for (const result of results) {
+      if (result?.error || typeof result?.url !== 'string' || !/^https?:\/\//i.test(result.url)) continue
+      const title = typeof result.title === 'string' && result.title.trim()
+      sources.set(result.url, title || sources.get(result.url) || result.url)
     }
-  })
+  }
 
-  if (results.length === 0) {
+  if (sources.size === 0) {
     return null
   }
 
   return (
     <Sources>
-      <SourcesTrigger count={results.length} />
+      <SourcesTrigger count={sources.size} />
       <SourcesContent>
-        {results.map((item, index) => (
-          <Source href={item.url} title={item.title ?? ''} key={item.url + index} />
+        {Array.from(sources, ([url, title]) => (
+          <Source href={url} title={title} key={url} />
         ))}
       </SourcesContent>
     </Sources>

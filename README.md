@@ -1,11 +1,11 @@
 # ai-chat
 
 ![Next.js](https://img.shields.io/badge/Next.js-16-black?style=flat-square&logo=next.js)
-![TypeScript](https://img.shields.io/badge/TypeScript-5.7-blue?style=flat-square&logo=typescript)
-![React](https://img.shields.io/badge/React-19.2-blue?style=flat-square&logo=react)
+![TypeScript](https://img.shields.io/badge/TypeScript-7.1-blue?style=flat-square&logo=typescript)
+![React](https://img.shields.io/badge/React-19.3-blue?style=flat-square&logo=react)
 ![License](https://img.shields.io/badge/license-MIT-green?style=flat-square)
 
-**ai-chat** 是一个功能完整的现代化 AI 聊天应用程序，采用 Next.js 16、React 19、TypeScript 5.7 和最新的 AI 技术构建。它提供了流畅的对话界面，支持实时流式响应、网络搜索、GitHub 集成等高级功能。
+**ai-chat** 使用 Next.js 16、React 19、TypeScript 7 和 AI SDK 7 构建，支持流式对话、网络搜索、网页抓取和 GitHub 集成。
 
 ## ✨ 主要特性
 
@@ -17,7 +17,7 @@
 
 ### 🛠️ 高级工具集成
 
-- **网络搜索** - 集成 Exa API，实现实时网络搜索能力
+- **联网工具** - 打开联网开关后，模型可以调用 Keenable 搜索公开网页或读取指定链接，回答中可查看来源
 - **GitHub 集成** - 通过 MCP (Model Context Protocol) 实现 GitHub 仓库搜索和代码分析
 - **动态工具系统** - 灵活的工具管理系统，支持自动工具选择和使用
 
@@ -61,27 +61,27 @@
 | 类别         | 技术                       |
 | ------------ | -------------------------- |
 | **前端框架** | Next.js 16 (App Router)    |
-| **UI 框架**  | React 19.2                 |
-| **编程语言** | TypeScript 5.7             |
+| **UI 框架**  | React 19.3                 |
+| **编程语言** | TypeScript 7.1             |
 | **样式方案** | Tailwind CSS 4 + shadcn/ui |
 | **状态管理** | Zustand                    |
-| **AI SDK**   | Vercel AI SDK              |
-| **用户认证** | Clerk                      |
-| **数据库**   | PostgreSQL + Prisma ORM    |
+| **AI SDK**   | Vercel AI SDK 7            |
+| **用户认证** | Clerk Next.js 7            |
+| **数据库**   | PostgreSQL + Prisma ORM 8  |
 | **部署平台** | Vercel                     |
 
 ## 📋 前置要求
 
 在开始之前，请确保您的开发环境满足以下要求：
 
-- **Node.js** >= 18.0.0
-- **pnpm** >= 9.0.0
-- **PostgreSQL** 数据库实例
+- **Node.js** 22.22.1 以上的 22.x、24.11 以上的 24.x 或 26 及以上
+- **pnpm** 12（本次验证使用 12.31.0）
+- **PostgreSQL** 数据库实例，项目按 PostgreSQL 15 的能力生成 Prisma 契约
 - 以下服务的账户：
   - [Clerk](https://clerk.com/) - 用户认证
   - [Vercel](https://vercel.com/) - 部署
   - [GitHub](https://github.com/) - MCP 集成
-  - [Exa API](https://exa.ai/) - 网络搜索
+  - [Keenable](https://docs.keenable.ai/api-reference/search) - 启用联网工具时需要
 
 ## 🎯 快速开始
 
@@ -95,7 +95,7 @@ cd ai-chat
 ### 2. 安装依赖
 
 ```bash
-pnpm install
+pnpm install --frozen-lockfile
 ```
 
 ### 3. 环境配置
@@ -124,6 +124,9 @@ AI_GATEWAY_API_KEY="your_ai_gateway_api_key"
 # DeepSeek AI 配置
 DEEPSEEK_API_KEY="your_deepseek_api_key"
 
+# Keenable 联网搜索和网页抓取，仅在服务端读取
+KEENABLE_API_KEY=""
+
 # Clerk 用户认证服务
 NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY="your_clerk_publishable_key"
 CLERK_SECRET_KEY="your_clerk_secret_key"
@@ -133,15 +136,15 @@ NEXT_PUBLIC_CLERK_SIGN_UP_FALLBACK_REDIRECT_URL=""
 NEXT_PUBLIC_CLERK_SIGN_IN_FALLBACK_REDIRECT_URL=""
 ```
 
-### 4. 数据库初始化
+### 4. 准备数据库
+
+项目包含 Prisma 8 生成的契约。修改 `prisma/schema.prisma` 后运行以下命令，更新 `prisma/contract.json` 和 `prisma/contract.d.ts`。这个步骤不连接数据库。
 
 ```bash
-# 生成 Prisma 客户端
-npx prisma generate
-
-# 运行数据库迁移
-npx prisma migrate dev
+pnpm db:generate
 ```
+
+首次部署请先按[数据库管理](#-数据库管理)区分已有数据库和空库。生成契约本身不会建表。
 
 ### 5. 启动开发服务器
 
@@ -153,16 +156,20 @@ pnpm run dev
 
 ## 📦 数据库管理
 
-```bash
-# 重置数据库（删除所有数据）
-npx prisma migrate reset
+**已有 Prisma 7 数据库**请先核对目标库和备份。按 [Prisma 官方迁移指南](https://www.prisma.io/docs/guides/upgrade-prisma-orm/postgresql)确认后，运行 `pnpm exec prisma db sign` 校验表结构并写入签名，再运行 `pnpm exec prisma migration plan --name init` 生成基线。对结构一致的旧库，预期只有基线，没有额外表变更。若出现差异，先检查计划。
 
-# 创建新的数据库迁移
-npx prisma migrate dev --name migration_name
+**全新空库**使用已审核的 Prisma 8 基线运行 `pnpm exec prisma db migrate`。若项目还没有基线，先在本地运行 `pnpm exec prisma migration plan --name init` 并审核建表计划。Prisma 8 使用根目录的 `migrations/`。旧目录 `prisma/migrations/` 仅保留历史。
 
-# 生成 Prisma Client 类型
-npx prisma generate
-```
+签名和执行迁移都会写数据库。安装、构建和测试脚本不会自动运行这些命令。
+
+## 联网工具
+
+在 `.env` 填入 `KEENABLE_API_KEY` 并重启服务。新对话和已有对话使用同一个联网开关。关闭时不会向模型提供以下两个工具。
+
+- [`web_search`](https://docs.keenable.ai/api-reference/search) 接收 `query`，最多返回 6 条结果，每条摘要最多 1000 个字符。
+- [`web_fetch`](https://docs.keenable.ai/api-reference/fetch-post) 接收 `urls`，一次读取 1 至 20 个公开网页，每页最多返回 8000 个字符。部分失败时仍保留成功页面。
+
+运行 `pnpm test:keenable` 使用模拟响应检查请求和异常处理，无需密钥。更多细节见[依赖升级记录](docs/features/dependency-upgrade/development.md)。
 
 ## 🎨 UI 组件管理
 
@@ -215,7 +222,7 @@ ai-chat/
 | `GITHUB_TOKEN`                                    | GitHub Personal Access Token | ✅   |
 | `AI_GATEWAY_API_KEY`                              | Vercel AI Gateway API 密钥   | ✅   |
 | `DEEPSEEK_API_KEY`                                | DeepSeek AI API 密钥         | ✅   |
-| `EXA_API_KEY`                                     | Exa Web Search API 密钥      | ✅   |
+| `KEENABLE_API_KEY`                                | Keenable 搜索和抓取密钥      | 联网时 |
 | `NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY`               | Clerk 前端密钥               | ✅   |
 | `CLERK_SECRET_KEY`                                | Clerk 后端密钥               | ✅   |
 | `NEXT_PUBLIC_CLERK_SIGN_UP_URL`                   | Clerk 注册页面 URL           | ✅   |

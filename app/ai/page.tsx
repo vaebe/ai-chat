@@ -1,60 +1,39 @@
 'use client'
 
 import { useRouter } from 'next/navigation'
+import { useState } from 'react'
+import { toast } from 'sonner'
 import { useConversationStore } from './store/conversation-store'
 import { useInputStore } from './store/input-store'
 import { StandaloneMessageInput } from './components/standalone-message-input'
 import { type PromptInputMessage } from '@/components/ai-elements/prompt-input'
 import { nanoid } from 'nanoid'
 import { createAiConversation } from '@/app/actions'
-import { getAiGatewayModels } from '@/lib/utils'
-import { useEffect } from 'react'
 
 export default function AIChatPage() {
-  const setAiFirstMsg = useConversationStore((state) => state.setAiFirstMsg)
-  const updateConversationList = useConversationStore((state) => state.updateConversationList)
-
-  const setModels = useInputStore((state) => state.setModels)
+  const startConversation = useConversationStore((state) => state.startConversation)
   const setInputText = useInputStore((state) => state.setInputText)
-
-  useEffect(() => {
-    getAiGatewayModels().then((models) => {
-      setModels(models)
-    })
-  }, [])
-
   const router = useRouter()
+  const [creating, setCreating] = useState(false)
 
-  const handleSubmit = (message: PromptInputMessage) => {
-    const hasText = Boolean(message.text)
-    const hasAttachments = Boolean(message.files?.length)
+  const handleSubmit = async (message: PromptInputMessage) => {
+    if (creating || (!message.text.trim() && !message.files.length)) return
 
-    if (!(hasText || hasAttachments)) {
-      return
+    setCreating(true)
+    try {
+      const { code, data } = await createAiConversation({ name: 'New Chat', uid: nanoid() })
+      if (code !== 0 || !data) throw new Error('创建对话失败')
+
+      startConversation(data, { ...message, text: message.text || 'Sent with attachments' })
+      setInputText('')
+      router.replace(`/ai/${data.id}`)
+    } catch (error) {
+      toast.error('创建对话失败，请重试')
+      // PromptInput 在提交失败时保留附件，方便直接重试。
+      throw error
+    } finally {
+      setCreating(false)
     }
-
-    const conversationId = nanoid()
-
-    createAiConversation({ name: 'New Chat', uid: conversationId })
-
-    setAiFirstMsg(message.text || 'Sent with attachments')
-    updateConversationList((list) => [
-      {
-        desc: '',
-        id: conversationId,
-        name: 'New Chat',
-        userId: '',
-        createdAt: new Date(),
-        updatedAt: new Date(),
-        deletedAt: null
-      },
-      ...list
-    ])
-
-    router.replace(`/ai/${conversationId}`)
-
-    // 清空输入框
-    setInputText('')
   }
 
   return (
@@ -63,7 +42,7 @@ export default function AIChatPage() {
         <div className="text-3xl font-bold mb-10 text-center">有什么可以帮忙的？</div>
 
         <div className="flex justify-center p-2 md:w-8/12 mx-auto">
-          <StandaloneMessageInput onSubmit={handleSubmit} className="w-full" />
+          <StandaloneMessageInput onSubmit={handleSubmit} creating={creating} className="w-full" />
         </div>
       </div>
     </div>

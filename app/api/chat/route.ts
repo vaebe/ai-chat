@@ -1,20 +1,22 @@
 import {
   convertToModelMessages,
   createIdGenerator,
+  createUIMessageStream,
+  createUIMessageStreamResponse,
   streamText,
   smoothStream,
-  stepCountIs,
+  isStepCount,
+  toUIMessageStream,
   wrapLanguageModel,
   extractReasoningMiddleware,
   consumeStream
 } from 'ai'
 import { auth } from '@clerk/nextjs/server'
-import { NextRequest } from 'next/server'
+import type { NextRequest } from 'next/server'
 import { ZodError } from 'zod'
-import { ChatRequestSchema } from './utils'
 import { createAiMessage } from '@/lib/ai-message'
 import { createTools } from './tools/tool-manager'
-import { loadChatHistory, createErrorStreamResponse } from './utils'
+import { ChatRequestSchema, loadChatHistory, createErrorStreamResponse } from './utils'
 import { gateway } from '@ai-sdk/gateway'
 import { createSystemPrompt } from './prompts'
 
@@ -34,11 +36,19 @@ export async function POST(req: NextRequest) {
     const { message, id: chatId, userTools, timestamp, date, model: modelName } = validatedData
 
     const chatHistoryRes = await loadChatHistory(chatId)
+    if (chatHistoryRes.code === 404) {
+      return new Response('对话不存在或已删除', { status: 404 })
+    }
     if (chatHistoryRes.code !== 0) {
       return createErrorStreamResponse(chatHistoryRes.msg || '加载聊天历史失败')
     }
 
-    createAiMessage({ message, chatId })
+    const saved = await createAiMessage({ message, chatId })
+    if (saved.code !== 0) {
+      return saved.code === 404
+        ? new Response('对话不存在或已删除', { status: 404 })
+        : new Response('消息未保存，请重试', { status: 500 })
+    }
 
     const model = wrapLanguageModel({
       model: gateway(modelName),
@@ -55,16 +65,18 @@ export async function POST(req: NextRequest) {
     })
 
     const messages = await convertToModelMessages([...chatHistoryRes.data, message])
+    const tools = toolManager.getAllTools()
 
     const result = streamText({
       model,
-      system: systemPrompt,
-      messages,
+      instructions: systemPrompt,
+      // 客户端和历史消息中的 system 文本只作为普通内容，系统指令由服务端提供。
+      messages: messages.map((item) => (item.role === 'system' ? { role: 'user', content: item.content } : item)),
       experimental_transform: smoothStream(),
-      tools: toolManager.getAllTools(),
+      tools,
       toolChoice: 'auto',
-      stopWhen: stepCountIs(10),
-      onStepFinish: (step) => {
+      stopWhen: isStepCount(10),
+      onStepEnd: (step) => {
         console.log('Step finished:', {
           toolCalls: step.toolCalls?.length || 0,
           toolResults: step.toolResults?.length || 0,
@@ -81,44 +93,56 @@ export async function POST(req: NextRequest) {
         }
         return {}
       },
-      onFinish: async (finishResult) => {
-        const { finishReason, usage, steps } = finishResult
-        console.log('Stream finished:', { finishReason, usage, steps: steps?.length || 1 })
+      onEnd: ({ finalStep, steps }) => {
+        console.log('Stream finished:', {
+          finishReason: finalStep.finishReason,
+          usage: finalStep.usage,
+          steps: steps.length
+        })
       }
     })
 
-    // 返回响应
-    return result.toUIMessageStreamResponse({
-      consumeSseStream: consumeStream,
-      sendReasoning: true,
-      sendSources: true,
-      generateMessageId: createIdGenerator({ prefix: 'msg', size: 16 }),
-      messageMetadata: ({ part }) => {
-        if (part.type === 'start') {
-          return {
-            createdAt: Date.now(),
-            model: modelName,
-            availableTools: toolManager?.getNames() || []
+    const stream = createUIMessageStream({
+      execute({ writer }) {
+        const reply = toUIMessageStream({
+          stream: result.stream,
+          tools,
+          sendReasoning: true,
+          sendSources: true,
+          generateMessageId: createIdGenerator({ prefix: 'msg', size: 16 }),
+          messageMetadata: ({ part }) => {
+            if (part.type === 'start') {
+              return { createdAt: Date.now(), model: modelName, availableTools: toolManager?.getNames() || [] }
+            }
+            if (part.type === 'finish') {
+              return { ...part, endAt: Date.now() }
+            }
+          },
+          onEnd: async ({ responseMessage }) => {
+            try {
+              if (responseMessage.parts.every((part) => part.type === 'step-start')) return
+
+              const savedReply = await createAiMessage({ message: responseMessage, chatId })
+              // 正文已发到浏览器，保存失败时通过同一条流告知用户。
+              if (savedReply.code !== 0) {
+                writer.write({ type: 'error', errorText: '回复未保存，刷新后将丢失，请先复制需要的内容' })
+              }
+            } finally {
+              await toolManager?.close()
+            }
+          },
+          onError: (error) => {
+            console.error('Stream error:', error)
+            return '生成回复失败，请重试'
           }
-        }
-        if (part.type === 'finish') {
-          return { ...part, endAt: Date.now() }
-        }
-      },
-      onFinish: (result) => {
-        if (result?.responseMessage) {
-          createAiMessage({ message: result.responseMessage, chatId })
-        }
-        toolManager?.close()
-      },
-      onError: (error) => {
-        console.error('Stream error:', error)
-        toolManager?.close()
-        return 'Stream error occurred'
+        })
+        writer.merge(reply)
       }
     })
+
+    return createUIMessageStreamResponse({ stream, consumeSseStream: consumeStream })
   } catch (error) {
-    toolManager?.close()
+    await toolManager?.close()
     if (error instanceof ZodError) {
       console.error('请求参数验证失败:', error.issues)
       return createErrorStreamResponse('请求 AI 对话参数错误!')

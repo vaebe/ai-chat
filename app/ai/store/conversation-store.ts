@@ -1,16 +1,15 @@
 import { create } from 'zustand'
 import { getAiConversationList } from '@/app/actions'
-import { ConversationState, ConversationActions } from '@/types/ai'
-import type { AiConversation } from '@/generated/prisma/client'
+import type { ConversationState, ConversationActions, AiConversation } from '@/types/ai'
 
 const defaultState: ConversationState = {
   conversationList: [],
   conversationListLoading: false,
   curConversationId: '',
-  aiFirstMsg: ''
+  pendingFirstMessage: null
 }
 
-export const useConversationStore = create<ConversationState & ConversationActions>((set) => ({
+export const useConversationStore = create<ConversationState & ConversationActions>((set, get) => ({
   ...defaultState,
 
   setConversationList: (conversationList: Array<AiConversation>) => set({ conversationList }),
@@ -20,12 +19,24 @@ export const useConversationStore = create<ConversationState & ConversationActio
       conversationList: updater(state.conversationList)
     })),
 
-  setConversationListLoading: (conversationListLoading: boolean) =>
-    set({ conversationListLoading }),
+  setConversationListLoading: (conversationListLoading: boolean) => set({ conversationListLoading }),
 
   setCurConversationId: (curConversationId: string) => set({ curConversationId }),
 
-  setAiFirstMsg: (aiFirstMsg: string) => set({ aiFirstMsg }),
+  startConversation: (conversation, message) =>
+    set((state) => ({
+      conversationList: [conversation, ...state.conversationList],
+      pendingFirstMessage: { conversationId: conversation.id, message }
+    })),
+
+  takeFirstMessage: (conversationId) => {
+    const pending = get().pendingFirstMessage
+    if (pending?.conversationId !== conversationId) return
+
+    // 只让目标会话取走首条消息，发送前就清空，避免切换会话时重复发送。
+    set({ pendingFirstMessage: null })
+    return pending.message
+  },
 
   fetchConversationList: async () => {
     set({ conversationListLoading: true })

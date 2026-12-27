@@ -1,9 +1,8 @@
 import { create } from 'zustand'
 import { persist } from 'zustand/middleware'
-import { InputState, InputActions } from '@/types/ai'
-import { type GatewayLanguageModelEntry } from '@ai-sdk/gateway'
+import type { ChatModel, InputState, InputActions } from '@/types/ai'
 
-const DefaultModels: GatewayLanguageModelEntry = {
+const DefaultModels: ChatModel = {
   id: 'deepseek/deepseek-v3.2',
   name: 'DeepSeek V3.2',
   description: 'DeepSeek-V3.2: Official successor to V3.2-Exp.',
@@ -13,7 +12,7 @@ const DefaultModels: GatewayLanguageModelEntry = {
     cachedInputTokens: '0.000000216'
   },
   specification: {
-    specificationVersion: 'v3',
+    specificationVersion: 'v4',
     provider: 'deepinfra',
     modelId: 'deepseek/deepseek-v3.2'
   },
@@ -38,7 +37,7 @@ export const useInputStore = create<InputState & InputActions>()(
 
       setWebSearchEnabled: (webSearchEnabled: boolean) => set({ webSearchEnabled }),
 
-      setModels: (models: GatewayLanguageModelEntry[]) => set({ models }),
+      setModels: (models: ChatModel[]) => set({ models }),
 
       resetInputState: () => set(defaultState)
     }),

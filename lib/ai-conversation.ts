@@ -1,7 +1,7 @@
 import { ApiRes, PaginationResData } from '@/lib/utils'
 import { auth } from '@clerk/nextjs/server'
-import { prisma } from '@/lib/prisma'
-import { AiConversation, AiMessage } from '@/generated/prisma/client'
+import { db } from '@/lib/prisma'
+import type { AiConversation, AiMessage } from '@/types/ai'
 import { ModelMessage, UIMessage, generateText } from 'ai'
 import { z } from 'zod'
 
@@ -22,23 +22,14 @@ export async function getAiConversationList(
   try {
     const { page = 1, pageSize = 10 } = props || {}
 
-    const skip = (page - 1) * pageSize
+    const conversations = db.orm.public.AiConversation.where({ userId, deletedAt: null })
+    const list = await conversations
+      .orderBy((item) => item.createdAt.desc())
+      .offset((page - 1) * pageSize)
+      .limit(pageSize)
+      .all()
 
-    const list = await prisma.aiConversation.findMany({
-      where: {
-        userId,
-        deletedAt: null
-      },
-      orderBy: { createdAt: 'desc' },
-      skip: skip,
-      take: pageSize
-    })
-
-    const total = await prisma.aiConversation.count({
-      where: {
-        userId
-      }
-    })
+    const { total } = await conversations.aggregate((agg) => ({ total: agg.count() }))
 
     return {
       code: 0,
@@ -50,8 +41,8 @@ export async function getAiConversationList(
         totalPages: Math.ceil(total / pageSize)
       }
     }
-  } catch (error) {
-    return { code: -1, msg: `获取对话列表失败: ${error}` }
+  } catch {
+    return { code: -1, msg: '获取对话列表失败' }
   }
 }
 
@@ -83,9 +74,7 @@ function generateAiConversationTitlePrompt(list: Array<AiMessage>) {
 }
 
 // 生成 AI 对话标题
-export async function generateAiConversationTitle(
-  id: string
-): Promise<ApiRes<{ name: string; desc: string }>> {
+export async function generateAiConversationTitle(id: string): Promise<ApiRes<{ name: string; desc: string }>> {
   const { userId } = await auth()
   if (!userId) {
     return { code: 401, msg: `无权限!` }
@@ -97,12 +86,11 @@ export async function generateAiConversationTitle(
 
   try {
     // 查询开始对话的两条数据生成标题
-    const list = await prisma.aiMessage.findMany({
-      where: { conversationId: id },
-      orderBy: { createdAt: 'asc' },
-      skip: 0,
-      take: 2
-    })
+    const list = await db.orm.public.AiMessage.where({ conversationId: id, userId, deletedAt: null })
+      .where((item) => item.conversation.some({ userId, deletedAt: null }))
+      .orderBy((item) => item.createdAt.asc())
+      .limit(2)
+      .all()
 
     if (!list.length) {
       console.warn(`对话信息不存在,无法生成标题!`)
@@ -117,18 +105,16 @@ export async function generateAiConversationTitle(
     const info = JSON.parse(result.text)
 
     // 将数据保存到数据库
-    await prisma.aiConversation.update({
-      where: { id },
-      data: {
-        name: info.name,
-        desc: info.desc
-      }
+    const updated = await db.orm.public.AiConversation.where({ id, userId, deletedAt: null }).updateFirst({
+      name: info.name,
+      desc: info.desc
     })
+    if (!updated) return { code: -1, msg: '对话不存在' }
 
     return { code: 0, msg: '生成对话名称成功', data: info }
   } catch (error) {
     console.error(`生成对话名称失败:${error}`)
-    return { code: -1, msg: `生成对话名称失败: ${error}` }
+    return { code: -1, msg: '生成对话名称失败' }
   }
 }
 
@@ -159,16 +145,10 @@ export async function createAiConversation(
     // 解构验证后的数据
     const { name, uid } = parsed.data
 
-    const info = await prisma.aiConversation.create({
-      data: {
-        id: uid,
-        name,
-        userId
-      }
-    })
+    const info = await db.orm.public.AiConversation.create({ id: uid, name, userId })
     return { code: 0, msg: '创建对话成功', data: info }
-  } catch (error) {
-    return { code: -1, msg: `创建对话失败 ${error}` }
+  } catch {
+    return { code: -1, msg: '创建对话失败' }
   }
 }
 
@@ -180,22 +160,18 @@ export async function removeAiConversation(id: string): Promise<ApiRes> {
   }
 
   try {
-    await prisma.aiConversation.update({
-      where: { id },
-      data: {
-        deletedAt: new Date(),
-        messages: {
-          updateMany: {
-            where: { conversationId: id },
-            data: { deletedAt: new Date() }
-          }
-        }
-      }
-    })
+    return await db.transaction(async (tx) => {
+      const deletedAt = new Date()
+      const deleted = await tx.orm.public.AiConversation.where({ id, userId, deletedAt: null }).updateFirst({
+        deletedAt
+      })
+      if (!deleted) return { code: 404, msg: '对话不存在或已删除' }
 
-    return { code: 0, msg: '删除对话成功' }
-  } catch (error) {
-    return { code: -1, msg: error instanceof Error ? error.message : '删除对话失败!' }
+      await tx.orm.public.AiMessage.where({ conversationId: id, userId, deletedAt: null }).updateAndCount({ deletedAt })
+      return { code: 0, msg: '删除对话成功' }
+    })
+  } catch {
+    return { code: -1, msg: '删除对话失败!' }
   }
 }
 
@@ -217,13 +193,11 @@ export async function updateAiConversation(
   try {
     const { id, name, desc } = UpdateAiConversationSchema.parse(props)
 
-    const data = await prisma.aiConversation.update({
-      where: { id },
-      data: {
-        name,
-        ...(desc ? { desc } : {})
-      }
+    const data = await db.orm.public.AiConversation.where({ id, userId, deletedAt: null }).updateFirst({
+      name,
+      ...(desc ? { desc } : {})
     })
+    if (!data) return { code: -1, msg: '对话不存在' }
 
     return { code: 0, msg: '更新对话成功', data }
   } catch (error) {

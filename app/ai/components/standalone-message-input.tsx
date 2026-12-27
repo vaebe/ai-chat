@@ -14,7 +14,8 @@ import {
   PromptInputSubmit,
   PromptInputTextarea,
   PromptInputTools,
-  PromptInputFooter
+  PromptInputFooter,
+  usePromptInputAttachments
 } from '@/components/ai-elements/prompt-input'
 import { ModelSelectorDropdown } from './model-selector-dropdown'
 import { GlobeIcon } from 'lucide-react'
@@ -22,13 +23,26 @@ import { type ChangeEvent } from 'react'
 import { useInputStore } from '@/app/ai/store/input-store'
 
 interface StandaloneMessageInputProps {
-  onSubmit: (message: PromptInputMessage) => void
+  onSubmit: (message: PromptInputMessage) => Promise<void>
+  creating: boolean
   className?: string
   placeholder?: string
 }
 
+function FirstMessageSubmit({ creating }: { creating: boolean }) {
+  const inputText = useInputStore((state) => state.inputText)
+  const { files } = usePromptInputAttachments()
+  return (
+    <PromptInputSubmit
+      status={creating ? 'submitted' : 'ready'}
+      disabled={creating || (!inputText.trim() && !files.length)}
+    />
+  )
+}
+
 export const StandaloneMessageInput = ({
   onSubmit,
+  creating,
   className,
   placeholder = '询问任何问题？'
 }: StandaloneMessageInputProps) => {
@@ -36,17 +50,6 @@ export const StandaloneMessageInput = ({
   const webSearchEnabled = useInputStore((state) => state.webSearchEnabled)
   const setInputText = useInputStore((state) => state.setInputText)
   const setWebSearchEnabled = useInputStore((state) => state.setWebSearchEnabled)
-
-  const handleSubmit = (message: PromptInputMessage) => {
-    const hasText = Boolean(message.text)
-    const hasAttachments = Boolean(message.files?.length)
-
-    if (!(hasText || hasAttachments)) {
-      return
-    }
-
-    onSubmit(message)
-  }
 
   const handleTextChange = (e: ChangeEvent<HTMLTextAreaElement>) => {
     setInputText(e.target.value)
@@ -57,10 +60,15 @@ export const StandaloneMessageInput = ({
   }
 
   return (
-    <PromptInput onSubmit={handleSubmit} className={className} globalDrop multiple>
+    <PromptInput onSubmit={onSubmit} className={className} globalDrop multiple>
       <PromptInputBody>
         <PromptInputAttachments>{(attachment) => <PromptInputAttachment data={attachment} />}</PromptInputAttachments>
-        <PromptInputTextarea onChange={handleTextChange} value={inputText} placeholder={placeholder} />
+        <PromptInputTextarea
+          onChange={handleTextChange}
+          value={inputText}
+          placeholder={placeholder}
+          disabled={creating}
+        />
       </PromptInputBody>
       <PromptInputFooter>
         <PromptInputTools>
@@ -83,7 +91,7 @@ export const StandaloneMessageInput = ({
           <ModelSelectorDropdown />
         </PromptInputTools>
 
-        <PromptInputSubmit disabled={!inputText.trim()} />
+        <FirstMessageSubmit creating={creating} />
       </PromptInputFooter>
     </PromptInput>
   )

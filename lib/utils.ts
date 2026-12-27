@@ -2,7 +2,7 @@ import { type ClassValue, clsx } from 'clsx'
 import { NextResponse } from 'next/server'
 import { twMerge } from 'tailwind-merge'
 import { NextRequest } from 'next/server'
-import { gateway, type GatewayLanguageModelEntry } from '@ai-sdk/gateway'
+import type { ChatModel } from '@/types/ai'
 
 export function cn(...inputs: ClassValue[]) {
   return twMerge(clsx(inputs))
@@ -74,34 +74,24 @@ function getModelIconProvider(modelId: string): string {
   return PROVIDER_ICON_MAP[brand] || brand
 }
 
-// 获取 ai gateway 的模型列表
-export async function getAiGatewayModels(): Promise<GatewayLanguageModelEntry[]> {
-  const availableModels = await gateway.getAvailableModels()
+export async function getAiGatewayModels(signal: AbortSignal): Promise<ChatModel[]> {
+  const response = await fetch('/api/models', { signal })
+  if (!response.ok) throw new Error(`获取模型列表失败 (HTTP ${response.status})`)
 
-  return availableModels.models
-    .filter((model) => {
-      // 不是语言模型直接返回
-      if (model.modelType !== 'language') {
-        return false
-      }
+  const { models }: { models: ChatModel[] } = await response.json()
+  if (!Array.isArray(models) || !models.length) throw new Error('没有可用的模型')
 
-      const inputPricing = Number(model?.pricing?.input) || 0
-      const outputPricing = Number(model?.pricing?.output) || 0
-      // 价格不存在直接返回
-      if (!inputPricing || !outputPricing) {
-        return false
-      }
-
-      return inputPricing * 1000000 < 0.5 && outputPricing * 1000000 < 0.5
-    })
-    .map((model) => ({
+  return models.map((model) => {
+    return {
       ...model,
       specification: {
         ...model.specification,
-        // 保留原始 provider（API 提供商）
-        apiProvider: model.specification?.provider || '',
-        // provider 字段改为品牌图标
-        provider: getModelIconProvider(model.specification?.modelId || model.id)
+        apiProvider: model.specification.provider,
+
+
+        
+        provider: getModelIconProvider(model.specification.modelId || model.id)
       }
-    }))
+    }
+  })
 }

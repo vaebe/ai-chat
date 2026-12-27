@@ -4,17 +4,17 @@ import { createContext, useContext, ReactNode, useState } from 'react'
 import { Chat } from '@ai-sdk/react'
 import { DefaultChatTransport, UIMessage } from 'ai'
 import { useInputStore } from '@/app/ai/store/input-store'
+import { toast } from 'sonner'
 import dayjs from 'dayjs'
 
 interface ChatContextValue {
   chat: Chat<UIMessage>
   clearChat: () => void
-  onFinish?: () => void
 }
 
 const ChatContext = createContext<ChatContextValue | undefined>(undefined)
 
-function createChat(conversationId: string, onFinish?: () => void) {
+function createChat(conversationId: string) {
   return new Chat<UIMessage>({
     id: conversationId,
     transport: new DefaultChatTransport({
@@ -35,24 +35,25 @@ function createChat(conversationId: string, onFinish?: () => void) {
         }
       }
     }),
-    onFinish
+    onError: (error) => {
+      toast.error(error.message || '发送消息失败，请重试')
+    }
   })
 }
 
 interface ChatProviderProps {
   children: ReactNode
   conversationId: string
-  onFinish?: () => void
 }
 
-export function ChatProvider({ children, conversationId, onFinish }: ChatProviderProps) {
-  const [chat, setChat] = useState(() => createChat(conversationId, onFinish))
+export function ChatProvider({ children, conversationId }: ChatProviderProps) {
+  const [chat, setChat] = useState(() => createChat(conversationId))
 
   const clearChat = () => {
-    setChat(createChat(conversationId, onFinish))
+    setChat(createChat(conversationId))
   }
 
-  return <ChatContext.Provider value={{ chat, clearChat, onFinish }}>{children}</ChatContext.Provider>
+  return <ChatContext.Provider value={{ chat, clearChat }}>{children}</ChatContext.Provider>
 }
 
 export function useChatContext() {

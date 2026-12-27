@@ -1,16 +1,17 @@
-import { AiConversation, AiMessage } from '@/generated/prisma/client'
-import { UIMessage } from 'ai'
+import type { FieldOutputTypes } from '@/prisma/contract.d'
+import type { PromptInputMessage } from '@/components/ai-elements/prompt-input'
+import type { UIMessage } from 'ai'
 import { type GatewayLanguageModelEntry } from '@ai-sdk/gateway'
 
-// 重新导出 Prisma 类型
-export type { AiConversation, AiMessage }
+export type AiConversation = FieldOutputTypes['public']['AiConversation']
+export type AiMessage = FieldOutputTypes['public']['AiMessage']
 
 // 对话相关类型
 export interface ConversationState {
   conversationList: AiConversation[]
   conversationListLoading: boolean
   curConversationId: string
-  aiFirstMsg: string
+  pendingFirstMessage: { conversationId: string; message: PromptInputMessage } | null
 }
 
 export interface ConversationActions {
@@ -18,24 +19,27 @@ export interface ConversationActions {
   updateConversationList: (updater: (list: AiConversation[]) => AiConversation[]) => void
   setConversationListLoading: (loading: boolean) => void
   setCurConversationId: (curConversationId: string) => void
-  setAiFirstMsg: (aiFirstMsg: string) => void
+  startConversation: (conversation: AiConversation, message: PromptInputMessage) => void
+  takeFirstMessage: (conversationId: string) => PromptInputMessage | undefined
   fetchConversationList: () => Promise<void>
   resetConversationState: () => void
 }
 
 // 输入相关类型
+export type ChatModel = GatewayLanguageModelEntry & { specification: { apiProvider?: string } }
+
 export interface InputState {
   inputText: string
   selectedModel: string
   webSearchEnabled: boolean
-  models: GatewayLanguageModelEntry[]
+  models: ChatModel[]
 }
 
 export interface InputActions {
   setInputText: (inputText: string) => void
   setSelectedModel: (selectedModel: string) => void
   setWebSearchEnabled: (webSearchEnabled: boolean) => void
-  setModels: (models: GatewayLanguageModelEntry[]) => void
+  setModels: (models: ChatModel[]) => void
   resetInputState: () => void
 }
 
@@ -56,7 +60,6 @@ export interface MessageOperations {
   fetchMessages: (conversationId: string) => Promise<ApiResponse<AiMessage[]>>
   generateConversationTitle: (conversationId: string) => Promise<void>
   processMessages: (messages: AiMessage[]) => UIMessage[]
-  setAiFirstMsg: (message: string) => void
 }
 
 // API 响应类型
@@ -66,12 +69,12 @@ export interface ApiResponse<T = unknown> {
   data?: T
 }
 
-export interface PaginationResponse<T> extends ApiResponse<{
+export type PaginationResponse<T> = ApiResponse<{
   list: T[]
   total: number
   currentPage: number
   totalPages: number
-}> {}
+}>
 
 // 组件 Props 类型
 export interface ConversationItemProps {
@@ -108,12 +111,7 @@ export interface UseConversationOperationsReturn {
   switchConversation: (conversationId: string) => void
 }
 
-export interface UseMessageOperationsReturn {
-  fetchMessages: (conversationId: string) => Promise<ApiResponse<AiMessage[]>>
-  generateConversationTitle: (conversationId: string) => Promise<void>
-  processMessages: (messages: AiMessage[]) => UIMessage[]
-  setAiFirstMsg: (message: string) => void
-}
+export type UseMessageOperationsReturn = MessageOperations
 
 // 工具相关类型
 export interface WebSearchResult {
