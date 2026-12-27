@@ -183,6 +183,11 @@
   backdrop-filter: none;
 }
 
+/* 遮罩比弹窗先淡出，卸载前保持透明。 */
+[data-slot='dialog-overlay'][data-closed] {
+  animation-fill-mode: forwards;
+}
+
 :is(
   [data-slot='dialog-content'],
   [data-slot='dropdown-menu-content'],

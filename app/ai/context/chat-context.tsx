@@ -3,7 +3,7 @@
 import { createContext, useContext, ReactNode, useState } from 'react'
 import { Chat } from '@ai-sdk/react'
 import { DefaultChatTransport, UIMessage } from 'ai'
-import { useInputStore } from '@/app/ai/store/input-store'
+import { selectReasoningEffort, useInputStore } from '@/app/ai/store/input-store'
 import { toast } from 'sonner'
 import dayjs from 'dayjs'
 
@@ -21,15 +21,17 @@ function createChat(conversationId: string) {
       api: '/api/chat',
       prepareSendMessagesRequest({ messages, id }) {
         const day = dayjs()
+        const input = useInputStore.getState()
         return {
           body: {
             message: messages[messages.length - 1],
             id,
             timestamp: day.unix(),
             date: day.format('YYYY-MM-DD HH:mm:ss'),
-            model: useInputStore.getState().selectedModel,
+            model: input.selectedModel,
+            reasoningEffort: selectReasoningEffort(input),
             userTools: {
-              enableWebSearch: useInputStore.getState().webSearchEnabled
+              enableWebSearch: input.webSearchEnabled
             }
           }
         }

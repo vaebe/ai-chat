@@ -1,4 +1,5 @@
 import { getAiMessages } from '@/lib/ai-message'
+import { reasoningEffortSchema } from '@/lib/ai-reasoning'
 import { createUIMessageStream, createUIMessageStreamResponse, type UIMessage } from 'ai'
 import { z } from 'zod'
 
@@ -15,6 +16,7 @@ export const ChatRequestSchema = z.object({
   timestamp: z.number().int().positive(),
   date: z.string().min(1, 'date cannot be empty'),
   model: z.string().min(1),
+  reasoningEffort: reasoningEffortSchema.optional(),
   userTools: z
     .object({
       enableWebSearch: z.boolean().optional()

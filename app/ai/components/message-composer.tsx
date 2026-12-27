@@ -21,6 +21,7 @@ import {
 } from '@/components/ai-elements/prompt-input'
 import { useInputStore } from '../store/input-store'
 import { ModelSelectorDropdown } from './model-selector-dropdown'
+import { ReasoningEffortMenu } from './reasoning-effort-menu'
 
 interface MessageComposerProps {
   onSubmit: (message: PromptInputMessage) => void | Promise<void>
@@ -39,6 +40,7 @@ function MessageSubmit({ status, onStop }: Pick<MessageComposerProps, 'status' |
 
   return (
     <PromptInputSubmit
+      className="ml-1 rounded-full"
       status={status}
       type={streaming ? 'button' : 'submit'}
       disabled={status === 'submitted' || (!streaming && !inputText.trim() && !files.length)}
@@ -81,7 +83,7 @@ export function MessageComposer({
         />
       </PromptInputBody>
       <PromptInputFooter>
-        <PromptInputTools>
+        <PromptInputTools className="shrink-0 gap-2">
           <PromptInputActionMenu>
             <PromptInputActionMenuTrigger aria-label="添加附件" className="size-9" />
             <PromptInputActionMenuContent>
@@ -98,11 +100,13 @@ export function MessageComposer({
             <GlobeIcon className="size-4" />
             <span>搜索</span>
           </PromptInputButton>
-
-          <span aria-hidden className="mx-1 h-4 w-px shrink-0 bg-border" />
-          <ModelSelectorDropdown />
         </PromptInputTools>
-        <MessageSubmit status={status} onStop={onStop} />
+
+        <PromptInputTools className="gap-3">
+          <ModelSelectorDropdown />
+          <ReasoningEffortMenu />
+          <MessageSubmit status={status} onStop={onStop} />
+        </PromptInputTools>
       </PromptInputFooter>
     </PromptInput>
   )

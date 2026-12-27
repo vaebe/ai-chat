@@ -1,4 +1,7 @@
 # AGENTS.md
+
+本项目只需支持桌面端，无需适配移动端。
+
 <!-- BEGIN:nextjs-agent-rules -->
 
 ## This is NOT the Next.js you know
