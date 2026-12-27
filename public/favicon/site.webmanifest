@@ -1,6 +1,6 @@
 {
   "name": "AI Chat",
-  "short_name": "AI",
+  "short_name": "AI Chat",
   "icons": [
     {
       "src": "/favicon/web-app-manifest-192x192.png",
@@ -15,7 +15,7 @@
       "purpose": "maskable"
     }
   ],
-  "theme_color": "#ffffff",
-  "background_color": "#ffffff",
+  "theme_color": "#F5F2E9",
+  "background_color": "#F5F2E9",
   "display": "standalone"
 }

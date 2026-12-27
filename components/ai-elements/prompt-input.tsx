@@ -13,6 +13,7 @@ import {
 import {
   DropdownMenu,
   DropdownMenuContent,
+  DropdownMenuGroup,
   DropdownMenuItem,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
@@ -37,8 +38,7 @@ import {
 import { cn } from "@/lib/utils";
 import type { ChatStatus, FileUIPart } from "ai";
 import {
-  CornerDownLeftIcon,
-  ImageIcon,
+  ArrowUpIcon,
   Loader2Icon,
   MicIcon,
   PaperclipIcon,
@@ -302,54 +302,44 @@ export function PromptInputAttachment({
 
   return (
     <PromptInputHoverCard>
-      <HoverCardTrigger asChild>
-        <div
-          className={cn(
-            "group relative flex h-8 cursor-pointer select-none items-center gap-1.5 rounded-md border border-border px-1.5 font-medium text-sm transition-all hover:bg-accent hover:text-accent-foreground dark:hover:bg-accent/50",
-            className
-          )}
-          key={data.id}
-          {...props}
+      <PromptInputHoverCardTrigger
+        render={<div {...props} />}
+        className={cn(
+          "flex min-h-8 max-w-full items-center gap-1.5 rounded-md bg-secondary pl-2 pr-1 text-xs text-secondary-foreground",
+          className
+        )}
+      >
+        {isImage ? (
+          <Image
+            alt={attachmentLabel}
+            className="size-5 shrink-0 rounded object-cover"
+            height={20}
+            src={data.url}
+            unoptimized
+            width={20}
+          />
+        ) : (
+          <PaperclipIcon className="size-3.5 shrink-0" />
+        )}
+        <span className="min-w-0 truncate">{attachmentLabel}</span>
+        <Button
+          aria-label={`移除附件 ${attachmentLabel}`}
+          className="size-6 hover:text-destructive"
+          onClick={(e) => {
+            e.stopPropagation();
+            attachments.remove(data.id);
+          }}
+          size="icon-xs"
+          type="button"
+          variant="ghost"
         >
-          <div className="relative size-5 shrink-0">
-            <div className="absolute inset-0 flex size-5 items-center justify-center overflow-hidden rounded bg-background transition-opacity group-hover:opacity-0">
-              {isImage ? (
-                <Image
-                  alt={filename || "attachment"}
-                  className="size-5 object-cover"
-                  height={20}
-                  src={data.url}
-                  unoptimized
-                  width={20}
-                />
-              ) : (
-                <div className="flex size-5 items-center justify-center text-muted-foreground">
-                  <PaperclipIcon className="size-3" />
-                </div>
-              )}
-            </div>
-            <Button
-              aria-label="Remove attachment"
-              className="absolute inset-0 size-5 cursor-pointer rounded p-0 opacity-0 transition-opacity group-hover:pointer-events-auto group-hover:opacity-100 [&>svg]:size-2.5"
-              onClick={(e) => {
-                e.stopPropagation();
-                attachments.remove(data.id);
-              }}
-              type="button"
-              variant="ghost"
-            >
-              <XIcon />
-              <span className="sr-only">Remove</span>
-            </Button>
-          </div>
-
-          <span className="flex-1 truncate">{attachmentLabel}</span>
-        </div>
-      </HoverCardTrigger>
-      <PromptInputHoverCardContent className="w-auto p-2">
+          <XIcon className="size-3.5" />
+        </Button>
+      </PromptInputHoverCardTrigger>
+      <PromptInputHoverCardContent className="w-auto max-w-[calc(100vw-2rem)] p-2">
         <div className="w-auto space-y-3">
           {isImage && (
-            <div className="flex max-h-96 w-96 items-center justify-center overflow-hidden rounded-md border">
+            <div className="flex max-h-96 w-96 max-w-full items-center justify-center overflow-hidden rounded-md border">
               <Image
                 alt={filename || "attachment preview"}
                 className="max-h-full max-w-full object-contain"
@@ -398,7 +388,7 @@ export function PromptInputAttachments({
 
   return (
     <div
-      className={cn("flex flex-wrap items-center gap-2 p-3 w-full", className)}
+      className={cn("flex max-h-[22vh] w-full flex-wrap items-center gap-2 overflow-y-auto px-4 pt-3", className)}
       {...props}
     >
       {attachments.files.map((file) => (
@@ -421,14 +411,8 @@ export const PromptInputActionAddAttachments = ({
   const attachments = usePromptInputAttachments();
 
   return (
-    <DropdownMenuItem
-      {...props}
-      onSelect={(e) => {
-        e.preventDefault();
-        attachments.openFileDialog();
-      }}
-    >
-      <ImageIcon className="mr-2 size-4" /> {label}
+    <DropdownMenuItem {...props} onClick={attachments.openFileDialog}>
+      <PaperclipIcon className="size-4 text-gold" /> {label}
     </DropdownMenuItem>
   );
 };
@@ -442,6 +426,7 @@ export type PromptInputProps = Omit<
   HTMLAttributes<HTMLFormElement>,
   "onSubmit" | "onError"
 > & {
+  submitDisabled?: boolean;
   accept?: string; // e.g., "image/*" or leave undefined for any
   multiple?: boolean;
   // When true, accepts drops anywhere on document. Default false (opt-in).
@@ -463,6 +448,7 @@ export type PromptInputProps = Omit<
 
 export const PromptInput = ({
   className,
+  submitDisabled,
   accept,
   multiple,
   globalDrop,
@@ -716,6 +702,8 @@ export const PromptInput = ({
 
   const handleSubmit: FormEventHandler<HTMLFormElement> = (event) => {
     event.preventDefault();
+    // 回车会直接提交表单，发送中要在重置草稿和处理附件之前拦截。
+    if (submitDisabled) return;
 
     const form = event.currentTarget;
     const text = usingProvider
@@ -790,12 +778,14 @@ export const PromptInput = ({
         type="file"
       />
       <form
-        className={cn("w-full", className)}
+        className={cn("w-full min-w-0 shrink-0", className)}
         onSubmit={handleSubmit}
         ref={formRef}
         {...props}
       >
-        <InputGroup className="overflow-hidden">{children}</InputGroup>
+        <InputGroup className="overflow-hidden rounded-xl border-gold/25 bg-card shadow-soft hover:border-gold/45 has-disabled:bg-card! has-disabled:opacity-100! dark:bg-card">
+          {children}
+        </InputGroup>
       </form>
     </>
   );
@@ -906,7 +896,10 @@ export const PromptInputTextarea = ({
 
   return (
     <InputGroupTextarea
-      className={cn("field-sizing-content max-h-48 min-h-16", className)}
+      className={cn(
+        "field-sizing-content max-h-[min(12rem,28vh)] min-h-16 px-5 pt-4 pb-1 leading-[1.75] caret-gold",
+        className
+      )}
       name="message"
       onCompositionEnd={() => setIsComposing(false)}
       onCompositionStart={() => setIsComposing(true)}
@@ -946,7 +939,7 @@ export const PromptInputFooter = ({
 }: PromptInputFooterProps) => (
   <InputGroupAddon
     align="block-end"
-    className={cn("justify-between gap-1", className)}
+    className={cn("min-w-0 justify-between gap-2 px-4 pb-3 text-secondary-foreground", className)}
     {...props}
   />
 );
@@ -957,7 +950,7 @@ export const PromptInputTools = ({
   className,
   ...props
 }: PromptInputToolsProps) => (
-  <div className={cn("flex items-center gap-1", className)} {...props} />
+  <div className={cn("flex min-w-0 items-center gap-1", className)} {...props} />
 );
 
 export type PromptInputButtonProps = ComponentProps<typeof InputGroupButton>;
@@ -994,10 +987,8 @@ export const PromptInputActionMenuTrigger = ({
   children,
   ...props
 }: PromptInputActionMenuTriggerProps) => (
-  <DropdownMenuTrigger asChild>
-    <PromptInputButton className={className} {...props}>
-      {children ?? <PlusIcon className="size-4" />}
-    </PromptInputButton>
+  <DropdownMenuTrigger render={<PromptInputButton className={className} {...props} />}>
+    {children ?? <PlusIcon className="size-5" />}
   </DropdownMenuTrigger>
 );
 
@@ -1005,20 +996,19 @@ export type PromptInputActionMenuContentProps = ComponentProps<
   typeof DropdownMenuContent
 >;
 export const PromptInputActionMenuContent = ({
-  className,
+  children,
   ...props
 }: PromptInputActionMenuContentProps) => (
-  <DropdownMenuContent align="start" className={cn(className)} {...props} />
+  <DropdownMenuContent align="start" {...props}>
+    <DropdownMenuGroup>{children}</DropdownMenuGroup>
+  </DropdownMenuContent>
 );
 
 export type PromptInputActionMenuItemProps = ComponentProps<
   typeof DropdownMenuItem
 >;
-export const PromptInputActionMenuItem = ({
-  className,
-  ...props
-}: PromptInputActionMenuItemProps) => (
-  <DropdownMenuItem className={cn(className)} {...props} />
+export const PromptInputActionMenuItem = (props: PromptInputActionMenuItemProps) => (
+  <DropdownMenuItem {...props} />
 );
 
 // Note: Actions that perform side-effects (like opening a file dialog)
@@ -1036,20 +1026,28 @@ export const PromptInputSubmit = ({
   children,
   ...props
 }: PromptInputSubmitProps) => {
-  let Icon = <CornerDownLeftIcon className="size-4" />;
+  let Icon = <ArrowUpIcon className="size-5" />;
+  let label = "发送消息";
 
   if (status === "submitted") {
     Icon = <Loader2Icon className="size-4 animate-spin" />;
+    label = "正在发送";
   } else if (status === "streaming") {
     Icon = <SquareIcon className="size-4" />;
+    label = "停止生成";
   } else if (status === "error") {
     Icon = <XIcon className="size-4" />;
+    label = "发送失败";
   }
 
   return (
     <InputGroupButton
-      aria-label="Submit"
-      className={cn(className)}
+      aria-label={label}
+      className={cn(
+        "size-9 disabled:border disabled:bg-secondary disabled:text-muted-foreground disabled:opacity-100",
+        status === "error" && "disabled:border-destructive/40 disabled:text-destructive",
+        className
+      )}
       size={size}
       type="submit"
       variant={variant}
@@ -1275,12 +1273,8 @@ export const PromptInputSelectValue = ({
 
 export type PromptInputHoverCardProps = ComponentProps<typeof HoverCard>;
 
-export const PromptInputHoverCard = ({
-  openDelay = 0,
-  closeDelay = 0,
-  ...props
-}: PromptInputHoverCardProps) => (
-  <HoverCard closeDelay={closeDelay} openDelay={openDelay} {...props} />
+export const PromptInputHoverCard = (props: PromptInputHoverCardProps) => (
+  <HoverCard {...props} />
 );
 
 export type PromptInputHoverCardTriggerProps = ComponentProps<
@@ -1289,7 +1283,7 @@ export type PromptInputHoverCardTriggerProps = ComponentProps<
 
 export const PromptInputHoverCardTrigger = (
   props: PromptInputHoverCardTriggerProps
-) => <HoverCardTrigger {...props} />;
+) => <HoverCardTrigger delay={0} closeDelay={0} {...props} />;
 
 export type PromptInputHoverCardContentProps = ComponentProps<
   typeof HoverCardContent

@@ -30,9 +30,7 @@ export async function loadChatHistory(id: string) {
     return { code, data: [], msg }
   }
 
-  const datas = Array.isArray(data) ? data : []
-
-  const list = datas.map((item) => ({
+  const list = (data?.messages ?? []).map((item) => ({
     id: item.id,
     role: item.role,
     metadata: JSON.parse(item.metadata ?? '{}'),

@@ -2,7 +2,7 @@ import { UIMessage } from 'ai'
 import { ApiRes } from '@/lib/utils'
 import { auth } from '@clerk/nextjs/server'
 import { db } from '@/lib/prisma'
-import type { AiMessage } from '@/types/ai'
+import type { AiConversation, AiMessage } from '@/types/ai'
 
 interface CreateAiMessageProps {
   message: UIMessage
@@ -52,8 +52,8 @@ export async function createAiMessage(opts: CreateAiMessageProps): Promise<ApiRe
   }
 }
 
-// 获取 AI 消息详情
-export async function getAiMessages(id: string): Promise<ApiRes<AiMessage[]>> {
+// 一并返回对话信息，页头无需依赖侧栏分页。
+export async function getAiMessages(id: string): Promise<ApiRes<AiConversation & { messages: AiMessage[] }>> {
   const { userId } = await auth()
   if (!userId) {
     return { code: 401, msg: `无权限!` }
@@ -65,14 +65,13 @@ export async function getAiMessages(id: string): Promise<ApiRes<AiMessage[]>> {
 
   try {
     const conversation = await db.orm.public.AiConversation.where({ id, userId, deletedAt: null })
-      .select('id')
       .include('messages', (messages) =>
         messages.where({ userId, deletedAt: null }).orderBy((item) => item.createdAt.asc())
       )
       .first()
     if (!conversation) return { code: 404, msg: '对话不存在或已删除' }
 
-    return { code: 0, msg: '获取AI消息详情成功', data: conversation.messages }
+    return { code: 0, msg: '获取AI消息详情成功', data: conversation }
   } catch {
     return { code: -1, msg: '获取AI消息详情失败' }
   }

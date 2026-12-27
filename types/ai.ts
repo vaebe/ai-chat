@@ -9,19 +9,19 @@ export type AiMessage = FieldOutputTypes['public']['AiMessage']
 // 对话相关类型
 export interface ConversationState {
   conversationList: AiConversation[]
-  conversationListLoading: boolean
-  curConversationId: string
+  conversationListStatus: 'idle' | 'loading' | 'success' | 'error'
+  hasMoreConversations: boolean
+  currentConversation: AiConversation | null
   pendingFirstMessage: { conversationId: string; message: PromptInputMessage } | null
 }
 
 export interface ConversationActions {
-  setConversationList: (conversationList: AiConversation[]) => void
-  updateConversationList: (updater: (list: AiConversation[]) => AiConversation[]) => void
-  setConversationListLoading: (loading: boolean) => void
-  setCurConversationId: (curConversationId: string) => void
+  setCurrentConversation: (conversation: AiConversation) => void
+  renameConversation: (id: string, name: string, expectedName?: string) => void
+  removeConversation: (id: string) => void
   startConversation: (conversation: AiConversation, message: PromptInputMessage) => void
   takeFirstMessage: (conversationId: string) => PromptInputMessage | undefined
-  fetchConversationList: () => Promise<void>
+  fetchConversationList: (loadMore?: boolean) => Promise<void>
   resetConversationState: () => void
 }
 

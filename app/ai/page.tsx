@@ -3,12 +3,14 @@
 import { useRouter } from 'next/navigation'
 import { useState } from 'react'
 import { toast } from 'sonner'
+import { BookMark } from '@/components/brand'
 import { useConversationStore } from './store/conversation-store'
 import { useInputStore } from './store/input-store'
 import { StandaloneMessageInput } from './components/standalone-message-input'
 import { type PromptInputMessage } from '@/components/ai-elements/prompt-input'
 import { nanoid } from 'nanoid'
 import { createAiConversation } from '@/app/actions'
+import { DEFAULT_CONVERSATION_NAME } from '@/lib/ai-constants'
 
 export default function AIChatPage() {
   const startConversation = useConversationStore((state) => state.startConversation)
@@ -21,7 +23,7 @@ export default function AIChatPage() {
 
     setCreating(true)
     try {
-      const { code, data } = await createAiConversation({ name: 'New Chat', uid: nanoid() })
+      const { code, data } = await createAiConversation({ name: DEFAULT_CONVERSATION_NAME, uid: nanoid() })
       if (code !== 0 || !data) throw new Error('创建对话失败')
 
       startConversation(data, { ...message, text: message.text || 'Sent with attachments' })
@@ -37,13 +39,11 @@ export default function AIChatPage() {
   }
 
   return (
-    <div className="flex flex-col h-screen w-full bg-white/10">
-      <div className="w-full h-full flex flex-col items-center justify-center">
-        <div className="text-3xl font-bold mb-10 text-center">有什么可以帮忙的？</div>
-
-        <div className="flex justify-center p-2 md:w-8/12 mx-auto">
-          <StandaloneMessageInput onSubmit={handleSubmit} creating={creating} className="w-full" />
-        </div>
+    <div className="min-h-0 flex-1 overflow-y-auto">
+      <div className="flex min-h-full animate-rise flex-col items-center justify-center pt-6 pb-16">
+        <BookMark className="w-32 text-gold" />
+        <h1 className="mt-5 mb-9 text-center text-3xl">有什么可以帮忙的？</h1>
+        <StandaloneMessageInput onSubmit={handleSubmit} creating={creating} className="mx-auto w-[88%] max-w-[46rem]" />
       </div>
     </div>
   )

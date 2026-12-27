@@ -2,7 +2,8 @@
 
 import { useEffect } from 'react'
 import { toast } from 'sonner'
-import { cn, getAiGatewayModels } from '@/lib/utils'
+import { getAiGatewayModels } from '@/lib/utils'
+import { ChatHeader } from './components/chat-header'
 import { LayoutSidebar } from './components/layout-sidebar'
 import { useInputStore } from './store/input-store'
 
@@ -21,10 +22,12 @@ export default function AiLayout({ children }: { children: React.ReactNode }) {
   }, [setModels])
 
   return (
-    <div className={cn('flex h-screen')}>
+    <div className="flex h-screen overflow-hidden">
       <LayoutSidebar />
-
-      <div className="flex-1 flex flex-col bg-white dark:bg-[#212121]">{children}</div>
+      <main className="flex min-w-0 flex-1 flex-col">
+        <ChatHeader />
+        {children}
+      </main>
     </div>
   )
 }

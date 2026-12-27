@@ -1,29 +1,34 @@
 import { Button } from '@/components/ui/button'
-import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from '@/components/ui/tooltip'
-import { Icon } from '@iconify/react'
+import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip'
+import { PanelLeftClose, PanelLeftOpen } from 'lucide-react'
 import { useUIStore } from '@/app/ai/store/ui-store'
 
 function SidebarToggleIcon() {
   const showSidebar = useUIStore((state) => state.showSidebar)
   const setShowSidebar = useUIStore((state) => state.setShowSidebar)
 
-  function handleClick() {
-    setShowSidebar(!showSidebar)
-  }
+  const label = showSidebar ? '关闭侧边栏' : '打开侧边栏'
+  const Icon = showSidebar ? PanelLeftClose : PanelLeftOpen
 
   return (
-    <TooltipProvider>
-      <Tooltip>
-        <TooltipTrigger asChild>
-          <Button variant="outline" size="icon" className="cursor-pointer" onClick={handleClick}>
-            <Icon icon="solar:siderbar-linear" className="h-6 w-6 cursor-pointer"></Icon>
-          </Button>
-        </TooltipTrigger>
-        <TooltipContent>
-          <p>{showSidebar ? '关闭侧边栏' : '打开侧边栏'}</p>
-        </TooltipContent>
-      </Tooltip>
-    </TooltipProvider>
+    <Tooltip>
+      <TooltipTrigger
+        render={
+          <Button
+            variant="ghost"
+            size="icon"
+            className="text-secondary-foreground aria-expanded:bg-transparent aria-expanded:text-secondary-foreground aria-expanded:hover:bg-accent"
+          />
+        }
+        aria-label={label}
+        aria-expanded={showSidebar}
+        aria-controls="chat-sidebar"
+        onClick={() => setShowSidebar(!showSidebar)}
+      >
+        <Icon />
+      </TooltipTrigger>
+      <TooltipContent side="right">{label}</TooltipContent>
+    </Tooltip>
   )
 }
 

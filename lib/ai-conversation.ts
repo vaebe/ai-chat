@@ -1,6 +1,7 @@
 import { ApiRes, PaginationResData } from '@/lib/utils'
 import { auth } from '@clerk/nextjs/server'
 import { db } from '@/lib/prisma'
+import { DEFAULT_CONVERSATION_NAME } from '@/lib/ai-constants'
 import type { AiConversation, AiMessage } from '@/types/ai'
 import { ModelMessage, UIMessage, generateText } from 'ai'
 import { z } from 'zod'
@@ -8,6 +9,7 @@ import { z } from 'zod'
 interface GetAiConversationListProps {
   page?: number
   pageSize?: number
+  offset?: number
 }
 
 // 获取用户的对话分组
@@ -20,12 +22,12 @@ export async function getAiConversationList(
   }
 
   try {
-    const { page = 1, pageSize = 10 } = props || {}
+    const { page = 1, pageSize = 10, offset = (page - 1) * pageSize } = props || {}
 
     const conversations = db.orm.public.AiConversation.where({ userId, deletedAt: null })
     const list = await conversations
-      .orderBy((item) => item.createdAt.desc())
-      .offset((page - 1) * pageSize)
+      .orderBy([(item) => item.createdAt.desc(), (item) => item.id.desc()])
+      .offset(offset)
       .limit(pageSize)
       .all()
 
@@ -37,7 +39,7 @@ export async function getAiConversationList(
       data: {
         list,
         total,
-        currentPage: page,
+        currentPage: Math.floor(offset / pageSize) + 1,
         totalPages: Math.ceil(total / pageSize)
       }
     }
@@ -85,17 +87,15 @@ export async function generateAiConversationTitle(id: string): Promise<ApiRes<{ 
   }
 
   try {
-    // 查询开始对话的两条数据生成标题
+    // 用户已经改名时，跳过标题生成。
+    const untitled = { id, userId, deletedAt: null, name: DEFAULT_CONVERSATION_NAME }
     const list = await db.orm.public.AiMessage.where({ conversationId: id, userId, deletedAt: null })
-      .where((item) => item.conversation.some({ userId, deletedAt: null }))
+      .where((item) => item.conversation.some(untitled))
       .orderBy((item) => item.createdAt.asc())
       .limit(2)
       .all()
 
-    if (!list.length) {
-      console.warn(`对话信息不存在,无法生成标题!`)
-      return { code: -1, msg: `对话信息不存在,无法生成标题!` }
-    }
+    if (!list.length) return { code: -1, msg: '没有可自动生成标题的对话' }
 
     const result = await generateText({
       model: 'google/gemini-2.5-flash-lite', // 模型名称
@@ -104,12 +104,12 @@ export async function generateAiConversationTitle(id: string): Promise<ApiRes<{ 
 
     const info = JSON.parse(result.text)
 
-    // 将数据保存到数据库
-    const updated = await db.orm.public.AiConversation.where({ id, userId, deletedAt: null }).updateFirst({
+    // 模型返回前用户也可能改名，写入时再检查一次默认标题。
+    const updated = await db.orm.public.AiConversation.where(untitled).updateAndCount({
       name: info.name,
       desc: info.desc
     })
-    if (!updated) return { code: -1, msg: '对话不存在' }
+    if (!updated) return { code: -1, msg: '对话已改名或删除，已跳过自动标题' }
 
     return { code: 0, msg: '生成对话名称成功', data: info }
   } catch (error) {

@@ -1,14 +1,13 @@
 import './globals.css'
-import { Inter as FontSans } from 'next/font/google'
+import { Cormorant_Garamond, Noto_Sans_SC, Noto_Serif_SC } from 'next/font/google'
 import { cn } from '@/lib/utils'
 import Script from 'next/script'
 import { Providers } from './providers'
 import { Metadata } from 'next'
 
-const fontSans = FontSans({
-  subsets: ['latin'],
-  variable: '--font-sans'
-})
+const sans = Noto_Sans_SC({ variable: '--font-noto-sans', preload: false })
+const serif = Noto_Serif_SC({ variable: '--font-noto-serif', preload: false })
+const display = Cormorant_Garamond({ variable: '--font-cormorant', subsets: ['latin'] })
 
 export const metadata: Metadata = {
   title: 'AI Chat',
@@ -26,16 +25,7 @@ export const metadata: Metadata = {
         type: 'image/svg+xml'
       }
     ],
-    shortcut: ['/favicon/favicon.ico'],
-    apple: [
-      {
-        url: '/favicon/apple-touch-icon.png',
-        sizes: '180x180'
-      }
-    ]
-  },
-  appleWebApp: {
-    title: 'AI Chat'
+    shortcut: ['/favicon/favicon.ico']
   },
   manifest: '/favicon/site.webmanifest',
   alternates: {
@@ -47,17 +37,9 @@ export const metadata: Metadata = {
 
 export default function RootLayout({ children }: { children: React.ReactNode }) {
   return (
-    <html lang="zh" suppressHydrationWarning>
-      <Script
-        src="//busuanzi.ibruce.info/busuanzi/2.3/busuanzi.pure.mini.js"
-        strategy="lazyOnload"
-      />
-      <body
-        className={cn(
-          'min-h-screen flex flex-col bg-white dark:bg-black text-black dark:text-white',
-          fontSans.variable
-        )}
-      >
+    <html lang="zh-CN" className={cn(sans.variable, serif.variable, display.variable)} suppressHydrationWarning>
+      <Script src="//busuanzi.ibruce.info/busuanzi/2.3/busuanzi.pure.mini.js" strategy="lazyOnload" />
+      <body className="flex min-h-screen flex-col">
         <Providers>{children}</Providers>
       </body>
     </html>

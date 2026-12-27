@@ -41,9 +41,12 @@ export const ModelSelectorContent = ({
   title = "Model Selector",
   ...props
 }: ModelSelectorContentProps) => (
-  <DialogContent className={cn("p-0", className)} {...props}>
-    <DialogTitle className="sr-only">{title}</DialogTitle>
-    <Command className="**:data-[slot=command-input-wrapper]:h-auto">
+  <DialogContent
+    className={cn("max-w-md grid-cols-1 p-5", className)}
+    {...props}
+  >
+    <DialogTitle className="pr-8 font-serif text-xl">{title}</DialogTitle>
+    <Command className="h-auto min-w-0 overflow-visible">
       {children}
     </Command>
   </DialogContent>
@@ -61,7 +64,7 @@ export const ModelSelectorInput = ({
   className,
   ...props
 }: ModelSelectorInputProps) => (
-  <CommandInput className={cn("h-auto py-3.5", className)} {...props} />
+  <CommandInput className={cn("min-w-0 text-[15px]", className)} {...props} />
 );
 
 export type ModelSelectorListProps = ComponentProps<typeof CommandList>;
@@ -174,12 +177,12 @@ export const ModelSelectorLogo = ({
   <Image
     {...props}
     alt={`${provider} logo`}
-    className={cn("size-3 dark:invert", className)}
-    height={12}
+    className={cn("size-5 shrink-0 opacity-80 grayscale dark:invert", className)}
+    height={20}
     placeholder="empty"
     src={`https://models.dev/logos/${provider}.svg`}
     unoptimized
-    width={12}
+    width={20}
   />
 );
 
@@ -189,13 +192,7 @@ export const ModelSelectorLogoGroup = ({
   className,
   ...props
 }: ModelSelectorLogoGroupProps) => (
-  <div
-    className={cn(
-      "-space-x-1 flex shrink-0 items-center [&>img]:rounded-full [&>img]:bg-background [&>img]:p-px [&>img]:ring-1 dark:[&>img]:bg-foreground",
-      className
-    )}
-    {...props}
-  />
+  <div className={cn("flex shrink-0 items-center", className)} {...props} />
 );
 
 export type ModelSelectorNameProps = ComponentProps<"span">;
@@ -204,5 +201,5 @@ export const ModelSelectorName = ({
   className,
   ...props
 }: ModelSelectorNameProps) => (
-  <span className={cn("flex-1 truncate text-left", className)} {...props} />
+  <span className={cn("min-w-0 flex-1 truncate text-left", className)} {...props} />
 );
