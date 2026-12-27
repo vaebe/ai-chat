@@ -1,4 +1,5 @@
 import type { FieldOutputTypes } from '@/prisma/contract.d'
+import type { ReasoningEffort } from '@/lib/ai-reasoning'
 import type { PromptInputMessage } from '@/components/ai-elements/prompt-input'
 import type { UIMessage } from 'ai'
 import { type GatewayLanguageModelEntry } from '@ai-sdk/gateway'
@@ -26,11 +27,15 @@ export interface ConversationActions {
 }
 
 // 输入相关类型
-export type ChatModel = GatewayLanguageModelEntry & { specification: { apiProvider?: string } }
+export type ChatModel = GatewayLanguageModelEntry & {
+  specification: { apiProvider?: string }
+  reasoningEfforts: ReasoningEffort[]
+}
 
 export interface InputState {
   inputText: string
   selectedModel: string
+  reasoningByModel: Partial<Record<string, ReasoningEffort>>
   webSearchEnabled: boolean
   models: ChatModel[]
 }
@@ -38,6 +43,7 @@ export interface InputState {
 export interface InputActions {
   setInputText: (inputText: string) => void
   setSelectedModel: (selectedModel: string) => void
+  setReasoningEffort: (effort: ReasoningEffort | undefined) => void
   setWebSearchEnabled: (webSearchEnabled: boolean) => void
   setModels: (models: ChatModel[]) => void
   resetInputState: () => void

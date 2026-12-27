@@ -1,5 +1,6 @@
 import { gateway } from '@ai-sdk/gateway'
 import { auth } from '@clerk/nextjs/server'
+import { getReasoningEfforts } from '@/lib/ai-reasoning'
 
 export async function GET() {
   const { userId } = await auth()
@@ -10,9 +11,9 @@ export async function GET() {
   try {
     // Gateway 的认证请求头只由服务端发送。
     const { models } = await gateway.getAvailableModels()
-    const chatModels = models.filter(({ modelType, pricing }) => {
-      return modelType == 'language' && pricing
-    })
+    const chatModels = models
+      .filter(({ modelType, pricing }) => modelType === 'language' && pricing)
+      .map((model) => ({ ...model, reasoningEfforts: getReasoningEfforts(model.id) }))
 
     return Response.json({ models: chatModels })
   } catch (error) {

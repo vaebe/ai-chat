@@ -15,6 +15,7 @@ import { auth } from '@clerk/nextjs/server'
 import type { NextRequest } from 'next/server'
 import { ZodError } from 'zod'
 import { createAiMessage } from '@/lib/ai-message'
+import { getReasoningEfforts } from '@/lib/ai-reasoning'
 import { createTools } from './tools/tool-manager'
 import { ChatRequestSchema, loadChatHistory, createErrorStreamResponse } from './utils'
 import { gateway } from '@ai-sdk/gateway'
@@ -33,7 +34,7 @@ export async function POST(req: NextRequest) {
   try {
     const body = await req.json()
     const validatedData = ChatRequestSchema.parse(body)
-    const { message, id: chatId, userTools, timestamp, date, model: modelName } = validatedData
+    const { message, id: chatId, userTools, timestamp, date, model: modelName, reasoningEffort } = validatedData
 
     const chatHistoryRes = await loadChatHistory(chatId)
     if (chatHistoryRes.code === 404) {
@@ -69,6 +70,8 @@ export async function POST(req: NextRequest) {
 
     const result = streamText({
       model,
+      reasoning:
+        reasoningEffort && getReasoningEfforts(modelName).includes(reasoningEffort) ? reasoningEffort : undefined,
       instructions: systemPrompt,
       // 客户端和历史消息中的 system 文本只作为普通内容，系统指令由服务端提供。
       messages: messages.map((item) => (item.role === 'system' ? { role: 'user', content: item.content } : item)),

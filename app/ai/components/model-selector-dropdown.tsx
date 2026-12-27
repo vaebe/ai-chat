@@ -14,7 +14,7 @@ import {
   ModelSelectorTrigger
 } from '@/components/ai-elements/model-selector'
 import { Button } from '@/components/ui/button'
-import { BoxIcon, ChevronDownIcon } from 'lucide-react'
+import { ChevronDownIcon } from 'lucide-react'
 import { useState } from 'react'
 import { useInputStore } from '@/app/ai/store/input-store'
 
@@ -37,7 +37,6 @@ export const ModelSelectorDropdown = ({ placeholder = '选择模型' }: ModelSel
 
   const selectedModelData = models.find((m) => m.id === selectedModel)
   const selectedModelName = selectedModelData?.name || placeholder
-  const selectedModelProvider = selectedModelData?.specification?.provider || ''
 
   const groupedModels = models.reduce<Record<string, typeof models>>((acc, modelItem) => {
     const brand = modelItem.specification?.provider || 'other'
@@ -52,11 +51,10 @@ export const ModelSelectorDropdown = ({ placeholder = '选择模型' }: ModelSel
     <ModelSelector open={open} onOpenChange={setOpen}>
       <ModelSelectorTrigger
         render={<Button type="button" variant="ghost" size="sm" />}
-        className="h-9 min-w-0 shrink gap-1.5 px-2 font-normal text-foreground"
+        className="h-9 max-w-64 min-w-0 shrink gap-1.5 px-2 font-normal text-foreground"
         title={selectedModelName}
         aria-label={`选择模型，${selectedModelName}`}
       >
-        {selectedModelProvider && <BoxIcon className="size-4 text-gold" />}
         <ModelSelectorName>{selectedModelName}</ModelSelectorName>
         <ChevronDownIcon className="size-3.5 text-muted-foreground" />
       </ModelSelectorTrigger>
