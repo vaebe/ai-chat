@@ -1,5 +1,5 @@
-import React, { useState, useEffect } from 'react'
-import { AiConversation } from '@/generated/prisma/client'
+import type { AiConversation } from '@/types/ai'
+import { cn } from '@/lib/utils'
 import { useOperations } from './use-operations'
 import { ConversationOperations } from './operations'
 
@@ -10,36 +10,30 @@ interface ConversationItemProps {
 
 export const ConversationItem = ({ item, isActive }: ConversationItemProps) => {
   const { switchConversation } = useOperations()
-  const [isMenuOpen, setIsMenuOpen] = useState(false)
-  const [shouldShowOperations, setShouldShowOperations] = useState(false)
-
-  useEffect(() => {
-    if (isMenuOpen) {
-      setShouldShowOperations(true)
-    } else {
-      const timer = setTimeout(() => {
-        setShouldShowOperations(false)
-      }, 100)
-      return () => clearTimeout(timer)
-    }
-  }, [isMenuOpen])
-
-  const handleMenuOpenChange = (open: boolean) => {
-    setIsMenuOpen(open)
-  }
 
   return (
     <div
-      className={`group flex items-center justify-between box-border p-2 text-sm cursor-pointer rounded-md dark:text-white hover:bg-black/10 dark:hover:bg-white/10 
-        ${isActive ? 'bg-black/10 dark:bg-white/10' : ''}`}
+      className={cn(
+        'group flex items-center rounded-md text-sm transition-colors',
+        isActive ? 'bg-accent font-medium' : 'text-secondary-foreground hover:bg-gold/7'
+      )}
     >
-      <p className="truncate flex-1" onClick={() => switchConversation(item.id)}>
-        {item.name}
-      </p>
+      <button
+        type="button"
+        className="flex h-10 min-w-0 flex-1 items-center rounded-md pl-2 text-left focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring"
+        aria-current={isActive ? 'page' : undefined}
+        title={item.name}
+        onClick={() => switchConversation(item.id)}
+      >
+        <span className="truncate">{item.name}</span>
+      </button>
       <ConversationOperations
         conversation={item}
-        className={shouldShowOperations ? 'block' : 'hidden group-hover:block'}
-        onMenuOpenChange={handleMenuOpenChange}
+        className={
+          isActive
+            ? 'text-gold'
+            : 'opacity-0 group-hover:opacity-100 group-focus-within:opacity-100 data-popup-open:opacity-100'
+        }
       />
     </div>
   )

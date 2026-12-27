@@ -9,10 +9,9 @@ import {
   type HTMLAttributes,
   useContext,
   useEffect,
-  useRef,
   useState,
 } from "react";
-import { type BundledLanguage, codeToHtml, type ShikiTransformer } from "shiki";
+import { type BundledLanguage, codeToHtml, createCssVariablesTheme, type ShikiTransformer } from "shiki";
 
 type CodeBlockProps = HTMLAttributes<HTMLDivElement> & {
   code: string;
@@ -49,6 +48,23 @@ const lineNumberTransformer: ShikiTransformer = {
   },
 };
 
+// 让高亮跟随全局颜色变量，切换主题时无需为同一段代码生成两份 HTML。
+const codeTheme = createCssVariablesTheme({
+  variableDefaults: {
+    foreground: "var(--foreground)",
+    background: "var(--background)",
+    "token-keyword": "var(--gold)",
+    "token-function": "var(--gold)",
+    "token-link": "var(--gold)",
+    "token-parameter": "var(--foreground)",
+    "token-string": "var(--foreground)",
+    "token-string-expression": "var(--foreground)",
+    "token-constant": "var(--secondary-foreground)",
+    "token-comment": "var(--muted-foreground)",
+    "token-punctuation": "var(--secondary-foreground)",
+  },
+});
+
 export async function highlightCode(
   code: string,
   language: BundledLanguage,
@@ -58,18 +74,7 @@ export async function highlightCode(
     ? [lineNumberTransformer]
     : [];
 
-  return await Promise.all([
-    codeToHtml(code, {
-      lang: language,
-      theme: "one-light",
-      transformers,
-    }),
-    codeToHtml(code, {
-      lang: language,
-      theme: "one-dark-pro",
-      transformers,
-    }),
-  ]);
+  return codeToHtml(code, { lang: language, theme: codeTheme, transformers });
 }
 
 export const CodeBlock = ({
@@ -81,20 +86,15 @@ export const CodeBlock = ({
   ...props
 }: CodeBlockProps) => {
   const [html, setHtml] = useState<string>("");
-  const [darkHtml, setDarkHtml] = useState<string>("");
-  const mounted = useRef(false);
 
   useEffect(() => {
-    highlightCode(code, language, showLineNumbers).then(([light, dark]) => {
-      if (!mounted.current) {
-        setHtml(light);
-        setDarkHtml(dark);
-        mounted.current = true;
-      }
+    let active = true;
+    highlightCode(code, language, showLineNumbers).then((result) => {
+      if (active) setHtml(result);
     });
 
     return () => {
-      mounted.current = false;
+      active = false;
     };
   }, [code, language, showLineNumbers]);
 
@@ -109,14 +109,9 @@ export const CodeBlock = ({
       >
         <div className="relative">
           <div
-            className="overflow-auto dark:hidden [&>pre]:m-0 [&>pre]:bg-background! [&>pre]:p-4 [&>pre]:text-foreground! [&>pre]:text-sm [&_code]:font-mono [&_code]:text-sm"
+            className="[&>pre]:m-0 [&>pre]:overflow-auto [&>pre]:p-4 [&>pre]:text-sm [&_code]:font-mono"
             // biome-ignore lint/security/noDangerouslySetInnerHtml: "this is needed."
             dangerouslySetInnerHTML={{ __html: html }}
-          />
-          <div
-            className="hidden overflow-auto dark:block [&>pre]:m-0 [&>pre]:bg-background! [&>pre]:p-4 [&>pre]:text-foreground! [&>pre]:text-sm [&_code]:font-mono [&_code]:text-sm"
-            // biome-ignore lint/security/noDangerouslySetInnerHtml: "this is needed."
-            dangerouslySetInnerHTML={{ __html: darkHtml }}
           />
           {children && (
             <div className="absolute top-2 right-2 flex items-center gap-2">
@@ -166,7 +161,8 @@ export const CodeBlockCopyButton = ({
 
   return (
     <Button
-      className={cn("shrink-0", className)}
+      aria-label={isCopied ? "已复制" : "复制代码"}
+      className={cn("shrink-0", isCopied && "text-success", className)}
       onClick={copyToClipboard}
       size="icon"
       variant="ghost"

@@ -1,0 +1,7 @@
+allowBuilds:
+  '@clerk/shared': true
+  core-js: false
+  esbuild: false
+  sharp: true
+  simple-git-hooks: true
+  unrs-resolver: true

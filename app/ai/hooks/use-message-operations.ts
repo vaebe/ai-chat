@@ -1,27 +1,27 @@
 import { useConversationStore } from '../store/conversation-store'
 import { useUIStore } from '../store/ui-store'
-import { getAiMessages } from '@/app/actions'
-import { generateAiConversationTitle } from '@/app/actions'
-import { UseMessageOperationsReturn, ApiResponse } from '@/types/ai'
-import { AiMessage } from '@/generated/prisma/client'
+import { generateAiConversationTitle, getAiMessages } from '@/app/actions'
+import { DEFAULT_CONVERSATION_NAME } from '@/lib/ai-constants'
+import type { UseMessageOperationsReturn, ApiResponse, AiMessage } from '@/types/ai'
 import { UIMessage } from 'ai'
 
 export function useMessageOperations(): UseMessageOperationsReturn {
-  const setAiFirstMsg = useConversationStore((state) => state.setAiFirstMsg)
-  const updateConversationList = useConversationStore((state) => state.updateConversationList)
+  const setCurrentConversation = useConversationStore((state) => state.setCurrentConversation)
+  const renameConversation = useConversationStore((state) => state.renameConversation)
   const setMessagesLoading = useUIStore((state) => state.setMessagesLoading)
 
   const fetchMessages = async (conversationId: string): Promise<ApiResponse<AiMessage[]>> => {
     setMessagesLoading(true)
 
     try {
-      const res = await getAiMessages(conversationId)
+      const { code, msg, data } = await getAiMessages(conversationId)
+      if (code !== 0 || !data) return { code, msg }
+
+      const { messages, ...conversation } = data
+      setCurrentConversation(conversation)
+      return { code, msg, data: messages }
+    } finally {
       setMessagesLoading(false)
-      return res
-    } catch (error) {
-      setMessagesLoading(false)
-      console.error('获取消息失败:', error)
-      throw error
     }
   }
 
@@ -29,14 +29,8 @@ export function useMessageOperations(): UseMessageOperationsReturn {
     try {
       const res = await generateAiConversationTitle(conversationId)
 
-      if (res.code === 0) {
-        const conversationName = res.data?.name ?? ''
-
-        updateConversationList((list) =>
-          list.map((item) =>
-            item.id === conversationId && conversationName ? { ...item, name: conversationName } : item
-          )
-        )
+      if (res.code === 0 && res.data?.name) {
+        renameConversation(conversationId, res.data.name, DEFAULT_CONVERSATION_NAME)
       }
     } catch (error) {
       console.error('生成对话标题失败:', error)
@@ -55,7 +49,6 @@ export function useMessageOperations(): UseMessageOperationsReturn {
   return {
     fetchMessages,
     generateConversationTitle,
-    processMessages,
-    setAiFirstMsg
+    processMessages
   }
 }

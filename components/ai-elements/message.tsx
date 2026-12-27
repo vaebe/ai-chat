@@ -8,7 +8,6 @@ import {
 import {
   Tooltip,
   TooltipContent,
-  TooltipProvider,
   TooltipTrigger,
 } from "@/components/ui/tooltip";
 import { cn } from "@/lib/utils";
@@ -19,8 +18,9 @@ import {
   PaperclipIcon,
   XIcon,
 } from "lucide-react";
+import Image from "next/image";
 import type { ComponentProps, HTMLAttributes, ReactElement } from "react";
-import { createContext, memo, useContext, useEffect, useState } from "react";
+import { createContext, memo, useContext, useEffect, useMemo, useState } from "react";
 import { Streamdown } from "streamdown";
 
 export type MessageProps = HTMLAttributes<HTMLDivElement> & {
@@ -30,8 +30,8 @@ export type MessageProps = HTMLAttributes<HTMLDivElement> & {
 export const Message = ({ className, from, ...props }: MessageProps) => (
   <div
     className={cn(
-      "group flex w-full max-w-[95%] flex-col gap-2",
-      from === "user" ? "is-user ml-auto justify-end" : "is-assistant",
+      "group flex min-w-0 flex-col gap-2",
+      from === "user" ? "is-user ml-auto w-fit max-w-[88%]" : "is-assistant w-full",
       className
     )}
     {...props}
@@ -47,9 +47,8 @@ export const MessageContent = ({
 }: MessageContentProps) => (
   <div
     className={cn(
-      "is-user:dark flex w-fit max-w-full min-w-0 flex-col gap-2 overflow-hidden text-sm",
-      "group-[.is-user]:ml-auto group-[.is-user]:rounded-lg group-[.is-user]:bg-secondary group-[.is-user]:px-4 group-[.is-user]:py-3 group-[.is-user]:text-foreground",
-      "group-[.is-assistant]:text-foreground",
+      "min-w-0 max-w-full text-[15px] leading-[1.9] wrap-anywhere text-foreground",
+      "group-[.is-user]:rounded-xl group-[.is-user]:rounded-br-[3px] group-[.is-user]:border group-[.is-user]:bg-card group-[.is-user]:px-4 group-[.is-user]:py-2.5",
       className
     )}
     {...props}
@@ -92,14 +91,10 @@ export const MessageAction = ({
 
   if (tooltip) {
     return (
-      <TooltipProvider>
-        <Tooltip>
-          <TooltipTrigger asChild>{button}</TooltipTrigger>
-          <TooltipContent>
-            <p>{tooltip}</p>
-          </TooltipContent>
-        </Tooltip>
-      </TooltipProvider>
+      <Tooltip>
+        <TooltipTrigger render={button} />
+        <TooltipContent>{tooltip}</TooltipContent>
+      </Tooltip>
     );
   }
 
@@ -188,7 +183,10 @@ export const MessageBranchContent = ({
   ...props
 }: MessageBranchContentProps) => {
   const { currentBranch, setBranches, branches } = useMessageBranch();
-  const childrenArray = Array.isArray(children) ? children : [children];
+  const childrenArray = useMemo(
+    () => (Array.isArray(children) ? children : [children]),
+    [children]
+  );
 
   // Use useEffect to update branches when they change
   useEffect(() => {
@@ -229,7 +227,11 @@ export const MessageBranchSelector = ({
 
   return (
     <ButtonGroup
-      className="[&>*:not(:first-child)]:rounded-l-md [&>*:not(:last-child)]:rounded-r-md"
+      className={cn(
+        "[&>*:not(:first-child)]:rounded-l-md [&>*:not(:last-child)]:rounded-r-md",
+        className
+      )}
+      data-from={from}
       orientation="horizontal"
       {...props}
     />
@@ -263,7 +265,6 @@ export type MessageBranchNextProps = ComponentProps<typeof Button>;
 
 export const MessageBranchNext = ({
   children,
-  className,
   ...props
 }: MessageBranchNextProps) => {
   const { goToNext, totalBranches } = useMessageBranch();
@@ -310,7 +311,9 @@ export const MessageResponse = memo(
   ({ className, ...props }: MessageResponseProps) => (
     <Streamdown
       className={cn(
-        "size-full [&>*:first-child]:mt-0 [&>*:last-child]:mb-0",
+        "w-full min-w-0 space-y-2.5 [&>*:first-child]:mt-0 [&>*:last-child]:mb-0",
+        "[&_blockquote]:border-s [&_blockquote]:border-gold [&_blockquote]:font-serif [&_blockquote]:text-base [&_blockquote]:font-medium [&_blockquote]:text-secondary-foreground [&_blockquote]:not-italic",
+        "[&_[data-streamdown=link]]:text-gold [&_[data-streamdown=link]]:underline-offset-4",
         className
       )}
       {...props}
@@ -333,73 +336,48 @@ export function MessageAttachment({
   onRemove,
   ...props
 }: MessageAttachmentProps) {
-  const filename = data.filename || "";
-  const mediaType =
-    data.mediaType?.startsWith("image/") && data.url ? "image" : "file";
-  const isImage = mediaType === "image";
-  const attachmentLabel = filename || (isImage ? "Image" : "Attachment");
+  const isImage = data.mediaType?.startsWith("image/") && Boolean(data.url);
+  const attachmentLabel = data.filename || (isImage ? "图片" : "附件");
 
   return (
     <div
       className={cn(
-        "group relative size-24 overflow-hidden rounded-lg",
+        "relative max-w-full overflow-hidden rounded-lg border bg-card",
+        isImage ? "size-24" : "flex items-center gap-2 px-3 py-2 text-sm",
+        onRemove && !isImage && "pr-9",
         className
       )}
       {...props}
     >
       {isImage ? (
-        <>
-          <img
-            alt={filename || "attachment"}
-            className="size-full object-cover"
-            height={100}
-            src={data.url}
-            width={100}
-          />
-          {onRemove && (
-            <Button
-              aria-label="Remove attachment"
-              className="absolute top-2 right-2 size-6 rounded-full bg-background/80 p-0 opacity-0 backdrop-blur-sm transition-opacity hover:bg-background group-hover:opacity-100 [&>svg]:size-3"
-              onClick={(e) => {
-                e.stopPropagation();
-                onRemove();
-              }}
-              type="button"
-              variant="ghost"
-            >
-              <XIcon />
-              <span className="sr-only">Remove</span>
-            </Button>
-          )}
-        </>
+        <Image
+          alt={attachmentLabel}
+          className="size-full object-cover"
+          height={100}
+          src={data.url}
+          unoptimized
+          width={100}
+        />
       ) : (
         <>
-          <Tooltip>
-            <TooltipTrigger asChild>
-              <div className="flex size-full shrink-0 items-center justify-center rounded-lg bg-muted text-muted-foreground">
-                <PaperclipIcon className="size-4" />
-              </div>
-            </TooltipTrigger>
-            <TooltipContent>
-              <p>{attachmentLabel}</p>
-            </TooltipContent>
-          </Tooltip>
-          {onRemove && (
-            <Button
-              aria-label="Remove attachment"
-              className="size-6 shrink-0 rounded-full p-0 opacity-0 transition-opacity hover:bg-accent group-hover:opacity-100 [&>svg]:size-3"
-              onClick={(e) => {
-                e.stopPropagation();
-                onRemove();
-              }}
-              type="button"
-              variant="ghost"
-            >
-              <XIcon />
-              <span className="sr-only">Remove</span>
-            </Button>
-          )}
+          <PaperclipIcon className="size-4 shrink-0 text-gold" />
+          <span className="min-w-0 wrap-anywhere">{attachmentLabel}</span>
         </>
+      )}
+      {onRemove && (
+        <Button
+          aria-label={`移除附件 ${attachmentLabel}`}
+          className="absolute top-1 right-1 bg-card hover:text-destructive"
+          onClick={(event) => {
+            event.stopPropagation();
+            onRemove();
+          }}
+          size="icon-xs"
+          type="button"
+          variant="ghost"
+        >
+          <XIcon className="size-3.5" />
+        </Button>
       )}
     </div>
   );
@@ -419,7 +397,7 @@ export function MessageAttachments({
   return (
     <div
       className={cn(
-        "ml-auto flex w-fit flex-wrap items-start gap-2",
+        "flex min-w-0 max-w-full flex-wrap items-start gap-2 group-[.is-user]:justify-end",
         className
       )}
       {...props}

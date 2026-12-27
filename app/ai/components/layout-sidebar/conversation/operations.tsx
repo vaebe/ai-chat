@@ -1,8 +1,14 @@
-import React, { useState } from 'react'
-import { AiConversation } from '@/generated/prisma/client'
+import { useRef, useState } from 'react'
+import { Ellipsis, PenLine, Trash2 } from 'lucide-react'
+import type { AiConversation } from '@/types/ai'
 import { useOperations } from './use-operations'
-import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from '@/components/ui/dropdown-menu'
-import { Icon } from '@iconify/react'
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuGroup,
+  DropdownMenuItem,
+  DropdownMenuTrigger
+} from '@/components/ui/dropdown-menu'
 import {
   Dialog,
   DialogContent,
@@ -14,146 +20,124 @@ import {
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { cn } from '@/lib/utils'
-import { toast } from 'sonner'
 
 interface ConversationOperationsProps {
   conversation: AiConversation
   className?: string
-  onMenuOpenChange?: (open: boolean) => void
 }
 
-interface UseShowHideRes {
-  hide: () => void
-  show: () => void
-  toggle: (nextVisible?: boolean) => void
-  visible: boolean
-}
-
-function useShowHide(defaultVisible = false): UseShowHideRes {
-  const [visible, setVisible] = useState(defaultVisible)
-
-  const show = () => setVisible(true)
-  const hide = () => setVisible(false)
-
-  const toggle = (nextVisible?: boolean) => {
-    if (typeof nextVisible !== 'undefined') {
-      setVisible(nextVisible)
-    } else {
-      setVisible((previousVisible) => !previousVisible)
-    }
-  }
-
-  return { hide, show, toggle, visible }
-}
-
-function RemoveConversationDialog({ conversation, dialog }: { conversation: AiConversation; dialog: UseShowHideRes }) {
-  const { removeConversation } = useOperations()
-
-  const handleRemove = async () => {
-    await removeConversation(conversation)
-    dialog.hide()
-  }
-
-  return (
-    <Dialog onOpenChange={dialog.toggle} open={dialog.visible}>
-      <DialogContent>
-        <DialogHeader>
-          <DialogTitle>删除聊天</DialogTitle>
-          <DialogDescription>这会删除 &quot;{conversation.name}&quot;。</DialogDescription>
-        </DialogHeader>
-
-        <DialogFooter>
-          <Button type="button" variant="secondary" className="cursor-pointer" onClick={dialog.hide}>
-            取消
-          </Button>
-          <Button onClick={handleRemove} className="cursor-pointer">
-            确认
-          </Button>
-        </DialogFooter>
-      </DialogContent>
-    </Dialog>
-  )
-}
-
-function EditConversationDialog({ conversation, dialog }: { conversation: AiConversation; dialog: UseShowHideRes }) {
-  const { updateConversation } = useOperations()
-  const [name, setName] = useState(conversation.name)
+export function ConversationOperations({ className, conversation }: ConversationOperationsProps) {
+  const { removeConversation, updateConversation } = useOperations()
+  const triggerRef = useRef<HTMLButtonElement>(null)
+  const [editing, setEditing] = useState(false)
+  const inputRef = useRef<HTMLInputElement>(null)
+  const [invalid, setInvalid] = useState(false)
 
   function handleSave() {
-    const trimmedName = name.trim()
-    if (!trimmedName) {
-      toast.warning('对话标题不能为空！')
+    const name = inputRef.current?.value.trim()
+    if (!name) {
+      setInvalid(true)
+      inputRef.current?.focus()
       return
     }
-
-    // 相同直接关闭
-    if (trimmedName === conversation.name) {
-      dialog.hide()
-      return
-    }
-
-    updateConversation(conversation, trimmedName)
-    dialog.hide()
+    if (name !== conversation.name) void updateConversation(conversation, name)
+    setEditing(false)
   }
 
-  return (
-    <Dialog onOpenChange={dialog.toggle} open={dialog.visible}>
-      <DialogContent>
-        <DialogHeader>
-          <DialogTitle>编辑对话名称</DialogTitle>
-        </DialogHeader>
+  const [confirming, setConfirming] = useState(false)
+  const [removing, setRemoving] = useState(false)
 
-        <Input id="name" value={name} onChange={(e) => setName(e.target.value)} />
-
-        <DialogFooter>
-          <Button className="cursor-pointer" type="button" variant="secondary" onClick={dialog.hide}>
-            取消
-          </Button>
-          <Button className="cursor-pointer" onClick={handleSave}>
-            确认
-          </Button>
-        </DialogFooter>
-      </DialogContent>
-    </Dialog>
-  )
-}
-
-export const ConversationOperations = ({ className, conversation, onMenuOpenChange }: ConversationOperationsProps) => {
-  const deleteDialog = useShowHide()
-
-  const editDialog = useShowHide()
+  async function handleRemove() {
+    setRemoving(true)
+    await removeConversation(conversation)
+    setRemoving(false)
+    setConfirming(false)
+  }
 
   return (
     <>
-      <DropdownMenu onOpenChange={onMenuOpenChange}>
-        <DropdownMenuTrigger asChild>
-          <div className={cn('w-5 h-5 rounded hover:bg-white hover:text-blue-500 cursor-pointer', className)}>
-            <Icon icon="dashicons:ellipsis" className="w-5 mt-0.5" />
-          </div>
+      <DropdownMenu>
+        <DropdownMenuTrigger
+          ref={triggerRef}
+          aria-label={`对话操作：${conversation.name}`}
+          render={
+            <Button
+              variant="ghost"
+              size="icon"
+              className={cn('text-secondary-foreground hover:text-gold data-popup-open:text-gold', className)}
+            />
+          }
+        >
+          <Ellipsis />
         </DropdownMenuTrigger>
 
-        <DropdownMenuContent>
-          <DropdownMenuItem className="cursor-pointer" onSelect={editDialog.show}>
-            <div className="flex items-center">
-              <Icon icon="lucide:edit" className="w-5 h-5 mx-2" />
-
-              <span>重命名</span>
-            </div>
-          </DropdownMenuItem>
-
-          <DropdownMenuItem className="cursor-pointer" onSelect={deleteDialog.show}>
-            <div className="flex items-center">
-              <Icon icon="fluent:delete-12-regular" className="w-5 h-5 mx-2" />
-
-              <span>删除</span>
-            </div>
-          </DropdownMenuItem>
+        <DropdownMenuContent align="end" className="w-36">
+          <DropdownMenuGroup>
+            <DropdownMenuItem
+              onClick={() => {
+                setInvalid(false)
+                setEditing(true)
+              }}
+            >
+              <PenLine className="text-gold" />
+              重命名
+            </DropdownMenuItem>
+            <DropdownMenuItem variant="destructive" onClick={() => setConfirming(true)}>
+              <Trash2 />
+              删除
+            </DropdownMenuItem>
+          </DropdownMenuGroup>
         </DropdownMenuContent>
       </DropdownMenu>
 
-      <RemoveConversationDialog conversation={conversation} dialog={deleteDialog} />
+      <Dialog open={editing} onOpenChange={setEditing}>
+        <DialogContent className="max-w-[25rem]" initialFocus={inputRef} finalFocus={triggerRef}>
+          <DialogHeader>
+            <DialogTitle>编辑对话名称</DialogTitle>
+          </DialogHeader>
+          <div className="flex flex-col gap-1.5">
+            <Input
+              ref={inputRef}
+              aria-label="对话名称"
+              aria-invalid={invalid}
+              defaultValue={conversation.name}
+              onChange={() => setInvalid(false)}
+              onKeyDown={(event) => {
+                if (event.key === 'Enter' && !event.nativeEvent.isComposing) handleSave()
+              }}
+            />
+            <DialogDescription
+              role={invalid ? 'alert' : undefined}
+              className={invalid ? 'text-destructive' : 'sr-only'}
+            >
+              {invalid ? '对话标题不能为空！' : '请输入新的对话名称'}
+            </DialogDescription>
+          </div>
+          <DialogFooter>
+            <Button type="button" variant="secondary" onClick={() => setEditing(false)}>
+              取消
+            </Button>
+            <Button onClick={handleSave}>确认</Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
 
-      <EditConversationDialog conversation={conversation} dialog={editDialog} />
+      <Dialog open={confirming} onOpenChange={setConfirming}>
+        <DialogContent className="max-w-[25rem]" finalFocus={triggerRef}>
+          <DialogHeader>
+            <DialogTitle>删除聊天</DialogTitle>
+            <DialogDescription className="wrap-anywhere">这会删除「{conversation.name}」。</DialogDescription>
+          </DialogHeader>
+          <DialogFooter>
+            <Button type="button" variant="secondary" onClick={() => setConfirming(false)}>
+              取消
+            </Button>
+            <Button onClick={handleRemove} disabled={removing}>
+              {removing ? '删除中…' : '确认'}
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
     </>
   )
 }

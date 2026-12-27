@@ -3,3 +3,5 @@ build
 .next
 dist
 components/ui/*
+prisma/contract.d.ts
+prisma/contract.json

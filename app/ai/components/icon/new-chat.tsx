@@ -1,14 +1,10 @@
 import { Button } from '@/components/ui/button'
-import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from '@/components/ui/tooltip'
+import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip'
 import { cn } from '@/lib/utils'
-import { Icon } from '@iconify/react'
+import { SquarePen } from 'lucide-react'
 import { useRouter, usePathname } from 'next/navigation'
-import * as React from 'react'
-import { useUIStore } from '@/app/ai/store/ui-store'
 
-function NewChat({ className }: React.ComponentProps<'div'>) {
-  const showSidebar = useUIStore((state) => state.showSidebar)
-
+function NewChat({ compact }: { compact: boolean }) {
   const router = useRouter()
   const pathname = usePathname()
 
@@ -21,24 +17,26 @@ function NewChat({ className }: React.ComponentProps<'div'>) {
   }
 
   return (
-    <TooltipProvider>
-      <Tooltip>
-        <TooltipTrigger asChild>
+    <Tooltip disabled={!compact}>
+      <TooltipTrigger
+        render={
           <Button
-            variant="outline"
-            size={showSidebar ? 'default' : 'icon'}
-            onClick={newChat}
-            className={cn('cursor-pointer', className)}
-          >
-            <Icon icon="hugeicons:pencil-edit-02" className="h-6 w-6"></Icon>
-            {showSidebar && <span>开启新对话</span>}
-          </Button>
-        </TooltipTrigger>
-        <TooltipContent>
-          <p>开启新对话</p>
-        </TooltipContent>
-      </Tooltip>
-    </TooltipProvider>
+            variant="ghost"
+            size={compact ? 'icon-lg' : 'default'}
+            className={cn(
+              'border-gold/25 bg-accent text-gold hover:border-gold hover:bg-gold/15 hover:text-gold dark:hover:bg-gold/15',
+              !compact && 'h-11 w-full'
+            )}
+          />
+        }
+        aria-label="开启新对话"
+        onClick={newChat}
+      >
+        <SquarePen data-icon={compact ? undefined : 'inline-start'} />
+        {!compact && <span>开启新对话</span>}
+      </TooltipTrigger>
+      {compact && <TooltipContent side="right">开启新对话</TooltipContent>}
+    </Tooltip>
   )
 }
 
