@@ -10,7 +10,7 @@ import { readSample, pdfSample, docxSample } from './file-samples.mjs'
 const { signUpload } = await import('@/lib/object-storage')
 const { pdfBytes, fileBytes } = await import('@/app/ai/knowledge/import/limits')
 const { sourceText, splitDocument, makePlan } = await import('@/app/ai/knowledge/import/split')
-const { validatePlan } = await import('@/app/ai/knowledge/server/validate-plan')
+const { validatePlan } = await import('@/app/ai/knowledge/import/server/validate-plan')
 const { progress } = await import('@/app/ai/knowledge/server/versions')
 
 test('PDF 和 DOCX 只在请求时处理，分批入库无需重复解析', async () => {

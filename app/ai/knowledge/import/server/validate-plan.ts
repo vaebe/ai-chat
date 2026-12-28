@@ -1,9 +1,10 @@
+import 'server-only'
 import { z } from 'zod'
 import { HttpError } from '@/lib/http'
-import { decodeText, sourceText, maxInputBytes, type Chunk, type Section } from '../import/split.ts'
-import { documentChunks, countDocumentChars } from '../import/limits.ts'
-import { pdfPages, type PdfPage } from '../import/pdf.ts'
-import { pluginFor } from '../import/formats.ts'
+import { decodeText, sourceText, maxInputBytes, type Chunk, type Section } from '@/app/ai/knowledge/import/split'
+import { documentChunks, countDocumentChars } from '@/app/ai/knowledge/import/limits'
+import { pdfPages, type PdfPage } from '@/app/ai/knowledge/import/pdf'
+import { pluginFor } from '@/app/ai/knowledge/import/formats'
 
 const index = z.number().int().nonnegative()
 const label = z

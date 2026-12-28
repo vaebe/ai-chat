@@ -9,7 +9,7 @@ import {
 } from 'ai'
 import { HttpError } from '@/lib/http'
 import { modelMessage } from '@/app/ai/server/attachments'
-import { estimateTokens } from '@/app/ai/knowledge/search/retrieval'
+import { estimateTokens } from '@/app/ai/token-budget'
 import { checkActive } from '@/app/ai/server/turns'
 import { estimateMessageTokens, fitToolStep, historyWithin } from './context.ts'
 import { modelSettings, type ChatContext } from './model.ts'

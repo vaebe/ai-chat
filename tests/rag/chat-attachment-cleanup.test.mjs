@@ -2,23 +2,15 @@ import './offline.mjs'
 import assert from 'node:assert/strict'
 import { registerHooks } from 'node:module'
 import { test } from 'node:test'
+import { setImmediate } from 'node:timers/promises'
+import { Pool } from 'pg'
 import { Files } from 'files-sdk'
 import { memory } from 'files-sdk/memory'
 
-// 存储使用 SDK 真实的内存适配器，任务入口不连接知识库或真实账号。
-const stubs = new Map([
-  ['@/lib/prisma', 'export const db = {}'],
-  [
-    '@/app/ai/knowledge/server/jobs',
-    `export { workerAuthorized } from '${new URL('../../app/ai/knowledge/server/jobs.ts', import.meta.url).href}'
-    export const runMaintenance = async () => ({ cleanup: 2 })`
-  ],
-  ['@/app/ai/server/maintenance', 'export const runChatMaintenance = async () => ({ scanned: 1 })']
-])
+const { getChatAttachments, getKnowledgeDocuments } = await import('@/lib/object-storage')
 const hooks = registerHooks({
   resolve(name, context, next) {
-    if (stubs.has(name) && (name === '@/lib/prisma' || context.parentURL?.endsWith('/api/knowledge/jobs/route.ts')))
-      return { shortCircuit: true, url: 'data:text/javascript,' + encodeURIComponent(stubs.get(name)) }
+    if (name === '@/lib/prisma') return { shortCircuit: true, url: 'data:text/javascript,export const db = {}' }
     return next(name, context)
   }
 })
@@ -36,10 +28,12 @@ function bucket(...keys) {
   return new Files({ adapter })
 }
 
-test('只清理超过一天且消息未实际引用的附件，保留无法判定的记录和无关路径', async (t) => {
+function offlineConfig(t) {
   const previous = process.env
   process.env = {
     ...previous,
+    CRON_SECRET: 'internal',
+    DATABASE_URL: 'postgresql://offline.invalid/test',
     AWS_ENDPOINT_URL_S3: 'https://offline.invalid',
     AWS_REGION: 'us-east-1',
     AWS_ACCESS_KEY_ID: 'test',
@@ -48,6 +42,10 @@ test('只清理超过一天且消息未实际引用的附件，保留无法判�
   t.after(() => {
     process.env = previous
   })
+}
+
+test('只清理超过一天且消息未实际引用的附件，保留无法判定的记录和无关路径', async (t) => {
+  offlineConfig(t)
   const file = { mediaType: 'image/png', filename: '样本.png', size: 16, digest: 'a'.repeat(64) }
   const [ticket] = await signChatAttachments('A', { id: 'thread', turnId: 'turn', files: [file] })
   const part = { type: 'file', mediaType: file.mediaType, filename: file.filename, url: ticket.reference }
@@ -141,17 +139,101 @@ test('删除失败保留对象并计数，不妨碍其他文件清理和后续�
   assert.equal((await cleanChatAttachments(files, empty, now)).removed, 1)
 })
 
-test('只有已鉴权的内部任务能够调度知识库和聊天附件清理', async (t) => {
-  const previous = process.env
-  process.env = { ...previous, CRON_SECRET: 'internal' }
-  t.after(() => {
-    process.env = previous
-  })
-  const make = (method, token) =>
-    new Request('https://offline.invalid/api/knowledge/jobs', { method, headers: { authorization: 'Bearer ' + token } })
-  assert.equal((await GET(make('GET', 'wrong'))).status, 401)
-  const post = await POST(make('POST', 'internal'))
-  assert.deepEqual(await post.json(), { cleanup: 2, chatAttachments: { scanned: 1 } })
-  const get = await GET(make('GET', 'internal'))
-  assert.deepEqual(await get.json(), { cleanup: 2, chatAttachments: { scanned: 1 } })
+function request(method, authorization = 'Bearer internal', path = 'jobs') {
+  const headers = authorization ? { authorization } : {}
+  return new Request('https://offline.invalid/api/knowledge/' + path, { method, headers })
+}
+
+test('维护入口拒绝错误路径、方法、缺失或不匹配的凭据，且不读写数据库或附件', async (t) => {
+  offlineConfig(t)
+  const query = t.mock.method(Pool.prototype, 'query', assert.fail)
+  const download = t.mock.method(getChatAttachments(), 'download', assert.fail)
+  for (const [method, handle] of [
+    ['GET', GET],
+    ['POST', POST]
+  ]) {
+    for (const header of [null, 'internal', 'Bearer wrong', 'Bearer internax', 'Bearer internal!']) {
+      const response = await handle(request(method, header))
+      assert.equal(response.status, 401)
+      assert.equal(response.headers.get('Cache-Control'), 'private, no-store')
+    }
+    assert.equal((await handle(request(method, 'Bearer internal', 'jobs/other'))).status, 401)
+  }
+  assert.equal((await GET(request('HEAD'))).status, 401)
+  delete process.env.CRON_SECRET
+  assert.equal((await GET(request('GET', 'Bearer undefined'))).status, 401)
+  process.env.CRON_SECRET = ''
+  assert.equal((await POST(request('POST', 'Bearer '))).status, 401)
+  assert.equal(query.mock.callCount(), 0)
+  assert.equal(download.mock.callCount(), 0)
 })
+
+test('GET 清理临时副本并报告单项失败，POST 重试过期原件，始终保留当前原件', async (t) => {
+  offlineConfig(t)
+  const live = 'documents/doc/v2/original'
+  const expired = 'documents/doc/v1/original'
+  const store = bucket(live, expired, 'staging/v2', 'documents/doc/v2/plan-abc')
+  const storage = getKnowledgeDocuments()
+  t.mock.method(storage, 'listAll', store.listAll.bind(store))
+  const remove = t.mock.method(storage, 'delete', async (key) => {
+    if (key === expired) throw new Error('存储暂不可用')
+    return store.delete(key)
+  })
+  const uploads = bucket(key('recent'))
+  uploads.raw.get(key('recent')).lastModified = now
+  for (const name of ['download', 'list']) t.mock.method(getChatAttachments(), name, uploads[name].bind(uploads))
+
+  // 用模拟查询提供已到期的批次，SQL 的时间条件和 5 分钟重试间隔需由真实数据库验收。
+  const due = new Map([
+    ['v1', { documentId: 'doc', objectKey: expired, purge: true, temp: false }],
+    ['v2', { documentId: 'doc', objectKey: live, purge: false, temp: true }]
+  ])
+  const query = async (sql, args) => {
+    if (sql.includes('FROM document_version')) {
+      if (sql.includes('FOR UPDATE')) return { rows: [due.get(args[1])] }
+      return { rows: [...due.keys()].map((id) => ({ id, userId: 'A' })) }
+    }
+    if (/SET "(?:tempCleanedAt|cleanedAt)"=now/.test(sql)) due.delete(args[0])
+    return { rows: [] }
+  }
+  t.mock.method(Pool.prototype, 'query', query)
+  t.mock.method(Pool.prototype, 'connect', async () => ({ query, release() {} }))
+
+  const chatAttachments = { scanned: 1, removed: 0, failed: 0, skipped: 0 }
+  const get = await GET(request('GET'))
+  assert.equal(get.status, 200)
+  assert.deepEqual(await get.json(), { cleanup: 2, cleanupFailures: 1, chatAttachments })
+  assert.deepEqual([...store.raw.keys()], [live, expired])
+
+  remove.mock.mockImplementation(store.delete.bind(store))
+  const post = await POST(request('POST'))
+  assert.deepEqual(await post.json(), { cleanup: 1, cleanupFailures: 0, chatAttachments })
+  const repeated = await GET(request('GET'))
+  assert.deepEqual(await repeated.json(), { cleanup: 0, cleanupFailures: 0, chatAttachments })
+  assert.deepEqual([...store.raw.keys()], [live])
+})
+
+for (const failure of ['文档', '取消记录']) {
+  test(`并行启动两类清理，${failure}清理失败仍等待附件扫描结束再返回 503`, async (t) => {
+    offlineConfig(t)
+    const documents = Promise.withResolvers()
+    t.mock.method(Pool.prototype, 'query', async (sql) => {
+      if (sql.includes('document_version')) return documents.promise
+      if (failure === '取消记录') throw new Error('取消记录暂不可用')
+      return { rows: [] }
+    })
+    const files = getChatAttachments()
+    t.mock.method(files, 'download', async () => new Blob([]))
+    const page = Promise.withResolvers()
+    const list = t.mock.method(files, 'list', () => page.promise)
+    const response = POST(request('POST'))
+    await setImmediate()
+    assert.equal(list.mock.callCount(), 1)
+    if (failure === '文档') documents.reject(new Error('文档暂不可用'))
+    else documents.resolve({ rows: [] })
+    await setImmediate()
+    assert.equal(await Promise.race([response, Promise.resolve('waiting')]), 'waiting')
+    page.resolve({ items: [] })
+    assert.equal((await response).status, 503)
+  })
+}

@@ -1,6 +1,6 @@
 import { useCallback, useState } from 'react'
 import { ChevronRight, ListFilter, Search } from 'lucide-react'
-import { testRetrieval } from '@/app/ai/knowledge/search/preview'
+import { testRetrieval } from './actions'
 import type { KnowledgeCitation, RetrievalPreview, RetrievalReport, UsageDetails } from '@/app/ai/knowledge/types'
 import { Button } from '@/components/ui/button'
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from '@/components/ui/dialog'
@@ -8,7 +8,7 @@ import { Input } from '@/components/ui/input'
 import { ChunkList } from './document-viewer'
 import { ResourceStatus, useResource } from '@/app/ai/components/resource'
 import { resultOf } from '@/lib/http'
-import { documentLocation, readExcerpt } from './documents'
+import { documentLocation, readExcerpt } from './excerpts'
 
 function Candidate({ messageId, chunkId }: { messageId: string; chunkId: string }) {
   const load = useCallback(() => readExcerpt('candidates', messageId, chunkId), [messageId, chunkId])

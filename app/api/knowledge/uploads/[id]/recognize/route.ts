@@ -1,5 +1,5 @@
 import { authorized } from '@/app/ai/knowledge/server/response'
-import { imports } from '@/app/ai/knowledge/server/imports'
+import { imports } from '@/app/ai/knowledge/import/server/imports'
 
 export const maxDuration = 300
 

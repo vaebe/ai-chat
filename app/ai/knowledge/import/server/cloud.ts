@@ -1,12 +1,12 @@
 import 'server-only'
 import { z } from 'zod'
-import { pluginFor } from '../import/formats.ts'
+import { pluginFor } from '@/app/ai/knowledge/import/formats'
 import { HttpError } from '@/lib/http'
 import { createRequire } from 'node:module'
 import { dirname } from 'node:path'
-import type { ImportStore } from './documents.ts'
-import type { Version } from './versions.ts'
-import { maxPages, pdfPages, textOptions, type CloudPdfParser } from '../import/pdf.ts'
+import type { ImportStore } from '@/app/ai/knowledge/server/documents'
+import type { Version } from '@/app/ai/knowledge/server/versions'
+import { maxPages, pdfPages, textOptions, type CloudPdfParser } from '@/app/ai/knowledge/import/pdf'
 
 const submitted = z.object({ id: z.string().regex(/^[\w-]{1,128}$/) })
 const result = z.object({

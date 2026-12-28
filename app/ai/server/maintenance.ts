@@ -79,10 +79,13 @@ export async function cleanChatAttachments(files = getChatAttachments(), read = 
   return { scanned: page.items.length, removed: keys.length - failed, failed, skipped }
 }
 
+async function cleanExpiredCancellations() {
+  await sql(`DELETE FROM pending_turn_cancel WHERE "createdAt" < now() - interval '24 hours'`)
+}
+
 export async function runChatMaintenance() {
-  const [attachments] = await Promise.all([
-    cleanChatAttachments(),
-    sql(`DELETE FROM pending_turn_cancel WHERE "createdAt" < now() - interval '24 hours'`)
-  ])
-  return attachments
+  const [attachments, cancellations] = await Promise.allSettled([cleanChatAttachments(), cleanExpiredCancellations()])
+  if (attachments.status === 'rejected') throw attachments.reason
+  if (cancellations.status === 'rejected') throw cancellations.reason
+  return attachments.value
 }
