@@ -2,7 +2,7 @@ import 'server-only'
 import { createIdGenerator, type UIMessage, type UIMessageStreamWriter } from 'ai'
 import { HttpError } from '@/lib/http'
 import { searchKnowledge } from '../knowledge/search/query.ts'
-import { getAiMessages } from './conversations.ts'
+import { readConversation } from './conversations.ts'
 import { estimateMessageTokens, inputBudget } from './context.ts'
 import { modelContextWindow } from './model-catalog.ts'
 import { answerTurn } from './answer.ts'
@@ -14,18 +14,18 @@ import { checkActive, claimTurn, completeTurn, failRecordedTurn, fingerprint, ty
 
 const messageId = createIdGenerator({ prefix: 'msg', size: 16 })
 
-async function loadChatHistory(id: string) {
-  const { code, data } = await getAiMessages(id)
-  if (code === 404) throw new HttpError(404, '对话不存在或已删除')
-  if (code !== 0 || !data) throw new HttpError(503, '加载聊天历史失败')
-  const { messages, baseIds, bases, knowledgeMode, scopeRevision, needsReselection } = data
-  const history = messages.map((item) => ({
+async function loadChatHistory(userId: string, id: string) {
+  const { conversation, scope } = await readConversation(userId, id).catch((error) => {
+    if (error instanceof HttpError) throw error
+    throw new HttpError(503, '加载聊天历史失败')
+  })
+  const history = conversation.messages.map((item) => ({
     id: item.id,
     role: item.role,
     metadata: JSON.parse(item.metadata ?? '{}'),
     parts: JSON.parse(item.parts)
   })) as UIMessage[]
-  return { history, scope: { baseIds, bases, knowledgeMode, scopeRevision, needsReselection } }
+  return { history, scope }
 }
 
 // 浏览器断开时继续消费 SSE。只有服务端记录的主动停止、删除或超时才中止模型调用。
@@ -58,7 +58,7 @@ function watchTurn(turn: Turn) {
 export async function prepareChat(userId: string, body: unknown) {
   const input = ChatRequestSchema.parse(body)
   const { id, message, model } = input
-  const { history, scope } = await loadChatHistory(id)
+  const { history, scope } = await loadChatHistory(userId, id)
   const question = validateQuestion(input, scope)
   const budget = inputBudget(model, message.parts, await modelContextWindow(model))
   if (message.parts.some((part) => part.type === 'file') && estimateMessageTokens(message.parts) > budget)

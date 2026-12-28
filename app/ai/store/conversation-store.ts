@@ -104,7 +104,7 @@ export const useConversationStore = create<ConversationState & ConversationActio
     set({ conversationListStatus: 'loading', hasMoreConversations: loadMore })
 
     try {
-      const { getAiConversationList } = await import('@/app/ai/server/conversations')
+      const { getAiConversationList } = await import('@/app/ai/actions')
       const res = await getAiConversationList({ offset })
       if (get().accountId !== accountId) return
       if (res.code !== 0 || !res.data) {

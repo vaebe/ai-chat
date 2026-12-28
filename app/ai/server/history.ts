@@ -1,35 +1,49 @@
 import 'server-only'
 import { createHash } from 'node:crypto'
 import type { UIMessage } from 'ai'
-import { sql, transaction, type Query } from '@/lib/db'
-import { lockImports, lockConversation, readScope } from '../knowledge/server/scope.ts'
-import { sameScopeHistory } from './context.ts'
+import { sql, transaction } from '@/lib/db'
+import { lockImports, lockConversation, readScope } from '@/app/ai/knowledge/server/scope'
+import { activeVersions, citationTitles, type CitationRef } from '@/app/ai/knowledge/server/versions'
 import type { Turn, TurnMeta } from './turns.ts'
-import type { KnowledgeCitation } from '../knowledge/types.ts'
+import type { KnowledgeScope } from '@/app/ai/knowledge/types'
 
 type Pair = [UIMessage, UIMessage]
 type SummaryKey = { turn: Turn; throughId: string; sourceKey: string; versionIds: string[] }
 export type HistoryStore = {
   active: (turn: Turn, ids: string[]) => Promise<string[]>
+  titles: (turn: Turn, refs: CitationRef[]) => Promise<Map<CitationRef, string>>
   read: (key: SummaryKey) => Promise<string | undefined>
   save: (key: SummaryKey, content: string) => Promise<void>
 }
 
-async function activeVersions(q: Query, turn: Turn, ids: string[]) {
-  if (!ids.length) return []
-  const rows = await q<{ id: string }>(
-    `
-    SELECT v.id FROM document_version v
-    JOIN knowledge_document d ON v."documentId"=d.id AND v."userId"=d."userId" AND d."activeVersionId"=v.id
-    JOIN knowledge_base b ON b.id=d."baseId" AND b."userId"=d."userId"
-    WHERE v."userId"=$1 AND b.id=ANY($2::text[]) AND v.id=ANY($3::text[]) AND v.status='ready'
-      AND v."deletedAt" IS NULL AND d."deletedAt" IS NULL AND b."deletedAt" IS NULL`,
-    [turn.userId, turn.scope.baseIds, ids]
-  )
-  return rows.map((row) => row.id)
+export function sameScopeHistory(history: UIMessage[], scope: KnowledgeScope) {
+  const users = new Map<string, UIMessage>()
+  const pairs: Pair[] = []
+  let last: string | undefined
+  for (const message of history) {
+    const meta = message.metadata as Partial<TurnMeta> | undefined
+    if ((meta?.scopeRevision ?? 0) !== scope.scopeRevision || (meta?.knowledgeMode ?? 'off') !== scope.knowledgeMode)
+      continue
+    // 只有旧版普通聊天没有轮次标识。选库问答须明确配对且双方都已完成。
+    if (scope.knowledgeMode !== 'off' && (!meta?.turnId || meta.turnStatus !== 'completed')) continue
+    if ((meta?.turnStatus && meta.turnStatus !== 'completed') || meta?.answerStatus === 'partial') continue
+    if (message.role === 'user') {
+      if (meta?.turnId && meta.turnId !== message.id) continue
+      users.set(message.id, message)
+      last = message.id
+    } else if (message.role === 'assistant') {
+      const id = meta?.turnId ?? last
+      if (!id || !users.has(id)) continue
+      pairs.push([users.get(id)!, message])
+      users.delete(id)
+    }
+  }
+  return pairs
 }
+
 const store: HistoryStore = {
-  active: (turn, ids) => activeVersions(sql, turn, ids),
+  active: (turn, ids) => activeVersions(sql, turn.userId, turn.scope.baseIds, ids),
+  titles: (turn, refs) => citationTitles(sql, turn.userId, turn.scope.baseIds, refs),
   async read({ turn, throughId, sourceKey, versionIds }) {
     const [row] = await sql<{ content: string }>(
       `
@@ -42,7 +56,7 @@ const store: HistoryStore = {
   async save({ turn, throughId, sourceKey, versionIds }, content) {
     await transaction(async (q) => {
       await lockImports(q, turn.userId)
-      if ((await activeVersions(q, turn, versionIds)).length !== versionIds.length) return
+      if ((await activeVersions(q, turn.userId, turn.scope.baseIds, versionIds)).length !== versionIds.length) return
       await lockConversation(q, turn.userId, turn.id)
       const current = await readScope(q, turn.userId, turn.id)
       if (current.needsReselection || current.scopeRevision !== turn.scope.scopeRevision) return
@@ -59,18 +73,25 @@ const store: HistoryStore = {
   }
 }
 function meta(pair: Pair) {
-  return pair[1].metadata as TurnMeta & { citations?: KnowledgeCitation[] }
+  return pair[1].metadata as TurnMeta & { citations?: CitationRef[] }
 }
 function versionsOf(pairs: Pair[]) {
   return [...new Set(pairs.flatMap((pair) => meta(pair).documentVersionIds ?? []))].sort()
 }
-function subject(pair: Pair) {
-  const text = pair[0].parts
-    .filter((part) => part.type === 'text')
-    .map((p) => p.text)
-    .join('\n')
-  const titles = [...new Set((meta(pair).citations ?? []).map((c) => c.name).filter(Boolean))]
-  return { text, titles: titles.slice(0, 3).map((t) => t.slice(0, 120)) }
+async function subjects(turn: Turn, pairs: Pair[], services: HistoryStore) {
+  const refs = pairs.flatMap((pair) => {
+    const { citations, documentVersionIds } = meta(pair)
+    return (citations ?? []).filter((ref) => documentVersionIds?.includes(ref.versionId))
+  })
+  const verified = refs.length ? await services.titles(turn, refs) : new Map<CitationRef, string>()
+  return pairs.map((pair) => {
+    const text = pair[0].parts
+      .filter((part) => part.type === 'text')
+      .map((p) => p.text)
+      .join('\n')
+    const titles = [...new Set((meta(pair).citations ?? []).flatMap((ref) => verified.get(ref) ?? []))]
+    return { text, titles: titles.slice(0, 3).map((t) => t.slice(0, 120)) }
+  })
 }
 
 // 摘要按三个已完成轮次一组更新，覆盖最近的早期话题。只摘取用户问题和已验证的标题，不复述旧答案。
@@ -79,7 +100,7 @@ export async function conversationContext(turn: Turn, history: UIMessage[], serv
   const ids = versionsOf(all)
   const live = new Set(ids.length ? await services.active(turn, ids).catch(() => []) : [])
   const pairs = all.filter((pair) => (meta(pair).documentVersionIds ?? []).every((id) => live.has(id)))
-  const previous = pairs.length ? subject(pairs.at(-1)!) : undefined
+  const [previous] = await subjects(turn, pairs.slice(-1), services).catch(() => [])
   const recent = { previous, history: pairs.slice(-3).flat(), summary: '', versionIds: versionsOf(pairs.slice(-3)) }
   if (pairs.length < 6) return recent
   const end = Math.floor((pairs.length - 3) / 3) * 3
@@ -89,17 +110,20 @@ export async function conversationContext(turn: Turn, history: UIMessage[], serv
     throughId: covered.at(-1)![1].id,
     versionIds: versionsOf(covered),
     sourceKey: createHash('sha256')
-      .update(JSON.stringify(covered.map(([u, a]) => [u.id, a.id])))
+      .update(
+        JSON.stringify(covered.map((pair) => [pair[0].id, pair[1].id, meta(pair).citations?.map((ref) => ref.chunkId)]))
+      )
       .digest('hex')
   }
   try {
     const cached = await services.read(key)
     const summary =
       cached ??
-      covered
-        .map((pair) => {
-          const { text, titles } = subject(pair)
-          return [text.replace(/\s+/g, ' ').slice(0, 90), titles[0]?.slice(0, 40)].filter(Boolean).join(' · ')
+      (await subjects(turn, covered, services))
+        .map(({ text, titles }) => {
+          return [text.replace(/\s+/g, ' ').slice(0, 90), ...titles.map((title) => title.slice(0, 40))]
+            .filter(Boolean)
+            .join(' · ')
         })
         .join('\n')
     if (!cached) await services.save(key, summary)

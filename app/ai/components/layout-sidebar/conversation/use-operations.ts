@@ -1,7 +1,7 @@
 import { useRouter, useParams } from 'next/navigation'
 import { useConversationStore } from '@/app/ai/store/conversation-store'
 import { useInputStore } from '@/app/ai/store/input-store'
-import { removeAiConversation, updateAiConversation } from '@/app/ai/server/conversations'
+import { removeAiConversation, updateAiConversation } from '@/app/ai/actions'
 import type { AiConversation } from '@/app/ai/conversation'
 import { toast } from 'sonner'
 

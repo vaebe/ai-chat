@@ -1,5 +1,5 @@
 import type { UIMessage, ModelMessage } from 'ai'
-import type { TurnMeta } from './turns.ts'
+import { sameScopeHistory } from './history.ts'
 import { HttpError } from '@/lib/http'
 import type { KnowledgeScope, UsageDetails } from '../knowledge/types.ts'
 import { estimateTokens, type Evidence } from '../knowledge/search/retrieval.ts'
@@ -13,28 +13,6 @@ export function inputBudget(model: string, parts?: UIMessage['parts'], contextWi
   if (model !== 'deepseek/deepseek-v4.1-flash-1214' && model !== 'google/gemini-2.5-flash-lite') return budget
   const files = parts?.filter((part) => part.type === 'file')
   return files?.length ? budget + Math.min(estimateMessageTokens(files), maxAttachments * 4096) : budget
-}
-
-export function sameScopeHistory(history: UIMessage[], scope: KnowledgeScope) {
-  const users = new Map<string, UIMessage>()
-  const pairs: [UIMessage, UIMessage][] = []
-  let last: string | undefined
-  for (const message of history) {
-    const meta = message.metadata as Partial<TurnMeta> | undefined
-    if ((meta?.scopeRevision ?? 0) !== scope.scopeRevision || (meta?.knowledgeMode ?? 'off') !== scope.knowledgeMode)
-      continue
-    if ((meta?.turnStatus && meta.turnStatus !== 'completed') || meta?.answerStatus === 'partial') continue
-    if (message.role === 'user') {
-      users.set(message.id, message)
-      last = message.id
-    } else if (message.role === 'assistant') {
-      const id = meta?.turnId ?? last
-      if (!id || !users.has(id)) continue
-      pairs.push([users.get(id)!, message])
-      users.delete(id)
-    }
-  }
-  return pairs
 }
 
 type MessagePart = UIMessage['parts'][number] | Extract<ModelMessage['content'], unknown[]>[number]
