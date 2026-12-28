@@ -53,7 +53,7 @@ export async function signChatAttachments(userId: string, { id, turnId, files }:
       const part: FileUIPart = { type: 'file', mediaType, filename, url }
       const key = chatObjectKey(userId, id, turnId, part)
       if (!key) throw new HttpError(400, '附件信息无效')
-      const ticket = await signUpload(getChatAttachments().raw, 'uploads', key, size, mediaType, digest)
+      const ticket = await signUpload(getChatAttachments(), key, size, mediaType, digest, 300)
       return { ...ticket, reference: url }
     })
   )

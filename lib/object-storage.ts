@@ -1,6 +1,6 @@
 import 'server-only'
 import { Agent, globalAgent } from 'node:https'
-import { PutObjectCommand, type S3Client } from '@aws-sdk/client-s3'
+import { PutObjectCommand } from '@aws-sdk/client-s3'
 import { getSignedUrl } from '@aws-sdk/s3-request-presigner'
 import { HttpError } from './http.ts'
 import { Files } from 'files-sdk'
@@ -41,23 +41,22 @@ export const getChatAttachments = privateBucket('uploads')
 export const getKnowledgeDocuments = privateBucket('rag')
 
 export async function signUpload(
-  client: S3Client,
-  bucket: 'uploads' | 'rag',
+  files: Files<NeonAdapter>,
   key: string,
   size: number,
   contentType: string,
   digest: string,
-  expiresIn = 300
+  expiresIn: number
 ) {
   const checksum = Buffer.from(digest, 'hex').toString('base64')
   const command = new PutObjectCommand({
-    Bucket: bucket,
+    Bucket: files.adapter.bucket,
     Key: key,
     ContentLength: size,
     ContentType: contentType,
     ChecksumSHA256: checksum
   })
-  const url = await getSignedUrl(client, command, {
+  const url = await getSignedUrl(files.raw, command, {
     expiresIn,
     signableHeaders: new Set(['content-type', 'content-length']),
     unhoistableHeaders: new Set(['x-amz-checksum-sha256'])

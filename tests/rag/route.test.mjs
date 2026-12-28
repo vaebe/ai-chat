@@ -3,12 +3,12 @@ import { hash } from 'node:crypto'
 import { registerHooks } from 'node:module'
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { S3Client } from '@aws-sdk/client-s3'
 import { createGateway } from '@ai-sdk/gateway'
 import { readSample, pdfSample } from './file-samples.mjs'
 import { state, uploads } from './route-services.mjs'
 
-const { getChatAttachments, signUpload } = await import('@/lib/object-storage')
+const { getChatAttachments } = await import('@/lib/object-storage')
+const { documentStorage } = await import('@/app/ai/knowledge/server/storage')
 const { makePlan } = await import('@/app/ai/knowledge/import/split')
 const { pluginFor } = await import('@/app/ai/knowledge/import/formats')
 const { getFileHash } = await import('@/lib/browser-upload')
@@ -21,7 +21,6 @@ const { importFile } = await import('@/app/ai/knowledge/import/import-file')
 const mocks = new Set([
   '@clerk/nextjs/server',
   '@ai-sdk/gateway',
-  './tools/keenable.ts',
   './model-catalog.ts',
   '@/lib/prisma',
   './turns.ts',
@@ -64,7 +63,17 @@ function send(id, scopeRevision = 0, publicQuery, parts = [{ type: 'text', text:
   return POST(new Request('https://offline.invalid/api/chat', { method: 'POST', body: JSON.stringify(body) }))
 }
 
-test('聊天路由和 AI SDK 真实流协议，普通聊天保留原工具，选库后无工具，重送只调用一次', async () => {
+test('聊天路由和 AI SDK 真实流协议，普通聊天保留原工具，选库后无工具，重送只调用一次', async (t) => {
+  const key = process.env.KEENABLE_API_KEY
+  process.env.KEENABLE_API_KEY = 'offline'
+  t.after(() => {
+    if (key === undefined) delete process.env.KEENABLE_API_KEY
+    else process.env.KEENABLE_API_KEY = key
+  })
+  const search = t.mock.method(globalThis, 'fetch', async () =>
+    Response.json({ results: [{ url: 'https://public.invalid/item', title: '测试公开标题', snippet: '测试摘要' }] })
+  )
+
   state.user = null
   assert.equal((await send('none')).status, 401)
   state.user = 'B'
@@ -79,6 +88,9 @@ test('聊天路由和 AI SDK 真实流协议，普通聊天保留原工具，选
   assert.match(stream, /模拟回复/)
   assert.ok(state.calls[0].tools.some((t) => t.name === 'web_search'))
   assert.ok(state.calls[0].tools.some((t) => t.name.startsWith('github_')))
+  const instructions = state.calls[0].prompt.find((message) => message.role === 'system').content
+  assert.match(instructions, /当前日期: 2026-12-27 20:00:00  \n- 当前时间戳: 1000  \n/)
+  assert.match(instructions, /1\. \*\*输出格式\*\*  \n   - 严格使用 Markdown 格式。  \n/)
   assert.equal(state.saved[0].message.parts.at(-1).text, '模拟回复。')
   assert.equal(state.searches, 0)
   state.scope = { ...emptyScope(), knowledgeMode: 'strict', scopeRevision: 1, baseIds: ['kb'] }
@@ -99,6 +111,7 @@ test('聊天路由和 AI SDK 真实流协议，普通聊天保留原工具，选
   assert.equal(state.saved[1].metadata.usageDetails.inputTokens, 18)
   assert.equal(state.saved[1].metadata.usageDetails.outputTokens, 3)
   assert.equal((await send('bad', 1, '越界搜索')).status, 400)
+  assert.equal(search.mock.callCount(), 0)
   state.scope = { ...state.scope, knowledgeMode: 'mixed', scopeRevision: 2 }
   const mixed = await send('mixed', 2, ' 公开关键词 ')
   assert.equal(mixed.status, 200)
@@ -110,7 +123,11 @@ test('聊天路由和 AI SDK 真实流协议，普通聊天保留原工具，选
   assert.equal(skipped.status, 200)
   assert.doesNotMatch(await skipped.text(), /网1|测试公开标题|"type":"error"/)
   assert.deepEqual(state.saved[3].metadata.webSources, [])
-  assert.deepEqual(state.queries, ['公开关键词'])
+  assert.equal(state.calls[3].tools?.length ?? 0, 0)
+  assert.equal(search.mock.callCount(), 1)
+  const [url, options] = search.mock.calls[0].arguments
+  assert.equal(url, 'https://api.keenable.ai/v1/search')
+  assert.deepEqual(JSON.parse(options.body), { query: '公开关键词', max_results: 6, snippet_max_length: 1000 })
   assert.ok(!state.failed)
 })
 
@@ -207,14 +224,8 @@ test('回答网关明确拒绝建流才释放额度，未知错误保留预占',
 })
 
 test('Worker 经签名直传、确认分片和批次路由完成索引，核对中文原文', async (t) => {
-  const client = new S3Client({
-    endpoint: 'https://offline.invalid',
-    region: 'test',
-    forcePathStyle: true,
-    credentials: { accessKeyId: 'test', secretAccessKey: 'test' }
-  })
-  t.after(() => client.destroy())
-  uploads.files.sign = (...args) => signUpload(client, 'rag', ...args)
+  mockStorageConfig(t)
+  t.mock.method(uploads.files, 'sign', documentStorage.sign)
   const file = new File([pdfSample(['中文手册', '第二页'])], '说明.pdf', { type: 'application/pdf' })
   const target = { baseId: 'manuals', requestId: 'request1', name: file.name }
   const stages = []
@@ -248,11 +259,11 @@ test('Worker 经签名直传、确认分片和批次路由完成索引，核对�
   assert.equal(result.status, 'ready')
   await imports.processVersion('A', version, 0)
   assert.equal(uploads.docs.get(result.documentId).activeVersionId, version)
-  assert.equal((await imports.preview('A', version)).text, '中文手册\n第二页')
-  await assert.rejects(imports.preview('B', version), { status: 404 })
+  assert.equal((await uploads.preview('A', version)).text, '中文手册\n第二页')
+  await assert.rejects(uploads.preview('B', version), { status: 404 })
 })
 
-function mockBucket(t, objects) {
+function mockStorageConfig(t) {
   const previous = process.env
   process.env = {
     ...previous,
@@ -264,6 +275,10 @@ function mockBucket(t, objects) {
   t.after(() => {
     process.env = previous
   })
+}
+
+function mockBucket(t, objects) {
+  mockStorageConfig(t)
   t.mock.method(getChatAttachments(), 'download', async (key) => {
     const bytes = objects.get(key)
     if (!bytes) throw new Error('missing')
@@ -534,7 +549,7 @@ test('PDF 确认路由限制页面数据大小，浏览器提取的正文进入�
   state.user = 'A'
   assert.equal((await batch(1)).status, 409)
   assert.equal((await (await batch(0)).json()).data.status, 'ready')
-  assert.equal((await imports.preview('A', id)).text, '中文原文')
+  assert.equal((await uploads.preview('A', id)).text, '中文原文')
 })
 
 test('附件提交前使用服务端模型窗口，超出时不申请轮次也不调用模型', async (t) => {

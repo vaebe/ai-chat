@@ -7,8 +7,9 @@ import { fixture, textInput, handbook, other, update } from './import-fixtures.m
 const { emptySearch, retrieve, selectEvidence } = await import('@/app/ai/knowledge/search/retrieval')
 const { answerTurn } = await import('@/app/ai/server/answer')
 const { emptyScope, nextScope } = await import('@/app/ai/knowledge/server/scope')
-const { readCitation, restoreCitations, citationStream } = await import('@/app/ai/knowledge/server/citations')
-const { insufficient } = await import('@/app/ai/server/context')
+const { citationStream } = await import('@/app/ai/knowledge/citation-text')
+const { readCitation, restoreCitations } = await import('@/app/ai/knowledge/server/citations')
+const { insufficient } = await import('@/app/api/chat/prompts')
 const { HttpError } = await import('@/lib/http')
 
 const scope = nextScope(

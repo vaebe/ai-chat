@@ -16,12 +16,13 @@ import { gateway } from '@ai-sdk/gateway'
 import { getReasoningEfforts } from '@/app/ai/reasoning'
 import { HttpError } from '@/lib/http'
 import { modelMessage } from './attachments.ts'
-import { estimateMessageTokens, fitToolStep, historyWithin, maxAnswerTokens, type knowledgePrompt } from './context.ts'
+import { estimateMessageTokens, fitToolStep, historyWithin, maxAnswerTokens } from './context.ts'
 import { estimateTokens } from '../knowledge/search/retrieval.ts'
 import { isRateLimited, reserveUsage, settleUsage } from '../knowledge/server/usage.ts'
 import type { ChatInput } from './request.ts'
 import { completeTurn, checkActive, type Turn } from './turns.ts'
-import { ordinaryTools } from './tools/ordinary.ts'
+import { ordinaryTools } from '@/app/api/chat/tools/tool-manager'
+import { ordinaryPrompt, type knowledgePrompt } from '@/app/api/chat/prompts'
 
 function modelSettings(
   { model, reasoningEffort }: ChatInput,
@@ -100,7 +101,8 @@ export async function ordinaryChat(
   inputLimit: number,
   signal: AbortSignal
 ) {
-  const { tools, instructions } = ordinaryTools(input)
+  const { tools, toolsDescription } = ordinaryTools(input.userTools?.enableWebSearch)
+  const instructions = ordinaryPrompt(input.date, input.timestamp, toolsDescription)
   const availableTools = Object.keys(tools)
   const budget = inputLimit - estimateTokens(instructions) - availableTools.length * 200
   const previous = historyWithin(history, turn.scope, budget - estimateMessageTokens(input.message.parts))

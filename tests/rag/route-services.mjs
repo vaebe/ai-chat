@@ -15,7 +15,6 @@ export const state = {
   authCalls: 0,
   saved: [],
   searches: 0,
-  queries: [],
   reservations: [],
   calls: [],
   seen: new Set()
@@ -94,10 +93,6 @@ export const reserveUsage = async (key) => {
 }
 export const settleUsage = async (key, tokens, released) => {
   state.actual = { key, tokens, released }
-}
-export const searchPublic = async (query) => {
-  state.queries.push(query)
-  return [{ url: 'https://public.invalid/item', title: '测试公开标题', snippet: '测试摘要' }]
 }
 export const searchKnowledge = async () => {
   state.searches++

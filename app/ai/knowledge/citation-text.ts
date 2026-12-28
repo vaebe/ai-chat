@@ -1,5 +1,7 @@
+import type { KnowledgeCitation } from './types.ts'
+
 // 模型分片可能恰好截断反引号、围栏或引用。服务端编号和页面链接只处理代码以外的正文。
-export function createCitationTextMapper(transform: (text: string) => string) {
+function createCitationTextMapper(transform: (text: string) => string) {
   let pending = ''
   let fence = ''
   let inline = ''
@@ -56,4 +58,85 @@ export function createCitationTextMapper(transform: (text: string) => string) {
     }
     return output
   }
+}
+
+// 模型可能跨多个 token 写完 [K1]，编号只对正文生效。
+export function citationStream(evidence: Omit<KnowledgeCitation, 'order'>[], webCount = 0) {
+  const citedPages = new Set<number>()
+  const citations: KnowledgeCitation[] = []
+  let invalid = false
+  const write = createCitationTextMapper((text) => {
+    return text.replace(/(?:\[|〔|【)([KW]\d+)(?:\]|〕|】)|〔网?\d+〕/g, (_token, ref: string) => {
+      if (ref?.startsWith('W') && /^W[1-6]$/.test(ref) && Number(ref.slice(1)) <= webCount) {
+        const order = Number(ref.slice(1))
+        citedPages.add(order)
+        return '〔网' + order + '〕'
+      }
+      const source = evidence.find((s) => s.ref === ref)
+      if (!source) {
+        invalid = true
+        return '〔来源未核实〕'
+      }
+      let record = citations.find((c) => c.ref === ref)
+      if (!record) {
+        const { documentId, versionId, chunkId, name, headingPath, page, paragraph } = source
+        record = {
+          ref,
+          order: citations.length + 1,
+          documentId,
+          versionId,
+          chunkId,
+          name,
+          headingPath,
+          page,
+          paragraph
+        }
+        citations.push(record)
+      }
+      return '〔' + record.order + '〕'
+    })
+  })
+  return {
+    write,
+    citations,
+    citedPages,
+    get invalid() {
+      return invalid
+    }
+  }
+}
+
+export type WebSource = { order: number; title: string; url: string }
+
+export function webSourcesForTurn(sources?: { url: string; title?: string; order?: number }[]): WebSource[] {
+  if (!Array.isArray(sources)) return []
+  return sources.flatMap((source, index) => {
+    const url = source?.url
+    if (typeof url !== 'string' || !/^https?:\/\//i.test(url) || !URL.canParse(url)) return []
+    const title = typeof source.title === 'string' && source.title.trim()
+    // 保留原始序号，过滤无效地址后不能把〔网2〕错配给第三条。
+    const order = source.order ?? index + 1
+    if (!Number.isInteger(order) || order < 1 || order > 6) return []
+    return [{ order, title: title || url, url }]
+  })
+}
+
+export function linkCitations(
+  text: string,
+  citations: Pick<KnowledgeCitation, 'ref' | 'order'>[],
+  web: Pick<WebSource, 'order'>[] = []
+) {
+  if (!citations.length && !web.length) return text
+  const byOrder = new Map(citations.map((item) => [item.order, item.ref]))
+  const link = createCitationTextMapper((prose) =>
+    prose.replace(/〔(网?)(\d+)〕/g, (value, kind, order) => {
+      if (kind === '网') {
+        const source = web.find((item) => item.order === Number(order))
+        return source ? `[${value}](#web-source-${source.order})` : value
+      }
+      const ref = byOrder.get(Number(order))
+      return ref ? `[${value}](#source-${ref})` : value
+    })
+  )
+  return link(text, true)
 }

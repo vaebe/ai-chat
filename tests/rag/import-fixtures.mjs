@@ -3,6 +3,7 @@ import assert from 'node:assert/strict'
 import { randomUUID, hash } from 'node:crypto'
 
 const { makePlan } = await import('@/app/ai/knowledge/import/split')
+const { previewDocument } = await import('@/app/ai/knowledge/server/documents')
 const { createImports } = await import('@/app/ai/knowledge/server/imports')
 const { HttpError, missing } = await import('@/lib/http')
 
@@ -164,6 +165,7 @@ export function fixture(options = {}) {
   })
   return {
     api,
+    preview: (userId, versionId, page) => previewDocument(userId, versionId, page, store, files),
     async stageText(userId, { text, ...target }) {
       const bytes = new TextEncoder().encode(text)
       const digest = hash('sha256', bytes)

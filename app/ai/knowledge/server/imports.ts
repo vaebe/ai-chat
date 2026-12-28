@@ -3,8 +3,8 @@ import { randomUUID, hash } from 'node:crypto'
 import { z } from 'zod'
 import { HttpError, missing } from '@/lib/http'
 import type { ImportResult, UploadTicket } from '../types.ts'
-import { decodeText, sourceText } from '../import/split.ts'
-import { previewPageSize, planBytes, fileBytes } from '../import/limits.ts'
+import { sourceText } from '../import/split.ts'
+import { planBytes, fileBytes } from '../import/limits.ts'
 import { pluginFor, validateUpload } from '../import/formats.ts'
 import { validatePlan } from './validate-plan.ts'
 import { dimensions, indexProfile } from '../search/profile.ts'
@@ -13,19 +13,17 @@ import {
   metadata,
   preparation,
   progress,
-  temporaryKey,
-  documentPrefix,
   canReplace,
   release,
   claim,
   checkClaim,
   type Version
 } from './versions.ts'
-import { maxPages, type CloudPdfParser } from '../import/pdf.ts'
+import type { CloudPdfParser } from '@/app/ai/knowledge/import/pdf'
 import { documentStore, type ImportStore, type ImportTx } from './documents.ts'
 import { embedDocuments } from '../search/embedding.ts'
 import { cloudPdf, processCloudPdf } from './cloud.ts'
-import { documentStorage } from './storage.ts'
+import { documentStorage, originalKey, temporaryKey, planKey, type FileStore } from './storage.ts'
 
 const planFile = z.object({
   size: z.number().int().positive().max(planBytes),
@@ -40,17 +38,6 @@ const ticket = metadata
   .strict()
 type RequestInfo = z.infer<typeof ticket>
 
-export type FileStore = {
-  copy: (from: string, to: string) => Promise<void>
-  get: (key: string, size: number) => Promise<Uint8Array>
-  sign: (
-    key: string,
-    size: number,
-    contentType: string,
-    digest: string,
-    expiresIn: number
-  ) => Promise<Required<Pick<UploadTicket, 'url' | 'headers' | 'method' | 'expiresAt'>>>
-}
 type Dependencies = {
   store: ImportStore
   files: FileStore
@@ -73,10 +60,6 @@ function result(v: Version, unchanged: boolean): ImportResult {
 
 function mime(name: string) {
   return pluginFor(name).mime
-}
-
-function planKey(v: Version, digest: string) {
-  return documentPrefix(v.documentId, v.id) + 'plan-' + digest
 }
 
 function checkFile(v: Version, bytes: Uint8Array) {
@@ -134,7 +117,7 @@ export function createImports({ store, files, embed, cloud, clock = Date.now }: 
       digest,
       size,
       indexProfile,
-      objectKey: documentPrefix(doc.id, versionId) + 'original',
+      objectKey: originalKey(doc.id, versionId),
       preparation: info.preparation,
       uploadUntil: null,
       uploaded: false,
@@ -240,7 +223,7 @@ export function createImports({ store, files, embed, cloud, clock = Date.now }: 
     if (!reserved.claimed) return result(v, true)
     try {
       // 每次确认都复制到独立路径。先固定这一份字节再校验，迟到的复制不能覆盖已确认的版本。
-      const objectKey = documentPrefix(v.documentId, v.id) + v.leaseId
+      const objectKey = originalKey(v.documentId, v.id, v.leaseId)
       await files.copy(temporaryKey(v.id), objectKey)
       const bytes = await files.get(objectKey, v.size)
       checkFile(v, bytes)
@@ -289,46 +272,6 @@ export function createImports({ store, files, embed, cloud, clock = Date.now }: 
       })
       throw cause
     }
-  }
-
-  async function preview(
-    userId: string,
-    versionId: string,
-    page?: number
-  ): Promise<{ name: string; text: string; pages?: number; startOffset?: number }> {
-    if (page !== undefined) z.number().int().min(1).max(maxPages).parse(page)
-    const initial = await store.atomic(userId, async (tx) => {
-      const v = await tx.version(id.parse(versionId))
-      if (!v.uploaded || v.status !== 'ready') return missing()
-      if (v.preparation === 'worker-cloud' || pluginFor(v.name).output === 'pages')
-        return { cached: true as const, name: v.name, ...(await tx.pdf.text(v.id, page)) }
-      return { cached: false as const, v }
-    })
-    if (initial.cached) return { name: initial.name, text: initial.text, pages: initial.pages }
-    const { v } = initial
-    const bytes = await files.get(v.objectKey, v.size)
-    if (bytes.length !== v.size || hash('sha256', bytes) !== v.digest) throw new HttpError(409, '文档原件校验失败')
-    const plugin = pluginFor(v.name)
-    const content =
-      plugin.output === 'text'
-        ? decodeText(bytes)
-        : await plugin.read(new File([new Uint8Array(bytes)], v.name), 'browser')
-    if (content === null) throw new HttpError(409, '原文不可用，请重新导入')
-    const text = typeof content === 'string' ? content : sourceText(content)
-    const current = await store.atomic(userId, (tx) => tx.version(v.id))
-    if (current.status !== 'ready') return missing()
-    if (page !== undefined && text.length > previewPageSize) {
-      // 按 UTF-16 偏移分页，边界避开代理对，拼回去仍是原文。
-      const boundary = (index: number) => {
-        const pos = index * previewPageSize
-        return /[\uDC00-\uDFFF]/.test(text.charAt(pos)) ? pos - 1 : pos
-      }
-      const pages = Math.ceil(text.length / previewPageSize)
-      if (page > pages) throw new HttpError(400, '预览页码超出范围')
-      const startOffset = boundary(page - 1)
-      return { name: v.name, text: text.slice(startOffset, boundary(page)), pages, startOffset }
-    }
-    return { name: v.name, text }
   }
 
   // 每次请求只领取一批。文件和模型调用全部留在事务外。
@@ -399,7 +342,6 @@ export function createImports({ store, files, embed, cloud, clock = Date.now }: 
     status: (userId: string, versionId: string) =>
       store.atomic(userId, async (tx) => progress(await tx.version(id.parse(versionId)), clock())),
     complete,
-    preview,
     processVersion,
     authorize
   }
