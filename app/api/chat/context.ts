@@ -1,8 +1,8 @@
 import type { UIMessage, ModelMessage } from 'ai'
-import { sameScopeHistory } from './history.ts'
+import { sameScopeHistory } from '@/app/ai/server/history'
 import { HttpError } from '@/lib/http'
-import type { KnowledgeScope } from '../knowledge/types.ts'
-import { estimateTokens } from '../knowledge/search/retrieval.ts'
+import type { KnowledgeScope } from '@/app/ai/knowledge/types'
+import { estimateTokens } from '@/app/ai/token-budget'
 import { attachmentReference, maxAttachments } from '@/app/ai/message-parts'
 
 export const maxAnswerTokens = 4096

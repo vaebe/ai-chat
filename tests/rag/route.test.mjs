@@ -3,6 +3,7 @@ import { hash } from 'node:crypto'
 import { registerHooks } from 'node:module'
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
+import { readUIMessageStream } from 'ai'
 import { createGateway } from '@ai-sdk/gateway'
 import { readSample, pdfSample } from './file-samples.mjs'
 import { state, uploads } from './route-services.mjs'
@@ -21,11 +22,11 @@ const { importFile } = await import('@/app/ai/knowledge/import/import-file')
 const mocks = new Set([
   '@clerk/nextjs/server',
   '@ai-sdk/gateway',
-  './model-catalog.ts',
+  '@/app/ai/server/model-catalog',
   '@/lib/prisma',
-  './turns.ts',
-  '../knowledge/server/usage.ts',
-  '../knowledge/search/query.ts'
+  '@/app/ai/server/turns',
+  '@/app/ai/knowledge/server/usage',
+  '@/app/ai/knowledge/search/query'
 ])
 const hooks = registerHooks({
   resolve(name, context, next) {
@@ -100,6 +101,19 @@ test('聊天路由和 AI SDK 真实流协议，普通聊天保留原工具，选
   const strict = await scoped.text()
   assert.doesNotMatch(strict, /"type":"error"|私有示例原文/)
   assert.match(strict, /〔1〕/)
+  const events = strict
+    .split('\n')
+    .filter((line) => line.startsWith('data: {'))
+    .map((line) => JSON.parse(line.slice(6)))
+  assert.equal(events.at(-1).type, 'finish')
+  assert.ok(events.slice(0, -1).every((e) => e.type !== 'finish' && !e.messageMetadata?.citations))
+  const ui = ReadableStream.from(events)
+  const messages = await Array.fromAsync(readUIMessageStream({ stream: ui, terminateOnError: true }))
+  const final = messages.at(-1)
+  assert.equal(final.id, state.saved[1].message.id)
+  assert.equal(final.parts.at(-1).text, state.saved[1].message.parts[0].text)
+  assert.equal(final.metadata.answerStatus, 'answered')
+  assert.equal(final.metadata.citations[0].name, '手册')
   assert.equal(state.calls[1].tools?.length ?? 0, 0)
   assert.match(JSON.stringify(state.calls[1].prompt), /私有示例原文/)
   assert.equal(state.saved[1].metadata.citations[0].chunkId, 'c1')
@@ -503,7 +517,7 @@ test('过期上传不能用于新消息，既有消息仍可回放，文本附�
   mockBucket(t, new Map([[chatObjectKey('A', 'chat', 'stored', part), bytes]]))
   await assert.rejects(modelMessage('A', 'chat', msg), { status: 400 })
   const restored = await modelMessage('A', 'chat', msg, true)
-  const { estimateMessageTokens } = await import('@/app/ai/server/context')
+  const { estimateMessageTokens } = await import('@/app/api/chat/context')
   assert.equal(estimateMessageTokens(restored.parts), estimateMessageTokens(msg.parts))
   assert.equal(restored.parts[0].url, 'data:text/plain;base64,' + bytes.toString('base64'))
 })
@@ -673,4 +687,147 @@ test('截断、过滤的回答保留原因，回放后不再进入完整历史',
   delete state.finishReason
   await (await send('after-partial')).text()
   assert.equal(state.calls.at(-1).prompt.filter((m) => m.role === 'assistant').length, 0)
+})
+
+test('两种回答只提交一次。保存失败、已取消或迟到的完成都不能发 finish 或开放引用', async (t) => {
+  const before = { ...state }
+  t.after(() => {
+    delete state.onCommit
+    Object.assign(state, before)
+  })
+  state.user = 'A'
+  const saves = state.saved.length
+  for (const mode of ['off', 'strict']) {
+    state.scope = { ...emptyScope(), knowledgeMode: mode, baseIds: mode === 'off' ? [] : ['kb'] }
+    for (const status of ['cancelled', 'failed', 'completed', 'exception']) {
+      let attempts = 0
+      state.onCommit = async () => {
+        attempts++
+        if (status === 'exception') throw new Error('db unavailable')
+        return { written: false, turnStatus: status }
+      }
+      const response = await (await send('late-' + mode + status)).text()
+      assert.equal(attempts, 1)
+      assert.match(response, /模拟回复/)
+      assert.match(response, status === 'cancelled' ? /本轮已停止/ : /未保存/)
+      assert.doesNotMatch(response, /"type":"finish"|"citations"|db unavailable/)
+      if (mode === 'strict') {
+        assert.equal(state.actual.released, false)
+        assert.equal(state.actual.tokens, 21)
+      }
+    }
+  }
+  assert.equal(state.saved.length, saves)
+})
+
+test('检索失败提示只有本次写入才能发 finish，可回放并且不调用回答模型', async (t) => {
+  const before = { ...state }
+  t.after(() => {
+    delete state.search
+    delete state.onCommit
+    delete state.history
+    Object.assign(state, before)
+  })
+  state.user = 'A'
+  state.scope = { ...emptyScope(), knowledgeMode: 'strict', scopeRevision: 1, baseIds: ['kb'] }
+  state.history = []
+  state.search = async () => {
+    throw new Error('search failed')
+  }
+  const calls = state.calls.length
+  const output = await (await send('search-failure', 1)).text()
+  assert.equal(output.match(/"type":"finish"/g)?.length, 1)
+  assert.match(state.history.at(-1).parts, /检索失败/)
+  assert.equal(JSON.parse(state.history.at(-1).metadata).turnStatus, 'failed')
+  state.onCommit = async () => ({ written: false, turnStatus: 'failed' })
+  const late = await (await send('late-search-failure', 1)).text()
+  assert.match(late, /未保存/)
+  assert.doesNotMatch(late, /"type":"finish"|"citations"/)
+  assert.equal(state.calls.length, calls)
+})
+
+test('选库回答截断或过滤后不提交、不开放引用，已有用量照常结算', async (t) => {
+  const before = { ...state }
+  t.after(() => {
+    delete state.finishReason
+    delete state.interrupted
+    Object.assign(state, before)
+  })
+  state.user = 'A'
+  state.scope = { ...emptyScope(), knowledgeMode: 'strict', scopeRevision: 1, baseIds: ['kb'] }
+  const saves = state.saved.length
+  for (const reason of ['length', 'content-filter']) {
+    state.finishReason = reason
+    const output = await (await send('strict-' + reason, 1)).text()
+    assert.match(output, /回答未完成/)
+    assert.doesNotMatch(output, /"type":"finish"|"citations"/)
+    assert.equal(state.saved.length, saves)
+    assert.equal(state.actual.tokens, 21)
+    assert.equal(state.actual.released, false)
+  }
+  state.interrupted = true
+  const interrupted = await (await send('interrupted', 1)).text()
+  assert.match(interrupted, /"type":"error"/)
+  assert.doesNotMatch(interrupted, /"type":"finish"|"citations"|provider failed/)
+  assert.equal(state.saved.length, saves)
+  assert.equal(state.actual.tokens, undefined)
+  assert.equal(state.actual.released, false)
+})
+
+test('回答用量缺一项时不能按另一项的数字结算', async (t) => {
+  const before = { ...state }
+  t.after(() => {
+    delete state.usage
+    Object.assign(state, before)
+  })
+  state.user = 'A'
+  state.scope = { ...emptyScope(), knowledgeMode: 'strict', scopeRevision: 1, baseIds: ['kb'] }
+  state.usage = { inputTokens: { total: 18 }, outputTokens: {} }
+  const output = await (await send('missing-usage', 1)).text()
+  assert.match(output, /"type":"finish"/)
+  assert.equal(state.actual.released, false)
+  assert.equal(state.actual.tokens, undefined)
+})
+
+test('浏览器断开后仍提交一次，等待保存时只发送正文，提交完成才开放引用', async (t) => {
+  const before = { ...state }
+  t.after(() => {
+    delete state.onCommit
+    Object.assign(state, before)
+  })
+  state.user = 'A'
+  state.scope = { ...emptyScope(), knowledgeMode: 'strict', scopeRevision: 1, baseIds: ['kb'] }
+  for (const disconnect of [false, true]) {
+    const committed = Promise.withResolvers()
+    const pause = Promise.withResolvers()
+    let commits = 0
+    state.onCommit = async () => {
+      commits++
+      await pause.promise
+      committed.resolve()
+    }
+    const response = await send('disconnect-' + disconnect, 1)
+    const reader = response.body.getReader()
+    const decoder = new TextDecoder()
+    let output = ''
+    while (!output.includes('模拟回复')) {
+      const { value, done } = await reader.read()
+      assert.equal(done, false)
+      output += decoder.decode(value, { stream: true })
+    }
+    assert.doesNotMatch(output, /"type":"finish"|"citations"/)
+    const cancelled = disconnect && reader.cancel()
+    pause.resolve()
+    await committed.promise
+    if (disconnect) await cancelled
+    else {
+      reader.releaseLock()
+      let remaining = ''
+      for await (const chunk of response.body) remaining += decoder.decode(chunk, { stream: true })
+      assert.match(remaining, /"type":"finish"/)
+      assert.match(remaining, /"citations"/)
+    }
+    assert.equal(commits, 1)
+    assert.equal(state.saved.at(-1).turn.turnId, 'disconnect-' + disconnect)
+  }
 })

@@ -18,7 +18,6 @@ export default defineConfig([
   },
   {
     files: ['app/ai/**/server/**/*.{ts,tsx}', 'app/ai/actions.ts'],
-    ignores: ['app/ai/server/{chat,generation,answer}.ts'],
     rules: {
       'no-restricted-imports': [
         'error',

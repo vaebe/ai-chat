@@ -62,7 +62,10 @@ async function uploadAttachments(message: UIMessage, options: Send, request: typ
 }
 
 // 历史和知识库由服务端恢复。只传本轮问题和已上传的附件引用。
-export function createChatTransport(sendRequest = fetch, uploading?: (active: boolean) => void): ChatTransport<UIMessage> {
+export function createChatTransport(
+  sendRequest = fetch,
+  uploading?: (active: boolean) => void
+): ChatTransport<UIMessage> {
   const { accountId } = useConversationStore.getState()
   // 计算摘要、续签或直传期间可能切换账号。旧会话不能沿用新登录态继续提交。
   const request: typeof fetch = (...args) => {

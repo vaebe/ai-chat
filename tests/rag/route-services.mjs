@@ -24,12 +24,16 @@ export const auth = async () => {
   state.authCalls++
   return { userId: state.user }
 }
-export const sql = async () => [
-  {
-    ...state.scope,
-    bases: state.scope.bases.length ? state.scope.bases : state.scope.baseIds.map((id) => ({ id, name: id }))
-  }
-]
+export const searchPublic = (query) => state.searchPublic(query)
+export const sql = async (...args) =>
+  state.query
+    ? state.query(...args)
+    : [
+        {
+          ...state.scope,
+          bases: state.scope.bases.length ? state.scope.bases : state.scope.baseIds.map((id) => ({ id, name: id }))
+        }
+      ]
 export const transaction = async (run) => run(sql)
 export const db = {
   orm: {
@@ -76,9 +80,13 @@ export const claimTurn = async (turn, message) => {
   })
 }
 export const completeTurn = async (turn, message, metadata) => {
+  if (state.onCommit) {
+    const conflict = await state.onCommit(turn, message, metadata)
+    if (conflict) return conflict
+  }
   remember(message, metadata)
   state.saved.push({ turn, message, metadata })
-  return metadata
+  return { written: true, turnStatus: metadata.turnStatus }
 }
 export const checkActive = async (turn, versions) => {
   if (state.stopped || state.removed) throw new HttpError(409, '本轮已停止')
@@ -94,8 +102,9 @@ export const reserveUsage = async (key) => {
 export const settleUsage = async (key, tokens, released) => {
   state.actual = { key, tokens, released }
 }
-export const searchKnowledge = async () => {
+export const searchKnowledge = async (input) => {
   state.searches++
+  if (state.search) return state.search(input)
   return {
     status: 'ready',
     report: { items: [], estimatedTokens: 20, elapsedMs: 1 },
@@ -117,26 +126,24 @@ export function gateway(model) {
   return new MockLanguageModelV4({
     doStream: async (options) => {
       state.calls.push(options)
+      const suffix =
+        state.scope.knowledgeMode === 'off'
+          ? '。'
+          : JSON.stringify(options.prompt).includes('测试摘要')
+            ? '[K1][W1]'
+            : '[K1]'
+      const deltas = state.deltas ?? ['模拟回复', suffix]
       return {
         stream: convertArrayToReadableStream([
           { type: 'stream-start', warnings: [] },
           { type: 'text-start', id: 'x' },
-          { type: 'text-delta', id: 'x', delta: '模拟回复' },
-          {
-            type: 'text-delta',
-            id: 'x',
-            delta:
-              state.scope.knowledgeMode === 'off'
-                ? '。'
-                : JSON.stringify(options.prompt).includes('测试摘要')
-                  ? '[K1][W1]'
-                  : '[K1]'
-          },
+          ...deltas.map((delta) => ({ type: 'text-delta', id: 'x', delta })),
+          ...(state.interrupted ? [{ type: 'error', error: new Error('provider failed') }] : []),
           { type: 'text-end', id: 'x' },
           {
             type: 'finish',
             finishReason: { unified: state.finishReason ?? 'stop', raw: state.finishReason ?? 'stop' },
-            usage: { inputTokens: { total: 18 }, outputTokens: { total: 3 } }
+            usage: state.usage ?? { inputTokens: { total: 18 }, outputTokens: { total: 3 } }
           }
         ])
       }

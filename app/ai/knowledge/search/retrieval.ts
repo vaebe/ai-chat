@@ -1,3 +1,4 @@
+import { estimateTokens } from '../../token-budget.ts'
 import { tokenize } from './profile.ts'
 import type { KnowledgeCitation, RetrievalItem, RetrievalPreview, RetrievalReport } from '../types.ts'
 
@@ -49,11 +50,6 @@ export type SearchResult = {
 
 export function emptySearch(status: SearchStatus, clarification?: string): SearchResult {
   return { status, selected: [], report: { items: [], elapsedMs: 0, estimatedTokens: 0 }, preview: [], clarification }
-}
-
-export function estimateTokens(text: string) {
-  const latin = text.match(/[\x00-\x7f]/g)?.length ?? 0
-  return Math.ceil(latin / 3) + text.length - latin
 }
 
 export function passageText({ text, tableHeader }: Pick<Passage, 'text' | 'tableHeader'>) {

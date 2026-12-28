@@ -4,7 +4,6 @@ import assert from 'node:assert/strict'
 import { registerHooks } from 'node:module'
 import { createGateway } from '@ai-sdk/gateway'
 import { MockEmbeddingModelV4 } from 'ai/test'
-import { fixture, textInput } from './import-fixtures.mjs'
 
 // 保留真实 Gateway 和 embedMany 的返回及错误转换，只在当前测试进程替换 HTTP 与 SQL。
 const fake =
@@ -29,6 +28,7 @@ const hooks = registerHooks({
 const { embedDocuments, embedQuery } = await import('@/app/ai/knowledge/search/embedding')
 const { reserveUsage, settleUsage } = await import('@/app/ai/knowledge/server/usage')
 hooks.deregister()
+const { fixture, textInput } = await import('./import-fixtures.mjs')
 
 function setup(fetch, activeImports = 0) {
   state.model = createGateway({ baseURL: 'https://offline.invalid', apiKey: 'offline', fetch }).embeddingModel

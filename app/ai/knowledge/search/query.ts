@@ -93,15 +93,26 @@ const services: SearchServices = {
 
 export const searchKnowledge = (input: SearchInput) => retrieve(input, services)
 
-// 比较可能先后查两份资料。返回调试信息前再次核对全部片段，包括最终未选用的部分。
-export async function checkPreview(userId: string, baseIds: string[], chunkIds: string[]) {
+const unavailable = { empty: '知识库暂无资料', indexing: '资料仍在处理中', failed: '资料处理失败，请先重试导入' }
+
+export async function previewRetrieval(input: Pick<SearchInput, 'userId' | 'baseIds' | 'query' | 'requestId'>) {
+  const result = await searchKnowledge(input)
+  if (result.status !== 'ready') throw new HttpError(409, unavailable[result.status])
+  if (result.clarification) throw new HttpError(409, result.clarification)
+
+  // 比较可能先后查两份资料。返回原文前再次核对全部候选，包括最终未选用的片段。
+  const { userId, baseIds } = input
   await ownedBases(sql, userId, baseIds)
-  if (!chunkIds.length) return
-  const rows = await sql<{ id: string }>(`SELECT c.id ${activeChunks} AND c.id=ANY($4::text[])`, [
-    userId,
-    baseIds,
-    indexProfile,
-    chunkIds
-  ])
-  if (rows.length !== chunkIds.length) missing()
+  const chunkIds = result.preview.map((item) => item.chunkId)
+  if (chunkIds.length) {
+    const rows = await sql<{ id: string }>(`SELECT c.id ${activeChunks} AND c.id=ANY($4::text[])`, [
+      userId,
+      baseIds,
+      indexProfile,
+      chunkIds
+    ])
+    if (rows.length !== chunkIds.length) missing()
+  }
+  const items = result.preview.map((item) => ({ ...item, reason: item.selected ? '预计选用' : item.reason }))
+  return { report: { ...result.report, items }, notice: result.notice }
 }

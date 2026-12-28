@@ -7,7 +7,7 @@ const { latestRequest } = await import('@/app/ai/hooks/latest-request')
 const { useInputStore } = await import('@/app/ai/store/input-store')
 const { useConversationStore } = await import('@/app/ai/store/conversation-store')
 const { attachmentError, attachmentLimit, draftError, uploadInput } = await import('@/app/ai/message-parts')
-const { ChatRequestSchema } = await import('@/app/ai/server/request')
+const { ChatRequestSchema } = await import('@/app/api/chat/request')
 const { documentLocation, readExcerpt } = await import('@/app/ai/knowledge/excerpts')
 const { documentProgress } = await import('@/app/ai/knowledge/import/import-session')
 
