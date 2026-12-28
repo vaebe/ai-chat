@@ -14,7 +14,7 @@ const { pluginFor } = await import('@/app/ai/knowledge/import/formats')
 const { getFileHash } = await import('@/lib/browser-upload')
 const { emptyScope } = await import('@/app/ai/knowledge/server/scope')
 
-const { createChatTransport } = await import('@/app/ai/context/transport')
+const { createChatTransport } = await import('@/app/ai/[id]/transport')
 const { importFile } = await import('@/app/ai/knowledge/import/import-file')
 
 // Node 直接加载 Next 路由。只在本测试进程把登录、持久化、检索和网关指向内存服务。

@@ -1,8 +1,9 @@
 import { DefaultChatTransport, type ChatTransport, type UIMessage } from 'ai'
 import dayjs from 'dayjs'
 import { getFileHash, uploadFile } from '@/lib/browser-upload'
-import { draftFile, attachmentReference, maxAttachments } from '@/app/ai/context/message-parts'
-import { selectReasoningEffort, useInputStore } from '../store/input-store.ts'
+import { draftFile, attachmentReference, maxAttachments } from '@/app/ai/message-parts'
+import { useConversationStore } from '@/app/ai/store/conversation-store'
+import { selectReasoningEffort, useInputStore } from '@/app/ai/store/input-store'
 
 type Send = Parameters<ChatTransport<UIMessage>['sendMessages']>[0]
 type Ticket = { expiresAt?: string; url: string; headers: Record<string, string>; reference: string }
@@ -61,7 +62,13 @@ async function uploadAttachments(message: UIMessage, options: Send, request: typ
 }
 
 // 历史和知识库由服务端恢复。只传本轮问题和已上传的附件引用。
-export function createChatTransport(request = fetch, uploading?: (active: boolean) => void): ChatTransport<UIMessage> {
+export function createChatTransport(sendRequest = fetch, uploading?: (active: boolean) => void): ChatTransport<UIMessage> {
+  const { accountId } = useConversationStore.getState()
+  // 计算摘要、续签或直传期间可能切换账号。旧会话不能沿用新登录态继续提交。
+  const request: typeof fetch = (...args) => {
+    if (useConversationStore.getState().accountId !== accountId) throw new Error('账号已切换')
+    return sendRequest(...args)
+  }
   const transport = new DefaultChatTransport<UIMessage>({
     api: '/api/chat',
     fetch: request,

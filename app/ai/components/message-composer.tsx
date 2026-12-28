@@ -32,18 +32,17 @@ import {
 } from '@/components/ui/dialog'
 import { Input } from '@/components/ui/input'
 import type { ChatDraft } from '@/app/ai/conversation'
-import { attachmentAccept, attachmentHint, draftError, maxAttachments } from '@/app/ai/context/message-parts'
+import { attachmentAccept, attachmentHint, draftError, maxAttachments } from '@/app/ai/message-parts'
 import { prepareChatFile } from '@/app/ai/components/chat-image'
-import { useConversationStore } from '../store/conversation-store'
-import { selectReasoningEffort, useInputStore } from '../store/input-store'
-import { chooseBases } from '../context/chat-state'
+import { useConversationStore } from '@/app/ai/store/conversation-store'
+import { selectReasoningEffort, useInputStore } from '@/app/ai/store/input-store'
+import { chooseBases, restoreDraft } from '@/app/ai/context/chat-state'
 import { ModelSelectorDropdown } from './model-selector-dropdown'
 import { ReasoningEffortMenu } from './reasoning-effort-menu'
 import { KnowledgePicker, type ScopeControl } from './knowledge-picker'
 
 interface MessageComposerProps extends ScopeControl {
   draftId: string
-  initialFiles?: ChatDraft['files']
   onSubmit: (message: ChatDraft) => Promise<void>
   status: ChatStatus
   onStop?: () => void
@@ -99,7 +98,7 @@ function FailedDraft({ id, disabled, usingKnowledge }: { id: string; disabled: b
     files.length + draft.files.length > maxAttachments
   function restore() {
     const input = useInputStore.getState()
-    const next = [draft.text, input.drafts[id]].filter(Boolean).join('\n')
+    const next = restoreDraft(draft.text, input.drafts[id])
     if (next.length > (usingKnowledge ? 1800 : 100000)) {
       toast.error('合并后超过字数限制，请先处理当前输入')
       return
@@ -191,7 +190,6 @@ function SelectedBases({ scope, onChangeScope, disabled }: ScopeControl) {
 
 export function MessageComposer({
   draftId,
-  initialFiles,
   scope,
   onChangeScope,
   onSubmit,
@@ -236,8 +234,6 @@ export function MessageComposer({
   return (
     <>
       <PromptInput
-        key={initialFiles ? 'retry' : 'draft'}
-        initialFiles={initialFiles}
         onSubmit={submit}
         submitDisabled={locked || !!confirm || blocked || tooLong}
         attachmentsDisabled={usingKnowledge || locked}

@@ -5,12 +5,12 @@ import { usePathname } from 'next/navigation'
 import { useAuth } from '@clerk/nextjs'
 import { Loading } from '@/components/loading'
 import { toast } from 'sonner'
-import { ChatHeader } from './components/chat-header'
-import { LayoutSidebar } from './components/layout-sidebar'
-import { stopImports } from './knowledge/import/import-session'
-import KnowledgeLoading from './knowledge/loading'
-import { useInputStore, type ChatModel } from './store/input-store'
-import { useConversationStore } from './store/conversation-store'
+import { ChatHeader } from '@/app/ai/components/chat-header'
+import { LayoutSidebar } from '@/app/ai/components/layout-sidebar'
+import { stopImports } from '@/app/ai/knowledge/import/import-session'
+import KnowledgeLoading from '@/app/ai/knowledge/loading'
+import { useInputStore, type ChatModel } from '@/app/ai/store/input-store'
+import { useConversationStore } from '@/app/ai/store/conversation-store'
 
 async function getAiGatewayModels(signal: AbortSignal): Promise<ChatModel[]> {
   const response = await fetch('/api/models', { signal })
@@ -38,8 +38,7 @@ export default function AiLayout({ children }: { children: React.ReactNode }) {
   // 切换账号时先卸载原文预览，再清空对话和私有草稿。
   useEffect(() => {
     if (!isLoaded || accountId === (userId ?? undefined)) return
-    useConversationStore.getState().resetConversationState()
-    useConversationStore.setState({ accountId: userId ?? undefined })
+    useConversationStore.getState().resetConversationState(userId ?? undefined)
     useInputStore.setState({ drafts: {}, draftScopes: {}, webSearchEnabled: false })
   }, [isLoaded, userId, accountId])
 

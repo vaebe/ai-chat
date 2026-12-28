@@ -1,4 +1,4 @@
-import { attachmentError, attachmentLimit } from '../context/message-parts.ts'
+import { attachmentError, attachmentLimit } from '@/app/ai/message-parts'
 
 // Canvas 只能保留一帧。超限的 GIF 或带动画标志的图片需要用户自行处理。
 async function mayAnimate(file: File) {

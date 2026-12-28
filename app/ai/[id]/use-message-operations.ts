@@ -12,10 +12,10 @@ import {
 } from '@/app/ai/actions'
 import type { KnowledgeScope } from '@/app/ai/knowledge/types'
 import { DEFAULT_CONVERSATION_NAME, type ChatDraft } from '@/app/ai/conversation'
-import { useConversationStore } from '../store/conversation-store'
-import { useInputStore } from '../store/input-store'
-import { latestRequest } from './latest-request'
-import { createChatTransport } from '../context/transport'
+import { useConversationStore } from '@/app/ai/store/conversation-store'
+import { useInputStore } from '@/app/ai/store/input-store'
+import { latestRequest } from '@/app/ai/hooks/latest-request'
+import { createChatTransport } from './transport'
 import {
   cancelResult,
   waitingTurn,
@@ -25,9 +25,8 @@ import {
   prepareTurn,
   replayMessages,
   interruptedTurn,
-  restoreDraft,
   type ChatMetadata
-} from '../context/chat-state'
+} from '@/app/ai/context/chat-state'
 
 async function generateTitle(id: string) {
   try {
@@ -66,7 +65,6 @@ export function useMessageOperations(id: string) {
   const [requests] = useState(latestRequest)
   const activeTurn = useRef<string | null>(null)
   const stopping = useRef<ReturnType<typeof cancelTurn> | null>(null)
-  const [initialFiles, setInitialFiles] = useState<ChatDraft['files']>()
 
   const reload = useCallback(async () => {
     const current = requests.start()
@@ -129,8 +127,11 @@ export function useMessageOperations(id: string) {
         const info = chat.lastMessage?.metadata as ChatMetadata | undefined
         if (
           first &&
+          range.knowledgeMode === 'off' &&
+          accountId === useConversationStore.getState().accountId &&
           chat.lastMessage?.role === 'assistant' &&
-          !['cancelled', 'failed', 'partial'].includes(info?.answerStatus ?? '') &&
+          info?.turnStatus === 'completed' &&
+          info.answerStatus !== 'partial' &&
           activeTurn.current === turnId
         ) {
           void generateTitle(id)
@@ -138,18 +139,18 @@ export function useMessageOperations(id: string) {
       } catch (error) {
         // 提前停止时 POST 的 409 可能先于取消确认返回，不将主动停止当成发送冲突。
         if (stopping.current) await stopping.current.catch(() => undefined)
-        if (!current()) {
-          if (accountId && activeTurn.current === turnId && chat.lastMessage?.id === turnId) {
+        if (activeTurn.current !== turnId || accountId !== useConversationStore.getState().accountId) return
+        const unsent = chat.lastMessage?.id === turnId
+        if (unsent && accountId) {
+          // 附件不能只留在即将卸载的输入框里。已有新输入时也由用户决定是否合并。
+          if (current() && !draft.files.length && !useInputStore.getState().drafts[id]) {
+            input.setInputText(id, draft.text)
+          } else {
             keepFailedDraft(accountId, id, turnId, draft)
           }
-          return
         }
-        if (activeTurn.current !== turnId) return
-        // 冲突发生在建流前。保留原问题与正在输入的新草稿，等用户确认新范围后再发。
-        const nextDraft = useInputStore.getState().drafts[id]
-        if (chat.lastMessage?.id === turnId) {
-          input.setInputText(id, restoreDraft(draft.text, nextDraft))
-          if (first && draft.files.length) setInitialFiles(draft.files)
+        if (!current()) return
+        if (unsent) {
           setMessages((previous) => previous.filter((message) => message.id !== turnId))
         } else if (chat.lastMessage?.role === 'assistant') {
           setMessages((previous) => interruptedTurn(previous, turnId, 'failed'))
@@ -160,7 +161,8 @@ export function useMessageOperations(id: string) {
         } else {
           toast.error(error instanceof Error ? error.message : '发送消息失败，请重试')
         }
-        throw error
+        // 未提交的文件已随失败草稿暂存，让输入框释放原来的附件，避免恢复时重复添加。
+        if (!unsent) throw error
       } finally {
         if (activeTurn.current === turnId) activeTurn.current = null
       }
@@ -239,7 +241,6 @@ export function useMessageOperations(id: string) {
 
   return {
     messages,
-    initialFiles,
     status: recovering ? ('submitted' as const) : status,
     stage,
     scope,

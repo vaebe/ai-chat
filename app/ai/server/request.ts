@@ -3,7 +3,7 @@ import { reasoningEffortSchema } from '@/app/ai/reasoning'
 import { HttpError } from '@/lib/http'
 import type { KnowledgeScope } from '../knowledge/types.ts'
 import { checkRevision } from '../knowledge/server/scope.ts'
-import { chatParts } from '../context/message-parts.ts'
+import { chatParts } from '@/app/ai/message-parts'
 
 const id = z.string().trim().min(1).max(128)
 

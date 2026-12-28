@@ -8,7 +8,7 @@ import { db } from '@/lib/prisma'
 import { sql } from '@/lib/db'
 import { checkRevision, readScope } from '../knowledge/server/scope.ts'
 import { HttpError, missing } from '@/lib/http'
-import { attachmentLimit, attachmentReference, uploadInput } from '../context/message-parts.ts'
+import { attachmentLimit, attachmentReference, uploadInput } from '@/app/ai/message-parts'
 
 // 由账号、会话、消息和完整文件信息推导路径。不能用另一条消息的引用访问原件。
 export function chatObjectKey(userId: string, id: string, turnId: string, part: FileUIPart) {

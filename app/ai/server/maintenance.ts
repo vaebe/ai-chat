@@ -3,7 +3,7 @@ import { FilesError } from 'files-sdk'
 import { sql } from '@/lib/db'
 import { db } from '@/lib/prisma'
 import { chatObjectKey } from './attachments.ts'
-import { storedChatParts } from '../context/message-parts.ts'
+import { storedChatParts } from '@/app/ai/message-parts'
 import { getChatAttachments } from '@/lib/object-storage'
 
 // 进度存在私有桶，跨 Vercel 实例接着扫。浏览器签名只允许写入 messages/ 下的指定对象。

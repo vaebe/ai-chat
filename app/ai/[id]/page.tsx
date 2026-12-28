@@ -2,15 +2,14 @@
 
 import { useParams } from 'next/navigation'
 import Link from 'next/link'
-import { useMessageOperations } from '@/app/ai/hooks/use-message-operations'
+import { useMessageOperations } from './use-message-operations'
 import { MessageList } from './components/message-list'
-import { MessageComposer } from '../components/message-composer'
+import { MessageComposer } from '@/app/ai/components/message-composer'
 import { ResourceStatus } from '@/app/ai/components/resource'
 
 function ChatContent({ conversationId }: { conversationId: string }) {
   const {
     messages,
-    initialFiles,
     status,
     stage,
     scope,
@@ -44,7 +43,6 @@ function ChatContent({ conversationId }: { conversationId: string }) {
         <MessageComposer
           compact
           draftId={conversationId}
-          initialFiles={initialFiles}
           status={status}
           scope={scope}
           disabled={loading || saving || !!error || cancelling}

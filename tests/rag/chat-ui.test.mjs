@@ -6,12 +6,12 @@ const { linkCitations, webSourcesForTurn } = await import('@/app/ai/knowledge/ci
 const { latestRequest } = await import('@/app/ai/hooks/latest-request')
 const { useInputStore } = await import('@/app/ai/store/input-store')
 const { useConversationStore } = await import('@/app/ai/store/conversation-store')
-const { attachmentError, attachmentLimit, draftError, uploadInput } = await import('@/app/ai/context/message-parts')
+const { attachmentError, attachmentLimit, draftError, uploadInput } = await import('@/app/ai/message-parts')
 const { ChatRequestSchema } = await import('@/app/ai/server/request')
 const { documentLocation, readExcerpt } = await import('@/app/ai/knowledge/excerpts')
 const { documentProgress } = await import('@/app/ai/knowledge/import/import-session')
 
-const { createChatTransport } = await import('@/app/ai/context/transport')
+const { createChatTransport } = await import('@/app/ai/[id]/transport')
 const { importFile } = await import('@/app/ai/knowledge/import/import-file')
 const {
   cancelResult,
@@ -37,6 +37,17 @@ test('建会话锁定范围，首问只允许目标页取一次，发送时不�
   const { parts, body } = prepareTurn({ ...first.message, citations: ['K8'] }, first.scope, true)
   assert.deepEqual(parts, [{ type: 'text', text: draft.text }])
   assert.deepEqual(body, { scopeRevision: 3, userTools: { enableWebSearch: false } })
+  store.resetConversationState()
+})
+
+test('两次建会话先后返回，目标页仍能分别取回自己的首问，删除后不再发送', () => {
+  const store = useConversationStore.getState()
+  store.startConversation({ id: 'first', ...selected }, draft)
+  store.startConversation({ id: 'second', ...ordinaryScope }, { ...draft, text: '第二个问题' })
+  assert.equal(store.takeFirstMessage('first').message.text, draft.text)
+  assert.equal(store.takeFirstMessage('first'), undefined)
+  store.removeConversation('second')
+  assert.equal(store.takeFirstMessage('second'), undefined)
   store.resetConversationState()
 })
 
@@ -543,19 +554,62 @@ test('聊天附件中断、取消或选库冲突均不提交聊天，重试前�
   }
 })
 
+test('附件上传中途切换账号，不在新账号下继续提交旧问题', async () => {
+  const store = useConversationStore.getState()
+  store.resetConversationState('A')
+  const file = new File(['x'], '说明.txt', { type: 'text/plain' })
+  const part = { type: 'file', filename: file.name, mediaType: file.type, url: 'blob:sample', localFile: file }
+  const calls = []
+  const transport = createChatTransport(async (url, init) => {
+    calls.push(url)
+    if (url === '/api/chat/attachments') {
+      const [{ digest }] = JSON.parse(init.body).files
+      return Response.json([
+        {
+          url: 'https://storage.invalid/file',
+          reference: `/api/chat/attachments?message=turn&file=${Date.now()}-0-1-${digest}`
+        }
+      ])
+    }
+    store.resetConversationState('B')
+    return new Response(null, { status: init.method === 'PUT' ? 200 : 403 })
+  })
+  await assert.rejects(
+    transport.sendMessages({
+      chatId: 'chat',
+      trigger: 'submit-message',
+      messages: [{ id: 'turn', role: 'user', parts: [part] }]
+    })
+  )
+  assert.deepEqual(calls, ['/api/chat/attachments', 'https://storage.invalid/file'])
+  store.resetConversationState()
+})
+
 test('未发送草稿按会话和轮次恢复，不能让离页后到达的错误串入新账号', () => {
   useConversationStore.setState({ accountId: 'A' })
   const store = useConversationStore.getState()
   store.keepFailedDraft('A', 'chat', 'q1', draft)
   store.keepFailedDraft('A', 'chat', 'q1', draft)
-  store.keepFailedDraft('A', 'chat', 'q2', draft)
+  const file = new File(['编号 417'], '说明.txt', { type: 'text/plain' })
+  const failed = { ...draft, files: [{ type: 'file', filename: file.name, mediaType: file.type, localFile: file }] }
+  useInputStore.getState().setInputText('chat', '下一句')
+  store.keepFailedDraft('A', 'chat', 'q2', failed)
   store.dismissFailedDraft('chat', 'q1')
-  assert.deepEqual(useConversationStore.getState().failedDrafts.chat, [{ turnId: 'q2', draft }])
+  store.setCurrentConversation({ id: 'other' })
+  store.setCurrentConversation({ id: 'chat' })
+  const [entry] = useConversationStore.getState().failedDrafts.chat
+  assert.equal(entry.turnId, 'q2')
+  assert.equal(entry.draft.files[0].localFile, file)
+  assert.equal(useInputStore.getState().drafts.chat, '下一句')
+  assert.equal(restoreDraft(entry.draft.text, useInputStore.getState().drafts.chat), '读取失败的网页怎么办？\n下一句')
+  useInputStore.getState().setInputText('chat', '')
   store.resetConversationState()
-  useConversationStore.setState({ accountId: 'B' })
   store.keepFailedDraft('A', 'chat', 'q3', draft)
   assert.deepEqual(useConversationStore.getState().failedDrafts, {})
-  useConversationStore.setState({ accountId: undefined })
+  store.resetConversationState('B')
+  store.keepFailedDraft('A', 'chat', 'q3', draft)
+  assert.deepEqual(useConversationStore.getState().failedDrafts, {})
+  store.resetConversationState()
 })
 
 test('首页草稿记录本轮选库和混合模式，清空后不带到新对话', () => {
@@ -579,6 +633,8 @@ test('新会话锁定首次模型和推理强度，上传超过五分钟只续�
     { id: 'slow', ...ordinaryScope },
     { ...draft, files, model: 'original', reasoningEffort: 'high' }
   )
+  const input = useInputStore.getState()
+  t.after(() => input.resetInputState())
   const first = store.takeFirstMessage('slow')
   const { parts, body } = prepareTurn(first.message, first.scope, false)
   const batches = [],
@@ -598,6 +654,8 @@ test('新会话锁定首次模型和推理强度，上传超过五分钟只续�
     }
     if (init.method === 'PUT') {
       uploaded.push(url)
+      input.setSelectedModel('switched')
+      input.setReasoningEffort('low')
       now += 160000
       return new Response()
     }

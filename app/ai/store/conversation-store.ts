@@ -2,7 +2,7 @@ import { create } from 'zustand'
 import type { AiConversation, ChatDraft } from '@/app/ai/conversation'
 import type { KnowledgeScope } from '@/app/ai/knowledge/types'
 
-type PendingMessage = { conversationId: string; message: ChatDraft; scope: KnowledgeScope }
+type PendingMessage = { message: ChatDraft; scope: AiConversation & KnowledgeScope }
 
 interface ConversationState {
   accountId?: string
@@ -10,7 +10,7 @@ interface ConversationState {
   conversationListStatus: 'idle' | 'loading' | 'success' | 'error'
   hasMoreConversations: boolean
   currentConversation: AiConversation | null
-  pendingFirstMessage: PendingMessage | null
+  pendingFirstMessages: Map<string, PendingMessage>
   failedDrafts: Record<string, { turnId: string; draft: ChatDraft }[]>
 }
 
@@ -23,7 +23,7 @@ interface ConversationActions {
   fetchConversationList: (loadMore?: boolean) => Promise<void>
   keepFailedDraft: (accountId: string, id: string, turnId: string, draft: ChatDraft) => void
   dismissFailedDraft: (id: string, turnId: string) => void
-  resetConversationState: () => void
+  resetConversationState: (accountId?: string) => void
 }
 
 const defaultState: ConversationState = {
@@ -31,7 +31,7 @@ const defaultState: ConversationState = {
   conversationListStatus: 'idle',
   hasMoreConversations: false,
   currentConversation: null,
-  pendingFirstMessage: null,
+  pendingFirstMessages: new Map(),
   failedDrafts: {}
 }
 
@@ -55,14 +55,17 @@ export const useConversationStore = create<ConversationState & ConversationActio
     set((state) => {
       const failedDrafts = { ...state.failedDrafts }
       delete failedDrafts[id]
+      const pendingFirstMessages = new Map(state.pendingFirstMessages)
+      pendingFirstMessages.delete(id)
       return {
+        pendingFirstMessages,
         failedDrafts,
         conversationList: state.conversationList.filter((item) => item.id !== id),
         currentConversation: state.currentConversation?.id === id ? null : state.currentConversation
       }
     }),
 
-  // 离页后上传失败的原稿只留在当前账号内存中，避免覆盖返回后已输入的新内容。
+  // 未发送的原稿只留在当前账号内存中，避免覆盖后来输入的新内容。
   keepFailedDraft: (accountId, id, turnId, draft) =>
     set((state) => {
       if (accountId !== state.accountId) return state
@@ -82,16 +85,17 @@ export const useConversationStore = create<ConversationState & ConversationActio
   startConversation: (conversation, message) =>
     set((state) => ({
       conversationList: [conversation, ...state.conversationList],
-      currentConversation: conversation,
-      pendingFirstMessage: { conversationId: conversation.id, message, scope: conversation }
+      pendingFirstMessages: new Map(state.pendingFirstMessages).set(conversation.id, { message, scope: conversation })
     })),
 
   takeFirstMessage: (conversationId) => {
-    const pending = get().pendingFirstMessage
-    if (pending?.conversationId !== conversationId) return
+    const pending = get().pendingFirstMessages.get(conversationId)
+    if (!pending) return
 
     // 只让目标会话取走首条消息，发送前就清空，避免切换会话时重复发送。
-    set({ pendingFirstMessage: null })
+    const pendingFirstMessages = new Map(get().pendingFirstMessages)
+    pendingFirstMessages.delete(conversationId)
+    set({ pendingFirstMessages, currentConversation: pending.scope })
     return pending
   },
 
@@ -128,5 +132,5 @@ export const useConversationStore = create<ConversationState & ConversationActio
     }
   },
 
-  resetConversationState: () => set(defaultState)
+  resetConversationState: (accountId) => set({ ...defaultState, accountId })
 }))

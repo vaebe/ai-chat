@@ -3,7 +3,7 @@ import { sameScopeHistory } from './history.ts'
 import { HttpError } from '@/lib/http'
 import type { KnowledgeScope } from '../knowledge/types.ts'
 import { estimateTokens } from '../knowledge/search/retrieval.ts'
-import { attachmentReference, maxAttachments } from '../context/message-parts.ts'
+import { attachmentReference, maxAttachments } from '@/app/ai/message-parts'
 
 export const maxAnswerTokens = 4096
 export function inputBudget(model: string, parts?: UIMessage['parts'], contextWindow?: number) {
