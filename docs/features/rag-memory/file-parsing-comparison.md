@@ -47,7 +47,7 @@
 
 1. **定位信息要跟着文本入库。** [当前分块](../../../app/ai/knowledge/import/split.ts)和[引用查询](../../../app/ai/knowledge/server/citations.ts)主要保留标题、页码、段落。新增工作表、单元格范围和幻灯片编号时，导入、存储、分块、预览、引用都需要能传递这些信息。切换解析器版本后，保留旧版引用对应的原文。
 2. **自动识别会误判。** [当前自动模式](../../../app/ai/knowledge/import/browser-pdf.ts)发现任一页没有文字就选择整份云解析。真正空白页可能触发整份计费，只有页眉的扫描页却可能跳过 OCR。建议明确提示预计费用、发送范围和服务商，允许继续仅提取文字。只有在能可靠还原原页码和空页时，再考虑只发指定页面。
-3. **费用由供应商管理。** [项目 PDF 说明](./pdf.md)明确不设应用内月上限，[当前云端配置](../../../app/ai/knowledge/server/cloud.ts)按密钥启用。批量导入前核对供应商余额、自动充值和账单告警。[提交流程](../../../app/ai/knowledge/server/cloud.ts)通过[任务记录](../../../app/ai/knowledge/server/documents.ts)避免在提交结果不明时自动重传，接入其他服务时也应保留这一点。
+3. **费用由供应商管理。** [项目 PDF 说明](./pdf.md)明确不设应用内月上限，[当前云端配置](../../../app/ai/knowledge/import/server/cloud.ts)按密钥启用。批量导入前核对供应商余额、自动充值和账单告警。[提交流程](../../../app/ai/knowledge/import/server/cloud.ts)通过[任务记录](../../../app/ai/knowledge/server/documents.ts)避免在提交结果不明时自动重传，接入其他服务时也应保留这一点。
 
 ## 实际要花多少钱
 

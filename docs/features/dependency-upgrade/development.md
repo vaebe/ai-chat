@@ -17,7 +17,7 @@
 
 ## 联网工具
 
-在 [工具管理器](../../../app/ai/server/tools/ordinary.ts) 中，`enableWebSearch` 同时控制两个 [Keenable 工具](../../../app/ai/server/tools/keenable.ts)。关闭时不向模型注册它们。打开后由模型按需选择，使用服务端 `KEENABLE_API_KEY` 作为 `X-API-Key`，无需在前端填写。
+在 [工具管理器](../../../app/api/chat/tools/tool-manager.ts) 中，`enableWebSearch` 同时控制两个 [Keenable 工具](../../../app/api/chat/tools/keenable.ts)。关闭时不向模型注册它们。打开后由模型按需选择，使用服务端 `KEENABLE_API_KEY` 作为 `X-API-Key`，无需在前端填写。
 
 | 用户操作                   | 调用与结果                                                                                                                                                             |
 | -------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------- |

@@ -46,5 +46,5 @@
 ```
 
 - **浏览器**　替换 [browserPdf](../../../app/ai/knowledge/import/browser-pdf.ts) 的实现，一次调用返回全部页面。页码从 1 连续递增，保留空页。浏览器端不可放置服务密钥。
-- **云端**　实现 `CloudPdfParser`，在 [cloudPdf](../../../app/ai/knowledge/server/cloud.ts) 返回新的实例。为每个平台分配独立的英文标识，保留 `browser` 给浏览器。将平台返回值转换为统一结构。当前实现参考 [LlamaParse REST API](https://developers.llamaindex.ai/llamaparse/parse/guides/api-reference/) 和[逐页结果格式](https://developers.llamaindex.ai/llamaparse/parse/guides/response-format/)。
+- **云端**　实现 `CloudPdfParser`，在 [cloudPdf](../../../app/ai/knowledge/import/server/cloud.ts) 返回新的实例。为每个平台分配独立的英文标识，保留 `browser` 给浏览器。将平台返回值转换为统一结构。当前实现参考 [LlamaParse REST API](https://developers.llamaindex.ai/llamaparse/parse/guides/api-reference/) 和[逐页结果格式](https://developers.llamaindex.ai/llamaparse/parse/guides/response-format/)。
 - **切换前**　先让旧平台的识别请求完成。不要在轮询期间更换平台，以免把一个平台的任务号交给另一个平台。解析完成后按版本保存正文，预览不再请求解析平台。切换后用 `pnpm test:rag` 回归，并用经授权的真实样本核对页码、表格和计费。

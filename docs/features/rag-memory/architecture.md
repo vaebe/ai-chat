@@ -113,17 +113,17 @@ flowchart TB
 | 调整召回、排序、检索预览           | [检索](../../../app/ai/knowledge/search/)       | 预览与聊天复用同一查询。点击引用只按已保存的来源 ID 复核权限并读原文。   |
 | 消息、普通附件、停止生成、回答落库 | [聊天服务](../../../app/ai/server/)             | 聊天负责一轮问答的生命周期。选库时调用知识库的范围校验、检索和引用能力。 |
 
-[HTTP 路由](../../../app/api/) 负责鉴权、读取请求和构造响应。业务代码不反向导入路由。[公共目录](../../../lib/) 提供数据库事务、HTTP 处理和对象存储等共用能力。附件与知识库各自决定谁可以读写哪个对象。
+[聊天 API](../../../app/api/chat/route.ts) 负责按顺序校验请求、认领轮次、选择回答方式并提交结果。[页面操作](../../../app/ai/actions.ts) 与聊天 API 分别取得登录身份，共用服务端会话查询。[公共目录](../../../lib/) 提供数据库事务、HTTP 处理和对象存储等共用能力。附件与知识库各自决定谁可以读写哪个对象。
 
 ### 1. 上传与解析到底发生在哪
 
-[导入弹窗](../../../app/ai/knowledge/%5BbaseId%5D/import-dialog.tsx) 只收集选项。[工作区导入管理](../../../app/ai/knowledge/import/import-session.ts) 创建 [专用 Worker](../../../app/ai/knowledge/import/import.worker.ts)，执行 [importFile](../../../app/ai/knowledge/import/import-file.ts)。服务端从 [createImports](../../../app/ai/knowledge/server/imports.ts) 接手。
+[导入弹窗](../../../app/ai/knowledge/%5BbaseId%5D/import-dialog.tsx) 只收集选项。[工作区导入管理](../../../app/ai/knowledge/import/import-session.ts) 创建 [专用 Worker](../../../app/ai/knowledge/import/import.worker.ts)，执行 [importFile](../../../app/ai/knowledge/import/import-file.ts)。服务端从 [createImports](../../../app/ai/knowledge/import/server/imports.ts) 接手。
 
 1. Worker 按扩展名选插件。文字和本地可解析的文件先读内容、计算摘要、切段。粘贴的文字也包装为 TXT 或 MD 文件，共用同一条路径。
 2. `POST /api/knowledge/uploads` 检查用户、知识库、类型和大小。需要上传时，浏览器用短期签名直接 PUT 原件到私有桶。
 3. 若选择云端识别，Worker 调用 `POST /api/knowledge/uploads/{id}/recognize`。服务端校验原件，保存第三方任务号，只向 Worker 返回等待状态或逐页文字。拿到结果后仍由 Worker 切段。
 4. [分片数据](../../../app/ai/knowledge/import/split.ts) 含原件摘要、切点、页或段落位置和复用的标题等信息。TXT、MD 无需再上传正文。提交的数据超过 1,500,000 字节时，另申请 `POST /api/knowledge/uploads/{id}/plan` 签名地址，直传分片文件，最大 32 MiB。分片留在浏览器执行。
-5. `POST /api/knowledge/uploads/{id}/complete` 固定原件副本，校验摘要、[分片边界和单段输入长度](../../../app/ai/knowledge/server/validate-plan.ts)。服务端按切点取原文，保存片段和关键词，返回总段数。它不会重新计算文档的切点。浏览器提取的版面文字由客户端提供，不能保证逐字与原件一致。
+5. `POST /api/knowledge/uploads/{id}/complete` 固定原件副本，校验摘要、[分片边界和单段输入长度](../../../app/ai/knowledge/import/server/validate-plan.ts)。服务端按切点取原文，保存片段和关键词，返回总段数。它不会重新计算文档的切点。浏览器提取的版面文字由客户端提供，不能保证逐字与原件一致。
 6. Worker 调用 [POST /api/knowledge/versions/{id}/process](../../../app/api/knowledge/versions/%5Bid%5D/process/route.ts)，提交已经写入的片段数 `offset`。服务端按账号和版本取下一批，返回实际完成数量。Worker 等到最后一批返回 `ready` 再通知用户。
 
 | 插件     | 默认解析                                    | 可选路径与边界                                                            |
@@ -135,7 +135,7 @@ flowchart TB
 
 正文统一最多 200 万个 Unicode 码点，每份最多 12,000 个片段。片段过多时先尝试按长度重切。粘贴文本与文件统一通过 Worker 生成分片计划。
 
-详见 [上传策略](../../../app/ai/knowledge/import/formats.ts)、[解析插件](../../../app/ai/knowledge/import/formats.ts)、[切段](../../../app/ai/knowledge/import/split.ts) 和 [云端服务](../../../app/ai/knowledge/server/cloud.ts)。
+详见 [上传策略](../../../app/ai/knowledge/import/formats.ts)、[解析插件](../../../app/ai/knowledge/import/formats.ts)、[切段](../../../app/ai/knowledge/import/split.ts) 和 [云端服务](../../../app/ai/knowledge/import/server/cloud.ts)。
 
 ### 2. 索引是怎么做出来的
 
@@ -152,7 +152,7 @@ flowchart TB
 
 每批成功后在数据库保存向量和进度。最后核对当前版本下的有效向量数，全部齐了才切换生效版本。替换文档期间旧版仍然能查。发布后，旧版进入 `superseded`，设置 30 天后的清理时间，到期需要维护任务实际执行。
 
-相关代码在 [向量配置和分词](../../../app/ai/knowledge/search/profile.ts)、[向量调用](../../../app/ai/knowledge/search/embedding.ts)、[批次处理](../../../app/ai/knowledge/server/imports.ts) 和 [保存与发布](../../../app/ai/knowledge/server/documents.ts)。
+相关代码在 [向量配置和分词](../../../app/ai/knowledge/search/profile.ts)、[向量调用](../../../app/ai/knowledge/search/embedding.ts)、[批次处理](../../../app/ai/knowledge/import/server/imports.ts) 和 [保存与发布](../../../app/ai/knowledge/server/documents.ts)。
 
 ### 3. 一次聊天如何查到原文
 
@@ -164,7 +164,7 @@ flowchart TB
 | `strict` 仅知识库    | 选中库里的有效原文               | 不联网搜索，仍会调用在线模型             |
 | `mixed` 知识库加联网 | 库内原文和可用的网页标题、摘要   | 每轮单独确认公开词。没有公开词就跳过搜索 |
 
-界面从 [知识库选择器](../../../app/ai/components/knowledge-picker.tsx) 和 [输入框](../../../app/ai/components/message-composer.tsx) 发起，服务端从 [聊天路由](../../../app/api/chat/route.ts) 调用 [prepareChat](../../../app/ai/server/chat.ts) 校验并认领本轮，再由 [answerTurn](../../../app/ai/server/answer.ts) 选择回答流程。
+用户从[知识库选择器](../../../app/ai/components/knowledge-picker.tsx)选择范围，在[输入框](../../../app/ai/components/message-composer.tsx)提交。[聊天入口](../../../app/api/chat/route.ts)在开流前核对范围版本并[认领轮次](../../../app/ai/server/turns.ts)，再按已保存的范围选择[普通聊天](../../../app/api/chat/ordinary.ts)或[选库回答](../../../app/api/chat/knowledge.ts)。普通聊天的[工具清单](../../../app/api/chat/tools/tool-manager.ts)同时决定注册项和工具说明。
 
 1. **确定在哪找。** 服务端检查当前用户、对话、已保存的选库范围和范围版本号。切换知识库后，旧页面提交的过时范围会被拒绝。只查属于当前账号和选中库、未删除、已经发布且索引配置匹配的版本。
 2. **理解追问。** 「那如果失败呢」可以借用同一范围内的上一问和有效来源标题。指代不明时会请用户说清楚。上一轮模型写的结论不能直接当成本轮证据。
@@ -173,9 +173,11 @@ flowchart TB
 5. **拼出本轮输入。** 服务端把问题、选中原文、必要的历史问题和话题摘要、可选网页结果交给聊天模型。知识库路径不给模型普通聊天工具。在严格模式下，没有可用证据就由程序直接返回原因，跳过生成。混合模式若只有网页可用，可只根据网页回答并提示。
 6. **边生成边核对编号。** `[K1]` 指库内原文，`[W1]` 指网页。引用不存在的编号会标为未核实。服务端在调用模型与保存时复核版本、会话和取消状态。相关资料失效时，可能已看到流式文字，但最终回复未保存。
 
+两条生成路径都把回答和结束原因交回聊天入口。入口只在事务确认本次确实写入后发送完成事件。检索失败提示可能已保存，取消的轮次也可能已有终态，仅凭轮次状态无法判断是否写入。问题向量化与选库回答在请求发出前再次复核依赖，[用量结算](../../../app/ai/knowledge/server/usage.ts)与消息提交分开。
+
 **搜到、送入模型、被引用是三个不同的集合。** 搜到的 20 段里，可能只有 3 段被送入模型，回答最后只引用了 1 段。这也解释了为什么导入 200 万字后，问一次「总结整本书」无法保证逐章覆盖。当前问答没有逐章遍历再汇总的步骤。
 
-需要查细节可直接看 [SQL 范围与两路查询](../../../app/ai/knowledge/search/query.ts)、[检索与筛选规则](../../../app/ai/knowledge/search/retrieval.ts)、[模型输入](../../../app/ai/server/context.ts) 和 [引用转换与回查](../../../app/ai/knowledge/server/citations.ts)。
+需要查细节可直接看 [SQL 范围与两路查询](../../../app/ai/knowledge/search/query.ts)、[检索与筛选规则](../../../app/ai/knowledge/search/retrieval.ts)、[模型输入](../../../app/api/chat/context.ts) 和 [引用转换与回查](../../../app/ai/knowledge/server/citations.ts)。
 
 ### 4. 数据放在哪，哪些会被记住
 
@@ -199,7 +201,9 @@ flowchart TB
 | 聊天与历史             | `ai_message`、`conversation_summary`                | 保存消息、检索报告中的标识与分数、引用关系和话题摘要 |
 | 取消与用量             | `pending_turn_cancel`、`usage_reservation`          | 处理取消和保存的先后顺序，登记导入、查询、回答消耗   |
 
-引用回查会重新核实账号和消息关联。换版后，仍在保留期内的引用会显示「引用旧版」。文档删除或旧版失效后，原回答文字可以保留，来源会变为不可用。不能拿新版文字冒充当时引用的内容。
+[会话历史](../../../app/ai/server/history.ts)通过知识库核对[生效版本](../../../app/ai/knowledge/server/versions.ts)和已引用的标题，用于追问和摘要。已开始的回答在换版后仍可引用保留期内的旧资料。新问题只使用当前版本。[引用回查](../../../app/ai/knowledge/server/citations.ts)会重新核实账号和消息关联。换版后，仍在保留期内的引用会显示「引用旧版」。文档删除或旧版失效后，原回答文字可以保留，来源会变为不可用。不能拿新版文字冒充当时引用的内容。
+
+[原文预览](../../../app/ai/knowledge/server/documents.ts)直接读缓存页或从[知识库存储](../../../app/ai/knowledge/server/storage.ts)取原件。读回后核对原件摘要和版本，预览无需再次识别或向量化。
 
 **「记忆」具体记了什么？** 这个知识库问答流程会筛选同一会话范围内、有有效来源的已回答轮次。近期问题用于理解追问。达到 6 个符合条件的轮次后，会按每 3 轮一组摘取早期问题和来源标题，最多覆盖 9 个早期轮次，保留最近 3 至 5 轮作上下文。预算不足时还会裁剪。这里没有把聊天自动写成跨会话的个人知识库。
 
@@ -273,7 +277,7 @@ sequenceDiagram
 | 送入模型，答案却不对     | 对照原文、问题、来源编号和实际引用，确认原文是否足够回答 |
 | 旧回答在，引用打不开     | 文档删除、旧版到期或账号权限变化                         |
 
-开发者工具 Network 里能看到上传授权、原件 PUT、确认、页面推进请求以及 `/api/chat`。检索测试用 Server Action，服务端到数据库、向量模型和 OCR 服务的请求不会直接列在浏览器里。界面入口见 [检索测试与本轮详情](../../../app/ai/knowledge/retrieval-report.tsx) 和 [测试检索 Action](../../../app/ai/knowledge/search/preview.ts)。
+开发者工具 Network 里能看到上传授权、原件 PUT、确认、页面推进请求以及 `/api/chat`。检索测试用 Server Action，服务端到数据库、向量模型和 OCR 服务的请求不会直接列在浏览器里。界面入口见 [检索测试与本轮详情](../../../app/ai/knowledge/retrieval-report.tsx) 和 [测试检索 Action](../../../app/ai/knowledge/actions.ts)。
 
 ### 8. 后续怎么加 PPT 插件
 
