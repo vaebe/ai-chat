@@ -1,9 +1,9 @@
 import type { UIMessage, ModelMessage } from 'ai'
-import { sameScopeHistory } from './history.ts'
+import { sameScopeHistory } from '@/app/ai/server/history'
 import { HttpError } from '@/lib/http'
-import type { KnowledgeScope } from '../knowledge/types.ts'
-import { estimateTokens } from '../knowledge/search/retrieval.ts'
-import { attachmentReference, maxAttachments } from '../context/message-parts.ts'
+import type { KnowledgeScope } from '@/app/ai/knowledge/types'
+import { estimateTokens } from '@/app/ai/knowledge/search/retrieval'
+import { attachmentReference, maxAttachments } from '@/app/ai/context/message-parts'
 
 export const maxAnswerTokens = 4096
 export function inputBudget(model: string, parts?: UIMessage['parts'], contextWindow?: number) {

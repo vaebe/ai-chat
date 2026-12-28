@@ -4,11 +4,11 @@ import assert from 'node:assert/strict'
 
 const { normalizeVectors } = await import('@/app/ai/knowledge/search/embedding')
 const { emptyScope, nextScope, checkRevision, ownedBases, scopeInput } = await import('@/app/ai/knowledge/server/scope')
-const { ChatRequestSchema, validateQuestion } = await import('@/app/ai/server/request')
+const { ChatRequestSchema, validateQuestion } = await import('@/app/api/chat/request')
 const { claimTurn, completeTurn, checkActive, cancelRecordedTurn, fingerprint, recordedTurnStatus } =
   await import('@/app/ai/server/turns')
 const { knowledgePrompt } = await import('@/app/api/chat/prompts')
-const { fitToolStep, historyWithin } = await import('@/app/ai/server/context')
+const { fitToolStep, historyWithin } = await import('@/app/api/chat/context')
 
 const bases = [{ id: 'books', name: '手册' }]
 const selection = { knowledgeMode: 'strict', baseIds: ['books'] }
@@ -135,7 +135,7 @@ test('停止先于认领到达时保留取消记录，重复发送不再生成�
   for (let i = 0; i < 2; i++) assert.equal(await claimTurn(turn, user, 'same', run), 'cancelled')
   assert.equal(state.pending.size, 0)
   assert.equal(await recordedTurnStatus(turn, query), 'cancelled')
-  assert.equal((await completeTurn(turn, reply, completed, run)).turnStatus, 'cancelled')
+  assert.deepEqual(await completeTurn(turn, reply, completed, run), { written: false, turnStatus: 'cancelled' })
   assert.equal(state.messages.size, 1)
   await assert.rejects(recordedTurnStatus({ ...turn, userId: 'B' }, query), { status: 404 })
   await assert.rejects(recordedTurnStatus({ ...turn, id: 'other' }, query), { status: 404 })
@@ -143,12 +143,20 @@ test('停止先于认领到达时保留取消记录，重复发送不再生成�
   await assert.rejects(recordedTurnStatus(turn, query), { status: 404 })
 })
 
+test('检索失败提示可以保存，同为失败终态的重复提交不算写入', async () => {
+  const { run } = db()
+  await claimTurn(turn, user, 'same', run)
+  const save = () => completeTurn(turn, reply, { ...completed, answerStatus: 'failed', turnStatus: 'failed' }, run)
+  assert.deepEqual(await save(), { written: true, turnStatus: 'failed' })
+  assert.deepEqual(await save(), { written: false, turnStatus: 'failed' })
+})
+
 test('生成后即使只有历史依赖被删除，提交也应中止', async () => {
   const { state, run, query } = db()
   await claimTurn(turn, user, 'same', run)
   assert.equal(await recordedTurnStatus(turn, query), 'processing')
   const result = await completeTurn({ ...turn, dependencies: ['v', 'removed'] }, reply, completed, run)
-  assert.equal(result.turnStatus, 'failed')
+  assert.deepEqual(result, { written: false, turnStatus: 'failed' })
   assert.equal(await recordedTurnStatus(turn, query), 'failed')
   assert.equal(state.messages.size, 1)
 })
@@ -187,7 +195,8 @@ test('停止与完成无论谁先到只有一个结果。删文档、删会话�
       await assert.rejects(save(), { status: 404 })
     } else {
       if (first === 'switch') state.scope = nextScope(strict, emptyScope(), [], 1)
-      assert.equal((await save()).turnStatus, 'completed')
+      assert.deepEqual(await save(), { written: true, turnStatus: 'completed' })
+      assert.deepEqual(await save(), { written: false, turnStatus: 'completed' })
       assert.equal(await cancel(), 'completed')
       assert.equal(JSON.parse(state.messages.get('r').metadata).scopeRevision, 1)
     }

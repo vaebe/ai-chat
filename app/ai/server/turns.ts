@@ -140,13 +140,13 @@ export function completeTurn(
     await lockConversation(q, turn.userId, turn.id)
     const previous = await userRecord(q, turn)
     if (!previous) missing()
-    if (previous.turnStatus !== 'processing') return { turnStatus: previous.turnStatus }
+    if (previous.turnStatus !== 'processing') return { written: false, turnStatus: previous.turnStatus }
     if (!valid) {
       await update(q, turn, { ...previous, turnStatus: 'failed' })
-      return { turnStatus: 'failed' as const }
+      return { written: false, turnStatus: 'failed' as const }
     }
     await insert(q, turn, reply, metadata)
     await update(q, turn, { ...previous, turnStatus: metadata.turnStatus })
-    return metadata
+    return { written: true, turnStatus: metadata.turnStatus }
   })
 }

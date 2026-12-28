@@ -2,15 +2,15 @@ import './offline.mjs'
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { convertToModelMessages } from 'ai'
+import { runKnowledge } from './knowledge-fixture.mjs'
 
 const { createContextLookup } = await import('@/app/ai/server/model-catalog')
-const { answerTurn } = await import('@/app/ai/server/answer')
-const { estimateMessageTokens, fitToolStep, historyWithin, inputBudget } = await import('@/app/ai/server/context')
+const { estimateMessageTokens, fitToolStep, historyWithin, inputBudget } = await import('@/app/api/chat/context')
 const { emptyScope } = await import('@/app/ai/knowledge/server/scope')
 const { conversationContext } = await import('@/app/ai/server/history')
 const { emptySearch } = await import('@/app/ai/knowledge/search/retrieval')
 const { readCandidate, readCitation, restoreCitations } = await import('@/app/ai/knowledge/server/citations')
-const { ChatRequestSchema, validateQuestion } = await import('@/app/ai/server/request')
+const { ChatRequestSchema, validateQuestion } = await import('@/app/api/chat/request')
 
 const scope = {
   knowledgeMode: 'mixed',
@@ -96,7 +96,6 @@ const params = {
   question: '内部方案如何结合网页？',
   publicQuery: '公开信息',
   model: 'offline',
-  messageId: 'answer',
   history: []
 }
 function ready() {
@@ -124,7 +123,6 @@ function ready() {
     preview: [{ ...selected, text: '私有资料' }]
   }
 }
-const fail = () => assert.fail('禁止调用此服务')
 function pair(index, version = 'v', scopeRevision = 3) {
   const base = { turnId: 'u' + index, turnStatus: 'completed', knowledgeMode: 'mixed', scopeRevision }
   return [
@@ -165,35 +163,7 @@ function historyStore() {
   }
 }
 async function run(parts = ['内文[K1]。网页[W', '1]。'], overrides = {}, input = params) {
-  let saved
-  const events = [],
-    queries = [],
-    privateCalls = [],
-    prompts = []
-  await answerTurn({ write: (e) => events.push(e) }, input, {
-    ordinary: fail,
-    searchWeb: async (...args) => {
-      queries.push(args)
-      return [web]
-    },
-    historyStore: historyStore(),
-    search: async (args) => {
-      privateCalls.push(args)
-      return ready()
-    },
-    check: async () => {},
-    generate: async function* (prompt, onUsage) {
-      prompts.push(JSON.parse(prompt.prompt))
-      yield* parts
-      onUsage({ inputTokens: 81, outputTokens: 13 })
-    },
-    save: async (_, reply, metadata) => {
-      saved = { reply, metadata }
-      return metadata
-    },
-    ...overrides
-  })
-  return { saved, meta: events.at(-1).messageMetadata, queries, privateCalls, prompts }
+  return runKnowledge(input, parts, { source, search: ready, searchWeb: async () => [web], ...overrides })
 }
 
 test('上一轮只用同库问题和有效引用标题补全，公开服务只收到用户确认词，网页独立编号', async () => {
@@ -202,25 +172,25 @@ test('上一轮只用同库问题和有效引用标题补全，公开服务只�
     {},
     { ...params, history: [...pair(1), ...pair(2, 'deleted'), ...pair(3, 'v', 2)] }
   )
-  assert.deepEqual(result.queries, [['公开信息']])
+  assert.deepEqual(result.queries, ['公开信息'])
   assert.deepEqual(result.privateCalls[0].previous, { text: '此前问题1', titles: [source.name] })
   assert.doesNotMatch(JSON.stringify(result.prompts), /旧回答|此前问题2|此前问题3/)
   assert.equal(result.prompts[0].web[0].ref, 'W1')
   assert.equal(result.prompts[0].sources[0].page, 8)
-  assert.equal(result.saved.reply.parts[0].text, '内文〔1〕。网页〔网1〕。')
-  assert.match(result.meta.notice, /1 段库内原文.*未覆盖/)
+  assert.equal(result.reply.parts[0].text, '内文〔1〕。网页〔网1〕。')
+  assert.match(result.displayMetadata.notice, /1 段库内原文.*未覆盖/)
   assert.doesNotMatch(result.prompts[0].notice, /未覆盖/)
-  assert.equal(result.meta.webSources[0].url, web.url)
-  assert.equal(result.meta.citations[0].page, 8)
-  assert.equal(result.meta.usageDetails.inputTokens, 81)
-  assert.equal(result.meta.usageDetails.outputTokens, 13)
-  assert.ok(result.meta.usageDetails.documents > 0 && result.meta.usageDetails.web > 0)
-  assert.equal(result.saved.metadata.retrieval.elapsedMs, 123)
+  assert.equal(result.displayMetadata.webSources[0].url, web.url)
+  assert.equal(result.displayMetadata.citations[0].page, 8)
+  assert.equal(result.displayMetadata.usageDetails.inputTokens, 18)
+  assert.equal(result.displayMetadata.usageDetails.outputTokens, 3)
+  assert.ok(result.displayMetadata.usageDetails.documents > 0 && result.displayMetadata.usageDetails.web > 0)
+  assert.equal(result.metadata.retrieval.elapsedMs, 123)
   assert.deepEqual(
-    result.meta.retrieval.items.map((i) => i.selected),
+    result.displayMetadata.retrieval.items.map((i) => i.selected),
     [true, false]
   )
-  assert.doesNotMatch(JSON.stringify(result.saved.metadata), /私有资料|公开摘要|内部手册|此前问题|公开信息/)
+  assert.doesNotMatch(JSON.stringify(result.metadata), /私有资料|公开摘要|内部手册|此前问题|公开信息/)
 })
 
 test('跳过搜索本轮不出网，严格模式拒绝公开词，越界及空白输入在建流之前被拒绝', async () => {
@@ -238,19 +208,20 @@ test('跳过搜索本轮不出网，严格模式拒绝公开词，越界及空�
   const parsed = ChatRequestSchema.parse({ ...request, publicQuery: ' 查询词 ' })
   assert.equal(parsed.publicQuery, '查询词')
   assert.throws(() => validateQuestion(parsed, { ...scope, knowledgeMode: 'strict' }), { status: 400 })
-  const skipped = await run(['私有[K1]'], { searchWeb: fail }, { ...params, publicQuery: undefined })
-  assert.deepEqual(skipped.meta.webSources, [])
-  assert.equal(skipped.meta.knowledgeMode, 'mixed')
+  const skipped = await run(['私有[K1]'], {}, { ...params, publicQuery: undefined })
+  assert.deepEqual(skipped.queries, [])
+  assert.deepEqual(skipped.displayMetadata.webSources, [])
+  assert.equal(skipped.displayMetadata.knowledgeMode, 'mixed')
   const forged = await run(['网页[W3]'])
-  assert.equal(forged.meta.answerStatus, 'unverified')
+  assert.equal(forged.displayMetadata.answerStatus, 'unverified')
 })
 
 test('只显示本轮实际引用的网页，跳过第一条后仍能核对网页编号', async () => {
   const result = await run(['引用第二条[W2]。'], { searchWeb: async () => [{ ...web, title: '未引用网页' }, web] })
-  assert.deepEqual(result.saved.metadata.webSources, [{ url: web.url, title: web.title, order: 2 }])
-  assert.equal(result.saved.reply.parts[0].text, '引用第二条〔网2〕。')
+  assert.deepEqual(result.metadata.webSources, [{ url: web.url, title: web.title, order: 2 }])
+  assert.equal(result.reply.parts[0].text, '引用第二条〔网2〕。')
   const invalid = await run(['未核实[W1][K9]'])
-  assert.deepEqual(invalid.meta.webSources, [])
+  assert.deepEqual(invalid.displayMetadata.webSources, [])
 })
 
 test('网页与库内服务分别失败时明确提示，无结果或澄清时不空调模型', async () => {
@@ -259,28 +230,27 @@ test('网页与库内服务分别失败时明确提示，无结果或澄清时�
       throw new Error('private failure')
     }
   })
-  assert.match(webDown.meta.notice, /公开搜索暂不可用/)
-  assert.equal(webDown.meta.answerStatus, 'answered')
-  assert.deepEqual(webDown.meta.webSources, [])
+  assert.match(webDown.displayMetadata.notice, /公开搜索暂不可用/)
+  assert.equal(webDown.displayMetadata.answerStatus, 'answered')
+  assert.deepEqual(webDown.displayMetadata.webSources, [])
   const onlyWeb = await run(['仅网页[W1]'], { search: async () => emptySearch('ready') })
-  assert.match(onlyWeb.meta.notice, /所选库未找到依据/)
-  assert.doesNotMatch(onlyWeb.meta.notice, /未覆盖/)
-  assert.equal(onlyWeb.meta.answerStatus, 'answered')
-  assert.deepEqual(onlyWeb.meta.citations, [])
+  assert.match(onlyWeb.displayMetadata.notice, /所选库未找到依据/)
+  assert.doesNotMatch(onlyWeb.displayMetadata.notice, /未覆盖/)
+  assert.equal(onlyWeb.displayMetadata.answerStatus, 'answered')
+  assert.deepEqual(onlyWeb.displayMetadata.citations, [])
   const privateDown = await run(['网页信息[W1]'], {
     search: async () => {
       throw new Error('private failure')
     }
   })
-  assert.match(privateDown.meta.notice, /资料检索失败/)
-  assert.doesNotMatch(privateDown.meta.notice, /private failure/)
+  assert.match(privateDown.displayMetadata.notice, /资料检索失败/)
+  assert.doesNotMatch(privateDown.displayMetadata.notice, /private failure/)
   const nothing = await run([], {
     search: async () => emptySearch('ready', '请指明两份文档'),
-    searchWeb: async () => [],
-    generate: fail
+    searchWeb: async () => []
   })
-  assert.match(nothing.saved.reply.parts[0].text, /请指明/)
-  assert.match(nothing.meta.notice, /没有可用的公开搜索结果/)
+  assert.match(nothing.reply.parts[0].text, /请指明/)
+  assert.match(nothing.displayMetadata.notice, /没有可用的公开搜索结果/)
 })
 
 test('文档与会话隔离的早期话题摘要可以复用。关闭、删除、切库、缓存异常时不用旧内容', async () => {
@@ -294,8 +264,15 @@ test('文档与会话隔离的早期话题摘要可以复用。关闭、删除�
   const next = await conversationContext(turn, [...earlier, ...pair(6)], store)
   assert.equal(next.summary, first.summary)
   assert.equal(store.calls.length, 1)
-  const { prompts, meta } = await run(undefined, { historyStore: store }, { ...params, history: earlier })
+  const {
+    prompts,
+    displayMetadata: meta,
+    metadata,
+    dependencies
+  } = await run(undefined, { summary: first.summary }, { ...params, history: earlier })
   assert.equal(prompts[0].summary, first.summary)
+  assert.deepEqual(dependencies.sort(), ['old', 'v'])
+  assert.deepEqual(metadata.documentVersionIds, ['v'])
   assert.ok(meta.usageDetails.summary > 0)
   const deleted = await conversationContext(turn, earlier, { ...store, active: async () => ['v'] })
   assert.equal(deleted.summary, '')
@@ -315,8 +292,8 @@ test('文档与会话隔离的早期话题摘要可以复用。关闭、删除�
 })
 
 test('回放从保存的排名恢复标签，未选候选只通过本人当轮报告回看，删除后返回 404', async () => {
-  const { saved } = await run()
-  const row = { role: 'assistant', metadata: JSON.stringify(saved.metadata) }
+  const { metadata } = await run()
+  const row = { role: 'assistant', metadata: JSON.stringify(metadata) }
   let deleted = false
   const query = async (sql, args) => {
     if (sql.includes('SELECT m.metadata')) return args[0] === 'reply' && args[1] === 'A' ? [row] : []

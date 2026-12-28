@@ -3,7 +3,7 @@ import { HttpError } from '@/lib/http'
 import type { KnowledgeScope, UsageDetails } from '@/app/ai/knowledge/types'
 import { estimateTokens, type Evidence } from '@/app/ai/knowledge/search/retrieval'
 import { sameScopeHistory } from '@/app/ai/server/history'
-import type { PublicPage } from '@/app/ai/server/context'
+import type { PublicPage } from '@/app/api/chat/context'
 
 export function ordinaryPrompt(date: string, timestamp: number, toolsDescription: string) {
   return `
