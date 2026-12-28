@@ -1,0 +1,313 @@
+import './offline.mjs'
+import assert from 'node:assert/strict'
+import { hash } from 'node:crypto'
+import { test } from 'node:test'
+import { fixture } from './import-fixtures.mjs'
+import { docxSample, pdfSample } from './file-samples.mjs'
+
+const { makePlan } = await import('@/app/ai/knowledge/import/split')
+const { validatePlan } = await import('@/app/ai/knowledge/server/validate-plan')
+const { llamaParse } = await import('@/app/ai/knowledge/server/cloud')
+const { pluginFor } = await import('@/app/ai/knowledge/import/formats')
+
+const { importFile } = await import('@/app/ai/knowledge/import/import-file')
+
+function mockRequests(env) {
+  return async (url, init) => {
+    if (init.method === 'PUT') {
+      const bytes = new Uint8Array(await init.body.arrayBuffer())
+      assert.equal(hash('sha256', bytes), init.headers.digest)
+      assert.equal(init.credentials, 'omit')
+      env.objects.set(new URL(url).pathname.slice(1), bytes)
+      return new Response()
+    }
+    const body = init.body && JSON.parse(typeof init.body === 'string' ? init.body : await init.body.text())
+    if (url.endsWith('/process')) {
+      assert.equal(init.method, 'POST')
+      const id = url.split('/').at(-2)
+      const data = await env.api.processVersion('A', id, body.offset)
+      return Response.json({ code: 0, data })
+    }
+    const [, id, action] = url.match(/^\/api\/knowledge\/uploads(?:\/([^/]+)\/(complete|plan|recognize))?$/)
+    const { api } = env
+    const data = await (action === 'complete'
+      ? api.complete('A', id, body)
+      : action === 'plan'
+        ? api.signPlan('A', id, body)
+        : action === 'recognize'
+          ? api.recognize('A', id)
+          : api.authorize('A', body))
+    return Response.json({ code: 0, data })
+  }
+}
+function run(env, file, mode = 'browser') {
+  return importFile(
+    { file, mode, target: { name: file.name, requestId: 'task', baseId: 'manuals' } },
+    () => {},
+    mockRequests(env)
+  )
+}
+async function finish(env, id) {
+  const offset = env.versions.get(id).completedChunks
+  const count = env.chunks.get(id).length
+  for (let n = offset; n < count; n += 16) await env.api.processVersion('A', id, n)
+  assert.equal((await env.api.status('A', id)).status, 'ready')
+  await assert.rejects(env.api.status('B', id), { status: 404 })
+  assert.equal(env.calls.length, Math.ceil(count / 16))
+}
+
+test('TXT、Markdown 和 DOCX 在浏览器切段，统一分批向量化并可预览', async () => {
+  const text = '字'.repeat(2_000_000)
+  for (const [name, bytes, keyword] of [
+    ['a.TXT', text, '字'],
+    ['b.md', '# 使用手册\n正文', '使用手册'],
+    ['c.docx', docxSample(), '检索规则']
+  ]) {
+    const env = fixture()
+    const { versionId: id } = await run(env, new File([bytes], name))
+    assert.equal(env.versions.get(id).status, 'ready')
+    assert(env.chunks.get(id).some((c) => c.text.includes(keyword)))
+    if (name.endsWith('.md')) assert.equal(env.chunks.get(id)[0].headingPath, '使用手册')
+    if (name.endsWith('.docx')) assert.equal(env.chunks.get(id)[2].paragraph, 3)
+    await finish(env, id)
+    assert((await env.api.preview('A', id)).text.includes(keyword))
+  }
+  assert.throws(() => pluginFor('not.txt.exe'), { status: 400 })
+})
+
+test('超出函数请求上限的 PDF 分片走签名直传，服务端不再解析原件', async () => {
+  const env = fixture()
+  const bytes = pdfSample(['一', '二'])
+  const name = '手册.pdf'
+  const pages = [
+    { page: 1, text: '中文'.repeat(260000) },
+    { page: 2, text: '末页' }
+  ]
+  const digest = hash('sha256', bytes)
+  const ticket = await env.api.authorize('A', {
+    name,
+    preparation: 'worker',
+    baseId: 'manuals',
+    requestId: 't',
+    digest,
+    size: bytes.length
+  })
+  const id = ticket.versionId
+  env.objects.set('rag/staging/' + id, bytes)
+  const json = Buffer.from(JSON.stringify(makePlan(name, pages, digest)))
+  const planFile = { size: json.length, digest: hash('sha256', json) }
+  await assert.rejects(env.api.signPlan('B', id, planFile), { status: 404 })
+  const put = await env.api.signPlan('A', id, planFile)
+  env.objects.set(new URL(put.url).pathname.slice(1), json)
+  await env.api.complete('A', id, { planFile })
+  assert.equal(env.chunks.get(id).at(-1).page, 2)
+  await finish(env, id)
+  assert.equal((await env.api.preview('A', id, 2)).text, '末页')
+})
+
+test('解析结果不可越过页边界，不接受错版本、越界切点、伪造页码或超出单段字节预算', () => {
+  const bytes = pdfSample()
+  const digest = hash('sha256', bytes)
+  const pages = [
+    { page: 1, text: '一' },
+    { page: 2, text: '二' }
+  ]
+  for (const change of [
+    (p) => (p.digest = 'other'),
+    (p) => (p.spans[0][1] = 3),
+    (p) => (p.spans[0][2] = 2),
+    (p) => (p.spans[1][0] = 100),
+    (p) => (p.labels[p.spans[0][5]] = '字'.repeat(800))
+  ]) {
+    const plan = makePlan('d.pdf', pages, digest)
+    change(plan)
+    assert.throws(() => validatePlan('d.pdf', digest, bytes, plan, false), { status: 400 })
+  }
+})
+
+test('DOCX 云端解析使用真实 MIME 和文件扩展名，只提交一次，任务号不发给浏览器', async () => {
+  let posts = 0
+  const cloud = llamaParse('test-key', async (url, init) => {
+    if (init.method === 'POST') {
+      posts++
+      const file = init.body.get('file')
+      assert.equal(file.name, 'document.docx')
+      assert.equal(file.type, pluginFor('d.docx').mime)
+      assert.equal(JSON.parse(init.body.get('configuration')).page_ranges, undefined)
+      return Response.json({ id: 'job' })
+    }
+    return Response.json({
+      job: { id: 'job', status: 'COMPLETED' },
+      markdown: { pages: [{ page_number: 1, success: true, markdown: '标题和正文' }] }
+    })
+  })
+  const env = fixture({ cloud })
+  const bytes = docxSample()
+  const name = '云端.docx',
+    digest = hash('sha256', bytes)
+  const { versionId: id } = await env.api.authorize('A', {
+    baseId: 'manuals',
+    name,
+    requestId: 'c',
+    preparation: 'worker-cloud',
+    size: bytes.length,
+    digest
+  })
+  env.objects.set('rag/staging/' + id, bytes)
+  await assert.rejects(env.api.recognize('B', id), { status: 404 })
+  assert.deepEqual(await env.api.recognize('A', id), { status: 'pending' })
+  const result = await env.api.recognize('A', id)
+  assert.equal(posts, 1)
+  assert.equal(result.pages[0].text, '标题和正文')
+  await env.api.complete('A', id, makePlan(name, result.pages, digest))
+  await finish(env, id)
+  assert.equal((await env.api.preview('A', id, 1)).text, '标题和正文')
+  await assert.rejects(env.api.recognize('A', id), { status: 409 })
+})
+
+test('未配置服务时显式选择云端会失败，不自动改变导入方式', async () => {
+  const env = fixture()
+  await assert.rejects(run(env, new File([docxSample()], 'a.docx'), 'cloud'), /云端解析未启用/)
+  assert.equal(env.objects.size, 0)
+})
+
+test('扩展一个按页返回的插件即可共用上传、分片、索引和预览', async (t) => {
+  const { plugins } = await import('@/app/ai/knowledge/import/formats')
+  const extension = '.slides'
+  plugins.push({
+    extension,
+    hint: '测试幻灯片',
+    mime: 'application/test',
+    limit: 1024,
+    output: 'pages',
+    read: async () => [
+      { page: 1, text: '封面' },
+      { page: 2, text: '内容' }
+    ]
+  })
+  t.after(() => plugins.pop())
+  const env = fixture()
+  const { versionId: id } = await run(env, new File(['sample'], '手册.slides'))
+  assert.equal(env.chunks.get(id)[1].page, 2)
+  await finish(env, id)
+  assert.equal((await env.api.preview('A', id, 2)).text, '内容')
+})
+
+test('云端额度不足时停止等待并通知失败，允许用户重新选择解析方式', async () => {
+  const env = fixture({ cloud: llamaParse('fake', async () => new Response(null, { status: 402 })) })
+  const bytes = docxSample()
+  await assert.rejects(run(env, new File([bytes], 'error.docx'), 'cloud'), /额度不足/)
+  const [first] = env.versions.values()
+  const status = await env.api.status('A', first.id)
+  assert.equal(status.status, 'failed')
+  assert.equal(status.canReplace, true)
+  assert.equal(env.calls.length, 0)
+})
+
+test('Worker 等上一批成功后才请求下一批，重发已保存批次不会再次向量化', async () => {
+  const started = Promise.withResolvers()
+  const gate = Promise.withResolvers()
+  const env = fixture({
+    async embed(_, n) {
+      if (n === 1) {
+        started.resolve()
+        await gate.promise
+      }
+    }
+  })
+  const file = new File(['字'.repeat(25_000)], 'manual.txt')
+  const request = mockRequests(env)
+  const offsets = []
+  const importing = importFile(
+    { file, mode: 'browser', target: { name: file.name, baseId: 'manuals', requestId: 'serial' } },
+    () => {},
+    async (url, init) => {
+      if (url.endsWith('/process')) offsets.push(JSON.parse(init.body).offset)
+      return request(url, init)
+    }
+  )
+  await started.promise
+  try {
+    assert.deepEqual(offsets, [0])
+    const [id] = env.versions.keys()
+    assert.equal((await env.api.processVersion('A', id, 0)).completedChunks, 0)
+    assert.equal(env.calls.length, 1)
+  } finally {
+    gate.resolve()
+  }
+  const result = await importing
+  assert.equal(result.status, 'ready')
+  assert.ok(offsets.length >= 3)
+  assert.deepEqual(
+    offsets,
+    Array.from({ length: Math.ceil(result.totalChunks / 16) }, (_, i) => 16 * i)
+  )
+  assert.ok(env.calls.every((call) => call.texts.length <= 16))
+  await env.api.processVersion('A', result.versionId, 0)
+  assert.equal(env.calls.length, offsets.length)
+})
+
+test('第二批失败立即停止，半成品不可检索，允许重新导入', async () => {
+  const env = fixture({
+    embed(_, n) {
+      if (n === 2) throw new Error('failed')
+    }
+  })
+  const file = new File(['字'.repeat(25_000)], 'manual.txt')
+  await assert.rejects(run(env, file), /处理失败/)
+  assert.equal(env.calls.length, 2)
+  const [version] = env.versions.values()
+  assert.equal(version.completedChunks, 16)
+  assert.equal(version.status, 'failed')
+  assert.ok(!env.docs.get(version.documentId).activeVersionId)
+  const retry = await importFile(
+    {
+      file,
+      mode: 'browser',
+      target: { name: file.name, baseId: 'manuals', documentId: version.documentId, requestId: 'retry' }
+    },
+    () => {},
+    mockRequests(env)
+  )
+  assert.notEqual(retry.versionId, version.id)
+  assert.equal(retry.status, 'ready')
+})
+
+test('中途退出后不推进下一批，重新导入同一文件从第零段开始，旧版一直可查', async () => {
+  const env = fixture()
+  const name = 'manual.txt'
+  const previous = await run(env, new File(['原来的内容'], name))
+  const file = new File(['字'.repeat(25000)], name)
+  const target = { name, baseId: 'manuals', requestId: 'interrupted', documentId: previous.documentId }
+  const request = mockRequests(env)
+  const doc = () => env.docs.get(target.documentId)
+  await assert.rejects(
+    importFile(
+      { file, mode: 'browser', target },
+      () => {},
+      async (url, init) => {
+        if (url.endsWith('/process') && JSON.parse(init.body).offset === 16) throw new Error('关闭标签页')
+        return request(url, init)
+      }
+    ),
+    /关闭标签页/
+  )
+  const interrupted = doc().pendingVersionId
+  env.tick(120000)
+  assert.equal(env.versions.get(interrupted).completedChunks, 16)
+  assert.equal(doc().activeVersionId, previous.versionId)
+  assert.equal((await env.api.preview('A', previous.versionId)).text, '原来的内容')
+  const offsets = []
+  const result = await importFile(
+    { file, mode: 'browser', target: { ...target, requestId: 'new' } },
+    () => {},
+    async (url, init) => {
+      if (url.endsWith('/process')) offsets.push(JSON.parse(init.body).offset)
+      return request(url, init)
+    }
+  )
+  assert.equal(offsets[0], 0)
+  assert.notEqual(result.versionId, interrupted)
+  assert.equal(doc().activeVersionId, result.versionId)
+  await assert.rejects(env.api.processVersion('A', interrupted, 16), { status: 404 })
+})

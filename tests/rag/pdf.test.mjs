@@ -1,0 +1,322 @@
+import './offline.mjs'
+import { hash } from 'node:crypto'
+import { test } from 'node:test'
+import assert from 'node:assert/strict'
+import { fixture } from './import-fixtures.mjs'
+import { bookSample, pdfSample, readSample } from './file-samples.mjs'
+
+const { preparePdf } = await import('@/app/ai/knowledge/import/browser-pdf')
+const { cloudPdf, llamaParse } = await import('@/app/ai/knowledge/server/cloud')
+const { pdfPages } = await import('@/app/ai/knowledge/import/pdf')
+const { makePlan } = await import('@/app/ai/knowledge/import/split')
+const { validateUpload } = await import('@/app/ai/knowledge/import/formats')
+const { pdfBytes, fileBytes } = await import('@/app/ai/knowledge/import/limits')
+
+const bytes = pdfSample(['中文手册', ''])
+const file = new File([bytes], '手册.pdf', { type: 'application/pdf' })
+const input = { name: file.name, baseId: 'manuals', requestId: 'first', size: file.size, digest: hash('sha256', bytes) }
+const pages = [
+  { page: 1, text: '中文手册' },
+  { page: 2, text: '' }
+]
+const local = {
+  id: 'browser',
+  async parse() {
+    return { status: 'ready', pages }
+  }
+}
+
+test('默认浏览器不外发，自动模式仅在有空页时转云端，强制云端跳过本地提取', async () => {
+  assert.deepEqual(await preparePdf(file, 'browser', local), { parser: 'browser', pages })
+  assert.deepEqual(await preparePdf(file, 'auto', local), { parser: 'cloud' })
+  assert.equal(
+    (await preparePdf(file, 'auto', { parse: async () => ({ status: 'ready', pages: pages.slice(0, 1) }) })).parser,
+    'browser'
+  )
+  assert.deepEqual(await preparePdf(file, 'cloud', { parse: assert.fail }), { parser: 'cloud' })
+  await assert.rejects(
+    preparePdf(file, 'browser', { parse: async () => ({ status: 'ready', pages: [{ page: 1, text: '' }] }) }),
+    /扫描件/
+  )
+})
+
+test('插件输出拒绝缺页、乱序、伪造位置、无效字符和超限内容', () => {
+  for (const bad of [[], [pages[1]], [pages[0], pages[0]], [{ page: 1, text: 'a\0b' }], [{ page: 1, text: 42 }]])
+    assert.throws(() => pdfPages(bad), { status: 400 })
+  assert.throws(() => pdfPages(pages, 3), /缺页/)
+  assert.throws(() => pdfPages([{ page: 1, text: '字'.repeat(2000001) }]), { status: 413 })
+  assert.throws(() => pdfPages(Array(2001).fill(pages[0])), { status: 413 })
+  assert.deepEqual(pdfPages([{ ...pages[0], headingPath: '非法标题' }]), [pages[0]])
+})
+
+async function authorize(env, preparation = 'worker-cloud') {
+  const { versionId: id, url } = await env.api.authorize('A', { ...input, preparation })
+  if (url) env.objects.set(new URL(url).pathname.slice(1), bytes)
+  return id
+}
+test('浏览器提交已绑定原件的分片，发布后从分页缓存读取', async () => {
+  const env = fixture()
+  const id = await authorize(env, 'worker')
+  const plan = makePlan(input.name, pages, input.digest)
+  await env.api.complete('A', id, plan)
+  assert.equal((await env.api.processVersion('A', id, 0)).status, 'ready')
+  env.objects.clear()
+  assert.equal((await env.api.preview('A', id)).text, '中文手册\n')
+  await assert.rejects(env.api.preview('B', id), { status: 404 })
+  assert.equal(await authorize(env, 'worker'), id)
+  assert.equal(env.calls.length, 1)
+})
+test('拒绝未启用云端、错误摘要和替换云端识别正文', async () => {
+  const env = fixture()
+  await assert.rejects(authorize(env), { status: 400 })
+  const id = await authorize(env, 'worker')
+  await assert.rejects(env.api.complete('A', id, makePlan(input.name, pages, 'bad')), { status: 400 })
+  const cloud = fixture({ cloud: { id: 'test', parse: async () => ({ status: 'ready', pages }) } })
+  const cid = await authorize(cloud)
+  await cloud.api.recognize('A', cid)
+  const forged = makePlan(input.name, [{ page: 1, text: '伪造' }, pages[1]], input.digest)
+  await assert.rejects(cloud.api.complete('A', cid, forged), /不匹配/)
+  assert.equal(cloud.chunks.size, 0)
+})
+
+test('LlamaParse 只提交一次原件，运行中复用任务，完成后保存页码和正文', async () => {
+  const calls = []
+  const cloud = llamaParse('test-key', async (url, init) => {
+    calls.push(init.method)
+    assert.equal(init.headers.Authorization, 'Bearer test-key')
+    if (init.method === 'POST') {
+      assert.equal(url, 'https://api.cloud.llamaindex.ai/api/v2/parse/upload')
+      assert.equal(init.body.get('file').name, 'document.pdf')
+      assert.equal(hash('sha256', new Uint8Array(await init.body.get('file').arrayBuffer())), input.digest)
+      const config = JSON.parse(init.body.get('configuration'))
+      assert.equal(config.page_ranges.max_pages, 2)
+      assert.equal(config.tier, 'cost_effective')
+      return Response.json({ id: 'job', status: 'PENDING' })
+    }
+    assert.equal(url, 'https://api.cloud.llamaindex.ai/api/v2/parse/job?expand=markdown')
+    if (calls.length === 2) return Response.json({ job: { id: 'job', status: 'RUNNING' } })
+    return Response.json({
+      job: { id: 'job', status: 'COMPLETED' },
+      markdown: {
+        pages: [
+          { page_number: 1, success: true, markdown: '中文手册' },
+          { page_number: 2, success: true, markdown: '扫描识别' }
+        ]
+      }
+    })
+  })
+  const env = fixture({ cloud })
+  const id = await authorize(env)
+  const read = () => env.api.recognize('A', id)
+  assert.deepEqual(await read(), { status: 'pending' })
+  assert.equal(env.pdfRows.get(id).pageCount, 2)
+  assert.deepEqual(await read(), { status: 'pending' })
+  const result = await read()
+  assert.equal(result.status, 'ready')
+  await env.api.complete('A', id, makePlan(input.name, result.pages, input.digest))
+  assert.equal((await env.api.processVersion('A', id, 0)).status, 'ready')
+  assert.equal((await env.api.preview('A', id)).text, '中文手册\n扫描识别')
+  assert.equal(env.chunks.get(id)[1].page, 2)
+  assert.deepEqual(calls, ['POST', 'GET', 'GET'])
+  assert.equal(env.reads.length, 2)
+})
+
+test('云端轮询遇到限流立即停止，不再次上传原件', async () => {
+  const calls = []
+  const cloud = llamaParse('test-key', async (_, init) => {
+    calls.push(init.method)
+    if (init.method === 'POST') return Response.json({ id: 'job', status: 'PENDING' })
+    return new Response(null, { status: 429 })
+  })
+  const env = fixture({ cloud })
+  const id = await authorize(env)
+  await env.api.recognize('A', id)
+  await assert.rejects(env.api.recognize('A', id), { status: 429 })
+  await assert.rejects(env.api.recognize('A', id), { status: 409 })
+  assert.deepEqual(calls, ['POST', 'GET'])
+  assert.equal(env.chunks.size, 0)
+})
+
+test('配置密钥即可启用云端识别，空密钥不启用', (t) => {
+  t.mock.property(process, 'env', { ...process.env, LLAMA_CLOUD_API_KEY: '  ' })
+  assert.equal(cloudPdf(), undefined)
+  process.env.LLAMA_CLOUD_API_KEY = 'test'
+  assert.equal(cloudPdf().id, 'llamaparse')
+})
+
+test('提交失败区分供应商余额、鉴权、限流和不确定结果，不重复发送', async () => {
+  for (const [status, reason] of [
+    [402, /额度不足/],
+    [401, /鉴权/],
+    [403, /鉴权/],
+    [429, /限流/],
+    [503, /重复扣费/],
+    [0, /重复扣费/]
+  ]) {
+    let calls = 0
+    const cloud = llamaParse('key', async () => {
+      calls++
+      if (!status) throw new Error('timeout')
+      return new Response('secret', { status })
+    })
+    const env = fixture({ cloud })
+    const id = await authorize(env)
+    await assert.rejects(env.api.recognize('A', id), reason)
+    const result = await env.api.status('A', id)
+    assert.equal(result.status, 'failed')
+    assert.doesNotMatch(result.error, /secret/)
+    env.tick(90000)
+    await assert.rejects(env.api.recognize('A', id), { status: 409 })
+    assert.equal(calls, 1)
+    await assert.rejects(authorize(env, 'worker'), { status: 409 })
+  }
+})
+
+test('云端插件拒绝失败页、错误任务、失败和取消状态，服务异常不暴露供应商原文', async () => {
+  for (const payload of [
+    { job: { id: 'other', status: 'RUNNING' } },
+    { job: { id: 'x', status: 'FAILED', error_message: 'secret' } },
+    { job: { id: 'x', status: 'CANCELLED' } },
+    {
+      job: { id: 'x', status: 'COMPLETED' },
+      markdown: { pages: [{ success: false, page_number: 1, error: 'secret' }] }
+    }
+  ]) {
+    const cloud = llamaParse('key', async () => Response.json(payload))
+    await assert.rejects(cloud.parse({ jobId: 'x' }), (e) => e.status >= 400 && !e.message.includes('secret'))
+  }
+})
+
+test('PDF 合并统计多页文字，扩展汉字按一个字计入 200 万上限', () => {
+  const pages = [
+    { page: 1, text: '字'.repeat(1_999_999) },
+    { page: 2, text: '𠀀' }
+  ]
+  assert.equal(pdfPages(pages).length, 2)
+  pages[1].text += '字'
+  assert.throws(() => pdfPages(pages), { status: 413 })
+})
+
+test('并发识别不会让正在等待任务号的版本失败，也不重复提交', async () => {
+  const started = Promise.withResolvers(),
+    response = Promise.withResolvers()
+  let calls = 0
+  const env = fixture({
+    cloud: {
+      id: 'test',
+      parse: async (request) => {
+        if (request.jobId) {
+          assert.equal(request.jobId, 'paid-job')
+          return { status: 'ready', pages }
+        }
+        calls++
+        started.resolve()
+        return response.promise
+      }
+    }
+  })
+  const id = await authorize(env)
+  const first = env.api.recognize('A', id)
+  await started.promise
+  await assert.rejects(env.api.recognize('A', id), { status: 409 })
+  response.resolve({ status: 'pending', jobId: 'paid-job' })
+  assert.equal((await first).status, 'pending')
+  assert.equal(env.pdfRows.get(id).jobId, 'paid-job')
+  assert.equal((await env.api.recognize('A', id)).status, 'ready')
+  assert.equal(calls, 1)
+})
+
+async function upload(env, bytes, cloud = false) {
+  const name = '手册.pdf'
+  const digest = hash('sha256', bytes)
+  const { versionId: id, url } = await env.api.authorize('A', {
+    name,
+    baseId: 'manuals',
+    requestId: 'book',
+    digest,
+    size: bytes.length,
+    preparation: cloud ? 'worker-cloud' : 'worker'
+  })
+  env.objects.set(new URL(url).pathname.slice(1), bytes)
+  let pages
+  if (cloud) {
+    assert.deepEqual(await env.api.recognize('A', id), { status: 'pending' })
+    pages = (await env.api.recognize('A', id)).pages
+  } else pages = await readSample(name, bytes)
+  const plan = makePlan(name, pages, digest)
+  const raw = Buffer.from(JSON.stringify(plan))
+  const planFile = { size: raw.length, digest: hash('sha256', raw) }
+  const signed = await env.api.signPlan('A', id, planFile)
+  env.objects.set(new URL(signed.url).pathname.slice(1), raw)
+  await env.api.complete('A', id, { planFile })
+  return id
+}
+async function finish(env, id) {
+  const version = env.versions.get(id)
+  for (let offset = version.completedChunks; offset < version.totalChunks; offset += 16)
+    await env.api.processVersion('A', id, offset)
+  assert.equal(env.versions.get(id).status, 'ready')
+}
+
+test('500 页中文图文 PDF 分批建索引，重复请求与跨账号预览受限', async (t) => {
+  const bytes = bookSample()
+  assert.ok(bytes.length > fileBytes)
+  const env = fixture()
+  const id = await upload(env, bytes)
+  await env.api.processVersion('A', id, 0)
+  assert.equal(env.versions.get(id).completedChunks, 16)
+  await env.api.processVersion('A', id, 0)
+  assert.equal(env.calls.length, 1)
+  await finish(env, id)
+  assert.equal(env.versions.get(id).status, 'ready')
+  const chunks = env.chunks.get(id)
+  assert.equal(chunks[0].page, 1)
+  assert.equal(chunks.at(-1).page, 500)
+  assert.equal(new Set(chunks.map((c) => c.page)).size, 500)
+  const full = await env.api.preview('A', id)
+  assert.ok(full.text.length > 500_000)
+  for (const n of [1, 250, 500]) {
+    const page = await env.api.preview('A', id, n)
+    assert.equal(page.pages, 500)
+    assert.ok(page.text.startsWith('手册章节编号' + n))
+  }
+  for (const c of chunks) assert.equal(full.text.slice(c.startOffset, c.endOffset), c.text)
+  await assert.rejects(env.api.preview('B', id, 500), { status: 404 })
+  assert.equal(env.calls.length, Math.ceil(chunks.length / 16))
+  t.diagnostic(
+    JSON.stringify({ bytes: bytes.length, chars: full.text.length, chunks: chunks.length, batches: env.calls.length })
+  )
+})
+
+test('PDF 独立大小边界，DOCX 上限保持不变，长文本分批处理', () => {
+  assert.equal(validateUpload('book.PDF', pdfBytes).maxBytes, pdfBytes)
+  assert.throws(() => validateUpload('book.pdf', pdfBytes + 1), { status: 413 })
+  assert.throws(() => validateUpload('file.docx', fileBytes + 1), { status: 413 })
+  assert.ok(validateUpload('file.txt', 128 * 1024 + 1).maxBytes > 128 * 1024)
+})
+
+test('500 页扫描件等待云端任务，完成后不重发原件，保留空页和第 500 页位置', async () => {
+  let uploads = 0
+  const cloud = {
+    id: 'test',
+    async parse(input) {
+      if (input.bytes) {
+        uploads++
+        assert.equal(input.pageCount, 500)
+        return { status: 'pending', jobId: 'scan' }
+      }
+      assert.equal(input.jobId, 'scan')
+      return {
+        status: 'ready',
+        pages: Array.from({ length: 500 }, (_, i) => ({ page: i + 1, text: i === 249 ? '' : '扫描页' + (i + 1) }))
+      }
+    }
+  }
+  const env = fixture({ cloud })
+  const id = await upload(env, pdfSample(Array(500).fill('')), true)
+  await finish(env, id)
+  assert.equal(env.pdfRows.get(id).pageCount, 500)
+  assert.equal((await env.api.preview('A', id, 250)).text, '')
+  assert.equal((await env.api.preview('A', id, 500)).text, '扫描页500')
+  assert.equal(uploads, 1)
+})

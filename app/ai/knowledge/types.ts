@@ -1,0 +1,94 @@
+export type KnowledgeMode = 'off' | 'strict' | 'mixed'
+
+export type KnowledgeScope = {
+  knowledgeMode: KnowledgeMode
+  baseIds: string[]
+  bases: { id: string; name: string }[]
+  scopeRevision: number
+  needsReselection: boolean
+}
+
+export type KnowledgeCitation = {
+  ref: string
+  order: number
+  documentId: string
+  versionId: string
+  chunkId: string
+  name: string
+  headingPath: string
+  page?: number
+  paragraph?: number
+}
+
+export type RetrievalItem = Omit<KnowledgeCitation, 'order' | 'ref'> & {
+  score: number
+  keywordScore: number
+  selected: boolean
+  reason: string
+  ref?: string
+}
+
+export type RetrievalReport = {
+  items: RetrievalItem[]
+  elapsedMs: number
+  estimatedTokens: number
+}
+export type RetrievalPreview = Omit<RetrievalReport, 'items'> & {
+  items: (RetrievalItem & { text: string; relevance: number; ordinal?: number })[]
+}
+export type UsageDetails = {
+  system: number
+  tools: number
+  question: number
+  history: number
+  documents: number
+  summary: number
+  web?: number
+  inputTokens?: number
+  outputTokens?: number
+}
+
+export type KnowledgeBase = {
+  id: string
+  name: string
+  description: string
+  documentCount: number
+  readyCount: number
+  conversationCount: number
+  updatedAt: string
+}
+
+export type KnowledgeDocument = {
+  id: string
+  baseId: string
+  name: string
+  updatedAt: string
+  active: VersionProgress | null
+  pending: VersionProgress | null
+}
+
+export type VersionProgress = {
+  id: string
+  version: number
+  status: 'uploading' | 'pending' | 'indexing' | 'ready' | 'failed' | 'superseded'
+  completedChunks: number
+  totalChunks: number
+  canReplace: boolean
+  error: string | null
+}
+
+export type ImportResult = {
+  documentId: string
+  versionId: string
+  status: VersionProgress['status']
+  unchanged: boolean
+  totalChunks: number
+}
+
+export type UploadTicket = ImportResult & {
+  maxBytes?: number
+  url?: string
+  headers?: Record<string, string>
+  method?: 'PUT'
+  expiresAt?: string
+}

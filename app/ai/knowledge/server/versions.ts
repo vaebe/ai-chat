@@ -1,0 +1,87 @@
+import { randomUUID } from 'node:crypto'
+import { z } from 'zod'
+import { HttpError } from '@/lib/http'
+import type { VersionProgress } from '../types.ts'
+
+export const id = z
+  .string()
+  .trim()
+  .min(1)
+  .max(128)
+  .regex(/^[\w-]+$/)
+export const metadata = z.object({
+  name: z
+    .string()
+    .trim()
+    .min(1)
+    .max(160)
+    .refine((value) => !/[\p{Cc}\\/]/u.test(value)),
+  baseId: id,
+  requestId: id,
+  documentId: id.optional()
+})
+
+export const preparation = z.enum(['worker', 'worker-cloud'])
+export type Version = Pick<VersionProgress, 'id' | 'version' | 'status' | 'totalChunks' | 'completedChunks'> & {
+  userId: string
+  documentId: string
+  name: string
+  requestId: string
+  digest: string
+  size: number
+  indexProfile: string
+  objectKey: string
+  uploaded: boolean
+  preparation: z.infer<typeof preparation>
+  leaseId: string | null
+  leaseUntil: Date | null
+  errorCode: string | null
+  createdAt: Date
+  uploadUntil: Date | null
+}
+
+export const temporaryKey = (versionId: string) => `staging/${versionId}`
+export const documentPrefix = (documentId: string, versionId: string) => `documents/${documentId}/${versionId}/`
+
+// 直传时只有上传授权，确认原件时才有处理租约。确认失败后允许立即替换，插入新版时会同时作废旧版。
+export function canReplace(v: Version, now: number) {
+  return (
+    (v.status === 'uploading' ||
+      v.status === 'failed' ||
+      (v.uploaded && (v.status === 'pending' || v.status === 'indexing'))) &&
+    (!v.leaseUntil || +v.leaseUntil <= now) &&
+    (v.status === 'failed' || v.uploaded || !v.uploadUntil || +v.uploadUntil <= now)
+  )
+}
+
+export function progress(v: Version, now = Date.now()): VersionProgress {
+  const replaceable = canReplace(v, now)
+  const interrupted = v.status === 'uploading' && replaceable
+  return {
+    id: v.id,
+    version: v.version,
+    status: interrupted ? 'failed' : v.status,
+    completedChunks: v.completedChunks,
+    totalChunks: v.totalChunks,
+    canReplace: replaceable,
+    error: v.errorCode ?? (interrupted ? '上传中断，请重新上传原件' : null)
+  }
+}
+
+export function release(v: Version) {
+  v.leaseId = null
+  v.leaseUntil = null
+}
+
+export function claim(v: Version, now: number) {
+  v.leaseId = randomUUID()
+  // 读回大文件和解析可能跨过一分钟，向量批次仍用原来的短租约。
+  v.leaseUntil = new Date(now + (v.uploaded ? 60_000 : 240_000))
+  v.errorCode = null
+}
+
+export function checkClaim(v: Version, claimId: string | null, now: number) {
+  if (!claimId || v.leaseId !== claimId || !v.leaseUntil || +v.leaseUntil <= now) {
+    throw new HttpError(409, '请求已过期，请重新导入')
+  }
+}

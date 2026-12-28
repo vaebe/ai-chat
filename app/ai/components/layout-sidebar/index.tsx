@@ -1,4 +1,6 @@
 import Link from 'next/link'
+import { usePathname } from 'next/navigation'
+import { BookOpenText } from 'lucide-react'
 import { UserButton } from '@clerk/nextjs'
 import { Brand } from '@/components/brand'
 import { Separator } from '@/components/ui/separator'
@@ -9,8 +11,13 @@ import { ConversationList } from './conversation/list'
 import { useUIStore } from '@/app/ai/store/ui-store'
 import { cn } from '@/lib/utils'
 
-function LayoutSidebar() {
+function LayoutSidebar({ pending = false }: { pending?: boolean }) {
   const compact = useUIStore((state) => !state.showSidebar)
+  const inLibrary = usePathname().startsWith('/ai/knowledge')
+  const navItem = cn(
+    'flex shrink-0 items-center gap-3 rounded-lg border-0 text-sm font-medium text-sidebar-foreground transition-colors hover:bg-gold/7 dark:hover:bg-gold/10 aria-[current=page]:bg-sidebar-accent aria-[current=page]:text-gold',
+    compact ? 'size-10 justify-center' : 'h-10 w-full justify-start px-2.5'
+  )
 
   return (
     <aside
@@ -33,13 +40,25 @@ function LayoutSidebar() {
         <SidebarToggleIcon />
       </div>
 
-      <NewChat compact={compact} />
+      <nav aria-label="快捷入口" className="flex shrink-0 flex-col gap-1">
+        <NewChat compact={compact} className={navItem} />
+        <Link
+          href="/ai/knowledge"
+          aria-current={inLibrary ? 'page' : undefined}
+          aria-label="我的知识库"
+          title={compact ? '我的知识库' : undefined}
+          className={navItem}
+        >
+          <BookOpenText className="size-[1.125rem]" />
+          {!compact && '我的知识库'}
+        </Link>
+      </nav>
       <div className={cn('flex min-h-0 flex-1 flex-col', compact && 'hidden')}>
-        <div className="mx-2 mt-7 mb-2.5 flex items-center gap-3 text-xs text-muted-foreground">
+        <div className="mx-2 mt-6 mb-2 flex items-center gap-3 text-xs text-muted-foreground">
           历史对话
           <Separator className="min-w-0 flex-1" />
         </div>
-        <ConversationList />
+        {!pending && <ConversationList />}
       </div>
       <div
         className={cn(
@@ -47,7 +66,7 @@ function LayoutSidebar() {
           compact ? 'flex-col-reverse' : 'justify-between pl-1.5'
         )}
       >
-        <UserButton />
+        {!pending && <UserButton />}
         <ThemeSwitch compact />
       </div>
     </aside>

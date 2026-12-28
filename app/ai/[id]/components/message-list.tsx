@@ -1,6 +1,11 @@
 'use client'
 
 import { CopyIcon } from 'lucide-react'
+import { useState } from 'react'
+import type { KnowledgeCitation } from '@/app/ai/knowledge/types'
+import { linkCitations, webSourcesForTurn, type ChatMetadata, type KnowledgeStage } from '@/app/ai/context/chat-state'
+import { KnowledgeSources, CitationPreview, WebSources } from './knowledge-sources'
+import { TurnReport } from '@/app/ai/knowledge/retrieval-report'
 import { Brand } from '@/components/brand'
 import { Conversation, ConversationContent, ConversationScrollButton } from '@/components/ai-elements/conversation'
 import {
@@ -35,10 +40,23 @@ interface MessageListProps {
   messages: UIMessage[]
   status: ChatStatus
   loading?: boolean
+  stage?: KnowledgeStage
 }
 
-export const MessageList = ({ messages, status, loading = false }: MessageListProps) => {
+const stages = {
+  uploading: '正在上传附件…',
+  searching: '正在查找资料…',
+  answering: '正在回答…',
+  verifying: '正在核对引用…'
+}
+
+export const MessageList = ({ messages, status, loading = false, stage }: MessageListProps) => {
   const isDone = !['submitted', 'streaming'].includes(status)
+  const replies = new Set(
+    messages
+      .filter((message) => message.role === 'assistant')
+      .map((message) => (message.metadata as ChatMetadata | undefined)?.turnId)
+  )
 
   const processedMessages = messages.map((message, messageIndex) => ({
     message,
@@ -50,7 +68,7 @@ export const MessageList = ({ messages, status, loading = false }: MessageListPr
     <Conversation className="min-h-0 min-w-0">
       <ConversationContent
         scrollClassName="overflow-y-auto overscroll-contain"
-        className="mx-auto w-[88%] max-w-[46rem] px-0 pt-6 pb-4"
+        className="mx-auto w-[88%] max-w-184 px-0 pt-6 pb-4"
       >
         <div className="min-w-0 space-y-6">
           {loading && <Loading text="加载消息中..." className="p-8" />}
@@ -59,15 +77,21 @@ export const MessageList = ({ messages, status, loading = false }: MessageListPr
             <div key={message.id}>
               {message.role === 'assistant' && <Brand className="mb-3 text-xl text-gold" />}
               <ToolsInfo message={message} />
-              <WebSearchInfo message={message} />
               <IMessage message={message} messageIndex={messageIndex} isDone={isDone} isLastMessage={isLastMessage} />
+              {(message.metadata as ChatMetadata | undefined)?.turnStatus === 'local' && (
+                <p role="status" className="mt-2 text-sm text-muted-foreground">
+                  已停止接收，服务端可能仍在生成。
+                </p>
+              )}
+              {message.role === 'user' && !replies.has(message.id) && <MissingReply message={message} />}
+              {message.role === 'assistant' && <WebSearchInfo message={message} />}
             </div>
           ))}
 
           {!isDone && !loading && (
             <div className="flex items-center gap-2 text-sm text-secondary-foreground" role="status">
               <Loader className="text-gold" />
-              正在生成回复…
+              {stage ? stages[stage] : '正在生成回复…'}
             </div>
           )}
         </div>
@@ -75,6 +99,19 @@ export const MessageList = ({ messages, status, loading = false }: MessageListPr
       <ConversationScrollButton aria-label="回到底部" />
     </Conversation>
   )
+}
+
+function MissingReply({ message }: { message: UIMessage }) {
+  const status = (message.metadata as ChatMetadata | undefined)?.turnStatus
+  if (status === 'cancelled') return <p className="mt-2 text-sm text-muted-foreground">已停止本轮回答</p>
+  if (status === 'failed') return <p className="mt-2 text-sm text-destructive">回答失败，请重试</p>
+  if (status === 'timeout' || status === 'unavailable')
+    return (
+      <p role="status" className="mt-2 text-sm text-muted-foreground">
+        {status === 'timeout' ? '等待回答超时' : '暂时无法确认回答状态'}，请稍后刷新会话。
+      </p>
+    )
+  return null
 }
 
 interface IMessageProps {
@@ -85,14 +122,21 @@ interface IMessageProps {
 }
 
 const IMessage = ({ message, isDone, isLastMessage, messageIndex }: IMessageProps) => {
+  const [source, setSource] = useState<KnowledgeCitation>()
+  const info = message.role === 'assistant' ? (message.metadata as ChatMetadata | undefined) : undefined
+  const completed = !isLastMessage || isDone
+  const citations = completed && info?.answerStatus === 'answered' ? (info.citations ?? []) : []
+  const web = completed && info?.answerStatus === 'answered' ? webSourcesForTurn(info.webSources) : []
+  const scopedAnswer = info?.knowledgeMode === 'strict' || info?.knowledgeMode === 'mixed'
   const files = message.parts.filter(isFileUIPart)
   const part = message.parts.findLast((item) => item.type === 'text')
   // 仅发送附件时，新旧消息都可能带有发送端补上的占位文本。
   const isPlaceholder = message.role === 'user' && files.length > 0 && part?.text === 'Sent with attachments'
   const showText = part !== undefined && part.text.trim() !== '' && !isPlaceholder
-  if (!showText && !files.length) return null
+  if (!showText && !files.length && !info?.answerStatus) return null
 
-  const showCopyAction = isLastMessage ? isDone : message.role === 'assistant'
+  const showCopyAction = showText && (isLastMessage ? isDone : message.role === 'assistant')
+  const showReport = completed && info && (info.retrieval || info.usageDetails)
   return (
     <>
       <Message from={message.role}>
@@ -105,17 +149,76 @@ const IMessage = ({ message, isDone, isLastMessage, messageIndex }: IMessageProp
         )}
         {showText && (
           <MessageContent>
-            <MessageResponse key={`${message.id}-${messageIndex}`}>{part.text}</MessageResponse>
+            <MessageResponse
+              key={`${message.id}-${messageIndex}`}
+              components={
+                scopedAnswer || citations.length || web.length
+                  ? {
+                      // 选库回答不自动加载模型拼出的远程图片，链接只认已核对的引用。
+                      img: ({ alt }) => <span>{alt}</span>,
+                      a: (props) => {
+                        const page = web.find((item) => props.href === `#web-source-${item.order}`)
+                        if (page)
+                          return (
+                            <a
+                              href={page.url}
+                              target="_blank"
+                              rel="noreferrer"
+                              title={page.title}
+                              className="font-medium text-gold hover:underline"
+                            >
+                              〔网{page.order}〕
+                            </a>
+                          )
+                        const citation = citations.find((item) => props.href === `#source-${item.ref}`)
+                        if (!citation) return <span>{props.children}</span>
+                        return (
+                          <button
+                            type="button"
+                            className="font-medium text-gold hover:underline"
+                            title={citation.name}
+                            onClick={() => setSource(citation)}
+                          >
+                            〔{citation.order}〕
+                          </button>
+                        )
+                      }
+                    }
+                  : undefined
+              }
+            >
+              {linkCitations(part.text, citations, web)}
+            </MessageResponse>
           </MessageContent>
         )}
       </Message>
-
-      {showText && showCopyAction && (
+      {completed && info?.notice && <p className="mt-2 text-sm text-muted-foreground">{info.notice}</p>}
+      {completed && info?.answerStatus === 'unverified' && <p className="mt-2 text-sm text-gold">未能核对依据</p>}
+      {completed && info?.answerStatus === 'cancelled' && (
+        <p className="mt-2 text-sm text-muted-foreground">已停止，回答未完成</p>
+      )}
+      {completed && info?.answerStatus === 'failed' && (
+        <p className="mt-2 text-sm text-destructive">回答未完成，请重试</p>
+      )}
+      {citations.length > 0 && <KnowledgeSources items={citations} open={setSource} />}
+      {web.length > 0 && <WebSources items={web} />}
+      {source && <CitationPreview messageId={message.id} source={source} close={() => setSource(undefined)} />}
+      {(showCopyAction || showReport) && (
         <Actions className={message.role === 'user' ? 'mt-1 justify-end' : 'mt-1'}>
-          <Action className="h-8 w-auto gap-1.5 text-xs font-normal" onClick={() => handleCopy(part)}>
-            <CopyIcon className="size-4" />
-            复制
-          </Action>
+          {showCopyAction && (
+            <Action className="h-8 w-auto gap-1.5 text-xs font-normal" onClick={() => handleCopy(part)}>
+              <CopyIcon className="size-4" />
+              复制
+            </Action>
+          )}
+          {showReport && (
+            <TurnReport
+              messageId={message.id}
+              report={info.retrieval}
+              citations={citations}
+              usage={info.usageDetails}
+            />
+          )}
         </Actions>
       )}
     </>

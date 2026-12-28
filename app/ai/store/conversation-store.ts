@@ -1,13 +1,38 @@
 import { create } from 'zustand'
-import { getAiConversationList } from '@/app/actions'
-import type { ConversationState, ConversationActions, AiConversation } from '@/types/ai'
+import type { AiConversation, ChatDraft } from '@/app/ai/conversation'
+import type { KnowledgeScope } from '@/app/ai/knowledge/types'
+
+type PendingMessage = { conversationId: string; message: ChatDraft; scope: KnowledgeScope }
+
+interface ConversationState {
+  accountId?: string
+  conversationList: AiConversation[]
+  conversationListStatus: 'idle' | 'loading' | 'success' | 'error'
+  hasMoreConversations: boolean
+  currentConversation: AiConversation | null
+  pendingFirstMessage: PendingMessage | null
+  failedDrafts: Record<string, { turnId: string; draft: ChatDraft }[]>
+}
+
+interface ConversationActions {
+  setCurrentConversation: (conversation: AiConversation) => void
+  renameConversation: (id: string, name: string, expectedName?: string) => void
+  removeConversation: (id: string) => void
+  startConversation: (conversation: AiConversation & KnowledgeScope, message: ChatDraft) => void
+  takeFirstMessage: (conversationId: string) => PendingMessage | undefined
+  fetchConversationList: (loadMore?: boolean) => Promise<void>
+  keepFailedDraft: (accountId: string, id: string, turnId: string, draft: ChatDraft) => void
+  dismissFailedDraft: (id: string, turnId: string) => void
+  resetConversationState: () => void
+}
 
 const defaultState: ConversationState = {
   conversationList: [],
   conversationListStatus: 'idle',
   hasMoreConversations: false,
   currentConversation: null,
-  pendingFirstMessage: null
+  pendingFirstMessage: null,
+  failedDrafts: {}
 }
 
 export const useConversationStore = create<ConversationState & ConversationActions>((set, get) => ({
@@ -27,16 +52,38 @@ export const useConversationStore = create<ConversationState & ConversationActio
   },
 
   removeConversation: (id) =>
-    set((state) => ({
-      conversationList: state.conversationList.filter((item) => item.id !== id),
-      currentConversation: state.currentConversation?.id === id ? null : state.currentConversation
-    })),
+    set((state) => {
+      const failedDrafts = { ...state.failedDrafts }
+      delete failedDrafts[id]
+      return {
+        failedDrafts,
+        conversationList: state.conversationList.filter((item) => item.id !== id),
+        currentConversation: state.currentConversation?.id === id ? null : state.currentConversation
+      }
+    }),
+
+  // 离页后上传失败的原稿只留在当前账号内存中，避免覆盖返回后已输入的新内容。
+  keepFailedDraft: (accountId, id, turnId, draft) =>
+    set((state) => {
+      if (accountId !== state.accountId) return state
+      const existing = state.failedDrafts[id] ?? []
+      if (existing.some((entry) => entry.turnId === turnId)) return state
+      return { failedDrafts: { ...state.failedDrafts, [id]: [...existing, { turnId, draft }] } }
+    }),
+
+  dismissFailedDraft: (id, turnId) =>
+    set(({ failedDrafts }) => {
+      const next = { ...failedDrafts }
+      next[id] = (next[id] ?? []).filter((entry) => entry.turnId !== turnId)
+      if (!next[id].length) delete next[id]
+      return { failedDrafts: next }
+    }),
 
   startConversation: (conversation, message) =>
     set((state) => ({
       conversationList: [conversation, ...state.conversationList],
       currentConversation: conversation,
-      pendingFirstMessage: { conversationId: conversation.id, message }
+      pendingFirstMessage: { conversationId: conversation.id, message, scope: conversation }
     })),
 
   takeFirstMessage: (conversationId) => {
@@ -45,11 +92,11 @@ export const useConversationStore = create<ConversationState & ConversationActio
 
     // 只让目标会话取走首条消息，发送前就清空，避免切换会话时重复发送。
     set({ pendingFirstMessage: null })
-    return pending.message
+    return pending
   },
 
   fetchConversationList: async (loadMore = false) => {
-    const { conversationList, conversationListStatus, hasMoreConversations } = get()
+    const { conversationList, conversationListStatus, hasMoreConversations, accountId } = get()
     if (conversationListStatus === 'loading' || (loadMore && !hasMoreConversations)) return
 
     // 新建或删除对话会改变已加载的条数，按当前位置继续取，避免跨页漏项。
@@ -57,7 +104,9 @@ export const useConversationStore = create<ConversationState & ConversationActio
     set({ conversationListStatus: 'loading', hasMoreConversations: loadMore })
 
     try {
+      const { getAiConversationList } = await import('@/app/ai/server/conversations')
       const res = await getAiConversationList({ offset })
+      if (get().accountId !== accountId) return
       if (res.code !== 0 || !res.data) {
         set({ conversationListStatus: 'error' })
         return
@@ -73,6 +122,7 @@ export const useConversationStore = create<ConversationState & ConversationActio
         }
       })
     } catch (error) {
+      if (get().accountId !== accountId) return
       set({ conversationListStatus: 'error' })
       console.error('获取对话列表失败:', error)
     }

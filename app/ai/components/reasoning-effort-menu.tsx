@@ -7,7 +7,7 @@ import {
   PromptInputActionMenuTrigger
 } from '@/components/ai-elements/prompt-input'
 import { DropdownMenuLabel, DropdownMenuRadioGroup, DropdownMenuRadioItem } from '@/components/ui/dropdown-menu'
-import type { ReasoningEffort } from '@/lib/ai-reasoning'
+import type { ReasoningEffort } from '@/app/ai/reasoning'
 import { selectReasoningEffort, selectReasoningOptions, useInputStore } from '../store/input-store'
 
 const effortLabels = {

@@ -1,6 +1,31 @@
 import { create } from 'zustand'
 import { persist } from 'zustand/middleware'
-import type { ChatModel, InputState, InputActions } from '@/types/ai'
+import type { GatewayLanguageModelEntry } from '@ai-sdk/gateway'
+import type { ReasoningEffort } from '@/app/ai/reasoning'
+import type { KnowledgeScope } from '@/app/ai/knowledge/types'
+
+export type ChatModel = GatewayLanguageModelEntry & {
+  specification: { apiProvider?: string }
+  reasoningEfforts: ReasoningEffort[]
+}
+
+interface InputState {
+  drafts: Record<string, string>
+  draftScopes: Record<string, KnowledgeScope>
+  selectedModel: string
+  reasoningByModel: Partial<Record<string, ReasoningEffort>>
+  webSearchEnabled: boolean
+  models: ChatModel[]
+}
+
+interface InputActions {
+  setInputText: (id: string, inputText: string, scope?: KnowledgeScope) => void
+  setSelectedModel: (selectedModel: string) => void
+  setReasoningEffort: (effort: ReasoningEffort | undefined) => void
+  setWebSearchEnabled: (webSearchEnabled: boolean) => void
+  setModels: (models: ChatModel[]) => void
+  resetInputState: () => void
+}
 
 const DefaultModels: ChatModel = {
   id: 'deepseek/deepseek-v4.1-flash-1214',
@@ -22,7 +47,8 @@ const DefaultModels: ChatModel = {
 }
 
 const defaultState: InputState = {
-  inputText: '',
+  drafts: {},
+  draftScopes: {},
   selectedModel: 'deepseek/deepseek-v4.1-flash-1214',
   reasoningByModel: {},
   webSearchEnabled: false,
@@ -43,7 +69,17 @@ export const useInputStore = create<InputState & InputActions>()(
     (set) => ({
       ...defaultState,
 
-      setInputText: (inputText: string) => set({ inputText }),
+      setInputText: (id, inputText, scope) =>
+        set(({ drafts, draftScopes }) => {
+          const next = { ...drafts }
+          if (inputText) next[id] = inputText
+          else delete next[id]
+          if (!id.startsWith('new:')) return { drafts: next }
+          const scopes = { ...draftScopes }
+          if (inputText && scope) scopes[id] = scope
+          else delete scopes[id]
+          return { drafts: next, draftScopes: scopes }
+        }),
 
       setSelectedModel: (selectedModel: string) => set({ selectedModel }),
 

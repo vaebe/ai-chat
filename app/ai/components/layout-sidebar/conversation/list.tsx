@@ -1,7 +1,8 @@
 import { useEffect } from 'react'
+import { ChevronDown } from 'lucide-react'
 import { Loading } from '@/components/loading'
 import { Button } from '@/components/ui/button'
-import { useConversationStore } from '../../../store/conversation-store'
+import { useConversationStore } from '@/app/ai/store/conversation-store'
 import { ConversationItem } from './item'
 import { useParams } from 'next/navigation'
 
@@ -37,9 +38,10 @@ export const ConversationList = () => {
         <Button
           type="button"
           variant="ghost"
-          className="h-10 w-full font-normal text-muted-foreground"
+          className="mt-1 h-9 w-full justify-start gap-2 px-2 text-[0.8125rem] font-normal text-muted-foreground hover:bg-gold/7 hover:text-gold"
           onClick={() => fetchConversationList(true)}
         >
+          <ChevronDown className="size-4" />
           加载更多
         </Button>
       )}

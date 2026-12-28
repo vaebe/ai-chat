@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { webFetch, webSearch } from '../app/api/chat/tools/keenable.ts'
+import { webFetch, webSearch } from '../app/ai/server/tools/keenable.ts'
 
 const url = 'https://example.org/article'
 

@@ -1,5 +1,15 @@
 import { create } from 'zustand'
-import { UIState, UIActions } from '@/types/ai'
+
+interface UIState {
+  showSidebar: boolean
+  messagesLoading: boolean
+}
+
+interface UIActions {
+  setShowSidebar: (showSidebar: boolean) => void
+  setMessagesLoading: (messagesLoading: boolean) => void
+  resetUIState: () => void
+}
 
 const defaultState: UIState = {
   showSidebar: true,

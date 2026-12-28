@@ -1,0 +1,141 @@
+import './offline.mjs'
+import { MockLanguageModelV4, convertArrayToReadableStream } from 'ai/test'
+import { fixture } from './import-fixtures.mjs'
+
+const { emptyScope } = await import('@/app/ai/knowledge/server/scope')
+const { HttpError } = await import('@/lib/http')
+export const { isRateLimited } = await import('@/app/ai/knowledge/server/usage')
+
+export const uploads = fixture()
+export const imports = uploads.api
+
+export const state = {
+  scope: emptyScope(),
+  user: 'A',
+  saved: [],
+  searches: 0,
+  queries: [],
+  reservations: [],
+  calls: [],
+  seen: new Set()
+}
+export const modelContextWindow = async (model) => state.windows?.[model]
+export const auth = async () => ({ userId: state.user })
+export const sql = async () => [{ ...state.scope }]
+export const db = {
+  orm: {
+    public: {
+      AiConversation: {
+        where({ id, userId, deletedAt }) {
+          return {
+            select: () => ({
+              first: () => (id === 'chat' && userId === 'A' && deletedAt === null && !state.removed ? { id } : null)
+            })
+          }
+        }
+      },
+      AiMessage: {
+        where({ id, userId, deletedAt, role }) {
+          return {
+            where(predicate) {
+              const owned = predicate({
+                conversation: { some: (q) => q.userId === 'A' && q.deletedAt === null && !state.removed }
+              })
+              const row = state.history?.find(
+                (m) => m.id === id && userId === 'A' && role === m.role && deletedAt === null
+              )
+              return { select: () => ({ first: () => (owned && row ? { ...row, conversationId: 'chat' } : null) }) }
+            }
+          }
+        }
+      }
+    }
+  }
+}
+export const getAiMessages = async () => ({ code: 0, data: { ...state.scope, messages: state.history ?? [] } })
+function remember(message, metadata) {
+  state.history?.push({ ...message, parts: JSON.stringify(message.parts), metadata: JSON.stringify(metadata) })
+}
+export const fingerprint = JSON.stringify
+export const claimTurn = async (turn, message) => {
+  if (state.seen.has(turn.turnId)) return 'completed'
+  state.seen.add(turn.turnId)
+  remember(message, {
+    turnId: turn.turnId,
+    knowledgeMode: turn.scope.knowledgeMode,
+    scopeRevision: turn.scope.scopeRevision,
+    turnStatus: 'completed'
+  })
+}
+export const completeTurn = async (turn, message, metadata) => {
+  remember(message, metadata)
+  state.saved.push({ turn, message, metadata })
+  return metadata
+}
+export const checkActive = async (turn, versions) => {
+  if (state.stopped || state.removed) throw new HttpError(409, '本轮已停止')
+  if (state.deleted && versions.includes(state.deleted)) throw new HttpError(404, '资料已删除，请重新提问')
+}
+export const failRecordedTurn = async () => {
+  state.failed = true
+}
+export const reserveUsage = async (key) => {
+  state.reservations.push(key)
+  state.onReserve?.()
+}
+export const settleUsage = async (key, tokens, released) => {
+  state.actual = { key, tokens, released }
+}
+export const searchPublic = async (query) => {
+  state.queries.push(query)
+  return [{ url: 'https://public.invalid/item', title: '测试公开标题', snippet: '测试摘要' }]
+}
+export const searchKnowledge = async () => {
+  state.searches++
+  return {
+    status: 'ready',
+    report: { items: [], estimatedTokens: 20, elapsedMs: 1 },
+    selected: [
+      {
+        ref: 'K1',
+        name: '手册',
+        documentId: 'doc',
+        versionId: 'v1',
+        chunkId: 'c1',
+        headingPath: '网页',
+        text: '私有示例原文'
+      }
+    ]
+  }
+}
+export function gateway(model) {
+  if (state.provider) return state.provider(model)
+  return new MockLanguageModelV4({
+    doStream: async (options) => {
+      state.calls.push(options)
+      return {
+        stream: convertArrayToReadableStream([
+          { type: 'stream-start', warnings: [] },
+          { type: 'text-start', id: 'x' },
+          { type: 'text-delta', id: 'x', delta: '模拟回复' },
+          {
+            type: 'text-delta',
+            id: 'x',
+            delta:
+              state.scope.knowledgeMode === 'off'
+                ? '。'
+                : JSON.stringify(options.prompt).includes('测试摘要')
+                  ? '[K1][W1]'
+                  : '[K1]'
+          },
+          { type: 'text-end', id: 'x' },
+          {
+            type: 'finish',
+            finishReason: { unified: state.finishReason ?? 'stop', raw: state.finishReason ?? 'stop' },
+            usage: { inputTokens: { total: 18 }, outputTokens: { total: 3 } }
+          }
+        ])
+      }
+    }
+  })
+}

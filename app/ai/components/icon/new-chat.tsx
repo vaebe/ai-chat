@@ -1,15 +1,14 @@
 import { Button } from '@/components/ui/button'
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip'
-import { cn } from '@/lib/utils'
 import { SquarePen } from 'lucide-react'
 import { useRouter, usePathname } from 'next/navigation'
 
-function NewChat({ compact }: { compact: boolean }) {
+function NewChat({ compact, className }: { compact: boolean; className: string }) {
   const router = useRouter()
   const pathname = usePathname()
 
   function newChat() {
-    if (pathname === '/ai') {
+    if (pathname === '/ai' && !window.location.search) {
       return
     }
 
@@ -19,20 +18,12 @@ function NewChat({ compact }: { compact: boolean }) {
   return (
     <Tooltip disabled={!compact}>
       <TooltipTrigger
-        render={
-          <Button
-            variant="ghost"
-            size={compact ? 'icon-lg' : 'default'}
-            className={cn(
-              'border-gold/25 bg-accent text-gold hover:border-gold hover:bg-gold/15 hover:text-gold dark:hover:bg-gold/15',
-              !compact && 'h-11 w-full'
-            )}
-          />
-        }
+        render={<Button variant="ghost" size={compact ? 'icon-lg' : 'default'} className={className} />}
         aria-label="开启新对话"
+        aria-current={pathname === '/ai' ? 'page' : undefined}
         onClick={newChat}
       >
-        <SquarePen data-icon={compact ? undefined : 'inline-start'} />
+        <SquarePen className="size-4.5" />
         {!compact && <span>开启新对话</span>}
       </TooltipTrigger>
       {compact && <TooltipContent side="right">开启新对话</TooltipContent>}
