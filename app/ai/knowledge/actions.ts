@@ -9,6 +9,7 @@ import {
   type DocumentConfirmation,
   type BaseInput
 } from '@/app/ai/knowledge/server/bases'
+import { previewDocument } from '@/app/ai/knowledge/server/documents'
 import { authorized } from '@/app/ai/knowledge/server/response'
 
 export async function listKnowledgeBases() {
@@ -35,10 +36,7 @@ export async function deleteKnowledgeDocument(expected: DocumentConfirmation) {
   return authorized((userId) => removeResource(userId, { kind: 'document', expected }))
 }
 export async function previewKnowledgeDocument(versionId: string, page = 1) {
-  return authorized(async (userId) => {
-    const { imports } = await import('./server/imports')
-    return imports.preview(userId, versionId, page)
-  })
+  return authorized((userId) => previewDocument(userId, versionId, page))
 }
 
 export async function listKnowledgeChunks(baseId: string, versionId: string, target: string | number = 1) {

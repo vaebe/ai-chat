@@ -2,7 +2,8 @@ import './offline.mjs'
 import assert from 'node:assert/strict'
 import { hash } from 'node:crypto'
 import { test } from 'node:test'
-import { S3Client } from '@aws-sdk/client-s3'
+import { Files } from 'files-sdk'
+import { neon } from 'files-sdk/neon'
 import { fixture } from './import-fixtures.mjs'
 import { readSample, pdfSample, docxSample } from './file-samples.mjs'
 
@@ -76,20 +77,29 @@ test('Word 中文数字样式与空段落保留原来的段落编号，外部实
   await assert.rejects(readSample('课程.docx', docxSample([], { 'word/document.xml': invalid })), /损坏/)
 })
 
-test('使用无效域名和虚构凭据仅在内存签名，临时路径、长度、类型和内容校验和绑定', async () => {
-  const client = new S3Client({
-    endpoint: 'https://offline.invalid',
-    region: 'test',
-    forcePathStyle: true,
-    credentials: { accessKeyId: 'test', secretAccessKey: 'test' }
-  })
-  const ticket = await signUpload(client, 'rag', 'staging/id', 456, 'application/pdf', hash('sha256', 'file'))
-  const url = new URL(ticket.url)
-  assert.equal(url.pathname, '/rag/staging/id')
-  assert.equal(url.searchParams.get('X-Amz-Expires'), '300')
-  assert.equal(url.searchParams.get('X-Amz-SignedHeaders'), 'content-length;content-type;host;x-amz-checksum-sha256')
-  assert.equal(ticket.headers['Content-Type'], 'application/pdf')
-  client.destroy()
+test('同名对象签名只使用已选存储桶，绑定长度、类型、校验和与业务有效期', async (t) => {
+  for (const [bucket, ttl] of [
+    ['uploads', 300],
+    ['rag', 1800]
+  ]) {
+    const files = new Files({
+      adapter: neon({
+        bucket,
+        endpoint: 'https://offline.invalid',
+        region: 'test',
+        accessKeyId: 'test',
+        secretAccessKey: 'test'
+      })
+    })
+    t.after(() => files.raw.destroy())
+    const ticket = await signUpload(files, 'staging/id', 456, 'application/pdf', hash('sha256', 'file'), ttl)
+    const url = new URL(ticket.url)
+    assert.equal(url.pathname, '/' + bucket + '/staging/id')
+    assert.equal(url.searchParams.get('X-Amz-Expires'), String(ttl))
+    assert.equal(url.searchParams.get('X-Amz-SignedHeaders'), 'content-length;content-type;host;x-amz-checksum-sha256')
+    assert.equal(ticket.headers['Content-Type'], 'application/pdf')
+    assert.equal(ticket.headers['x-amz-checksum-sha256'], hash('sha256', 'file', 'base64'))
+  }
 })
 
 async function upload(env, bytes, name = '说明.docx') {
@@ -147,7 +157,7 @@ test('复制失败或副本校验失败不发布，不回退到服务端重传�
   assert.equal(env.versions.get(id).objectKey, objectKey)
   assert.equal(env.versions.get(id).uploaded, false)
   assert.equal(env.calls.length, 0)
-  await assert.rejects(env.api.preview('A', id), { status: 404 })
+  await assert.rejects(env.preview('A', id), { status: 404 })
   await assert.rejects(env.api.processVersion('A', id, 0), { status: 409 })
 
   env.files.copy = async (from, to) => {
@@ -188,7 +198,7 @@ test('旧复制在租约过期后才完成，不能覆盖已确认、已发布�
   assert.equal(env.copies[0].to, key)
   assert.notEqual(env.copies[1].to, key)
   assert.equal(env.versions.get(id).objectKey, key)
-  assert.equal((await env.api.preview('A', id)).text, '有效正文')
+  assert.equal((await env.preview('A', id)).text, '有效正文')
 })
 
 test('短时授权到期后不再读取临时文件，重新授权沿用预留版本，并发确认只落一次', async () => {
@@ -269,7 +279,7 @@ test('逐批请求推进，重复批次无副作用，重复确认和覆盖临�
   assert.equal(env.calls.length, 2)
   assert.equal((await env.api.authorize('A', input)).url, undefined)
   assert.equal((await env.api.complete('A', id, plan)).status, 'ready')
-  assert.equal((await env.api.preview('A', id)).text, text.join('\n'))
+  assert.equal((await env.preview('A', id)).text, text.join('\n'))
 })
 
 test('DOCX 允许 200 万个 Unicode 码点并保留段落位置，超过一字拒绝', async (t) => {

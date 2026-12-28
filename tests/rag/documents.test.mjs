@@ -107,7 +107,7 @@ test('申请和确认分别检查大小、编码、字数及切点，空白文�
 })
 
 test('同名不覆盖，预览、处理、替换、跨库请求均隔离，重复和冲突按账号检查', async () => {
-  const { stageText, api, docs, copies, versions, calls } = fixture()
+  const { stageText, api, preview, docs, copies, versions, calls } = fixture()
   const info = { requestId: 'same' }
   const a = await stageText('A', textInput(handbook, info))
   const b = await stageText('B', textInput(other, { ...info, baseId: 'private' }))
@@ -130,8 +130,8 @@ test('同名不覆盖，预览、处理、替换、跨库请求均隔离，重�
     status: 404
   })
   await api.processVersion('A', a.versionId, 0)
-  await assert.rejects(api.preview('B', a.versionId), { status: 404 })
-  assert.equal((await api.preview('A', a.versionId)).text, handbook)
+  await assert.rejects(preview('B', a.versionId), { status: 404 })
+  assert.equal((await preview('A', a.versionId)).text, handbook)
   const alias = { documentId: a.documentId, requestId: 'new' }
   const unchanged = await stageText('A', textInput(handbook, alias))
   assert.equal(unchanged.versionId, a.versionId)
@@ -144,7 +144,7 @@ test('同名不覆盖，预览、处理、替换、跨库请求均隔离，重�
 
 test('补传失败的原件不重复建版本，失败的替换不切走旧版', async () => {
   const options = { failCopy: true }
-  const { stageText, api, docs, versions } = fixture(options)
+  const { stageText, api, preview, docs, versions } = fixture(options)
   const input = textInput()
   await assert.rejects(stageText('A', input), { status: 503 })
   assert.equal([...versions.values()][0].status, 'failed')
@@ -160,7 +160,7 @@ test('补传失败的原件不重复建版本，失败的替换不切走旧版',
   const failed = await api.processVersion('A', next.versionId, 0)
   assert.equal(failed.status, 'failed')
   assert.equal(doc.activeVersionId, a.versionId)
-  assert.equal((await api.preview('A', a.versionId)).text, handbook)
+  assert.equal((await preview('A', a.versionId)).text, handbook)
   options.embed = undefined
   assert.equal((await api.processVersion('A', next.versionId, 0)).status, 'failed')
   const retry = await stageText('A', textInput(update, { documentId: a.documentId }))
@@ -168,7 +168,7 @@ test('补传失败的原件不重复建版本，失败的替换不切走旧版',
   assert.equal(doc.activeVersionId, retry.versionId)
   assert.equal(doc.pendingVersionId, null)
   assert.equal(versions.get(a.versionId).status, 'superseded')
-  assert.equal((await api.preview('A', retry.versionId)).text, update)
+  assert.equal((await preview('A', retry.versionId)).text, update)
 })
 
 test('文档更新时新提交旧版也要提示冲突，已登记的重复请求按原版本回放', async () => {
@@ -292,15 +292,39 @@ test('并发重交合并为一个原件，每个账号最多同时处理两份�
   assert.equal((await api.processVersion('A', third.versionId, 0)).status, 'ready')
 })
 
+test('单页原文拒绝越界页码', async () => {
+  const { stageText, api, preview } = fixture()
+  const { versionId } = await stageText('A', textInput())
+  await api.processVersion('A', versionId, 0)
+  assert.equal((await preview('A', versionId, 1)).text, handbook)
+  await assert.rejects(preview('A', versionId, 2), { status: 400 })
+})
+
+test('读取原件期间发布新版，旧版不能作为当前预览返回', async () => {
+  const { stageText, api, preview, files } = fixture()
+  const first = await stageText('A', textInput())
+  await api.processVersion('A', first.versionId, 0)
+  const next = await stageText('A', textInput(update, { documentId: first.documentId }))
+  const read = files.get
+  files.get = async (...args) => {
+    const bytes = await read(...args)
+    await api.processVersion('A', next.versionId, 0)
+    return bytes
+  }
+  await assert.rejects(preview('A', first.versionId, 1), { status: 404 })
+  files.get = read
+  assert.equal((await preview('A', next.versionId, 1)).text, update)
+})
+
 test('删除库后预览和处理均被拦截，私有原件不再读取', async () => {
-  const { stageText, api, bases, objects, reads, copies } = fixture()
+  const { stageText, api, preview, bases, objects, reads, copies } = fixture()
   const a = await stageText('A', textInput('保留原文', { name: '笔记.txt' }))
   await api.processVersion('A', a.versionId, 0)
-  assert.equal((await api.preview('A', a.versionId)).name, '笔记.txt')
+  assert.equal((await preview('A', a.versionId)).name, '笔记.txt')
   objects.set('rag/' + copies[0].to, new TextEncoder().encode('已被改动'))
-  await assert.rejects(api.preview('A', a.versionId), { status: 409 })
+  await assert.rejects(preview('A', a.versionId), { status: 409 })
   bases.delete('A')
-  await assert.rejects(api.preview('A', a.versionId), { status: 404 })
+  await assert.rejects(preview('A', a.versionId), { status: 404 })
   await assert.rejects(api.processVersion('A', a.versionId, 0), { status: 404 })
   assert.equal(reads.length, 3)
 })
@@ -338,14 +362,14 @@ test('文本限制按 Unicode 码点计数，长文本分页不截断补充字�
     const current = await env.api.processVersion('A', id, env.versions.get(id).completedChunks)
     assert.ok(current.status === 'indexing' || current.status === 'ready')
   }
-  const a = await env.api.preview('A', id, 1)
-  const b = await env.api.preview('A', id, 2)
+  const a = await env.preview('A', id, 1)
+  const b = await env.preview('A', id, 2)
   assert.equal(a.pages, 2)
   assert.equal(a.startOffset, 0)
   assert.equal(b.startOffset, 49_999)
   assert.equal(b.text, '📖尾')
   assert.ok(a.text + b.text === text)
-  await assert.rejects(env.api.preview('A', id, 3), { status: 400 })
+  await assert.rejects(env.preview('A', id, 3), { status: 400 })
 })
 
 test('密集短标题不会使未超字数上限的 Markdown 因分段过多被拒绝', () => {

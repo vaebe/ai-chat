@@ -3,12 +3,12 @@ import { hash } from 'node:crypto'
 import { registerHooks } from 'node:module'
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { S3Client } from '@aws-sdk/client-s3'
 import { createGateway } from '@ai-sdk/gateway'
 import { readSample, pdfSample } from './file-samples.mjs'
 import { state, uploads } from './route-services.mjs'
 
-const { getChatAttachments, signUpload } = await import('@/lib/object-storage')
+const { getChatAttachments } = await import('@/lib/object-storage')
+const { documentStorage } = await import('@/app/ai/knowledge/server/storage')
 const { makePlan } = await import('@/app/ai/knowledge/import/split')
 const { pluginFor } = await import('@/app/ai/knowledge/import/formats')
 const { getFileHash } = await import('@/lib/browser-upload')
@@ -204,14 +204,8 @@ test('回答网关明确拒绝建流才释放额度，未知错误保留预占',
 })
 
 test('Worker 经签名直传、确认分片和批次路由完成索引，核对中文原文', async (t) => {
-  const client = new S3Client({
-    endpoint: 'https://offline.invalid',
-    region: 'test',
-    forcePathStyle: true,
-    credentials: { accessKeyId: 'test', secretAccessKey: 'test' }
-  })
-  t.after(() => client.destroy())
-  uploads.files.sign = (...args) => signUpload(client, 'rag', ...args)
+  mockStorageConfig(t)
+  t.mock.method(uploads.files, 'sign', documentStorage.sign)
   const file = new File([pdfSample(['中文手册', '第二页'])], '说明.pdf', { type: 'application/pdf' })
   const target = { baseId: 'manuals', requestId: 'request1', name: file.name }
   const stages = []
@@ -245,11 +239,11 @@ test('Worker 经签名直传、确认分片和批次路由完成索引，核对�
   assert.equal(result.status, 'ready')
   await imports.processVersion('A', version, 0)
   assert.equal(uploads.docs.get(result.documentId).activeVersionId, version)
-  assert.equal((await imports.preview('A', version)).text, '中文手册\n第二页')
-  await assert.rejects(imports.preview('B', version), { status: 404 })
+  assert.equal((await uploads.preview('A', version)).text, '中文手册\n第二页')
+  await assert.rejects(uploads.preview('B', version), { status: 404 })
 })
 
-function mockBucket(t, objects) {
+function mockStorageConfig(t) {
   const previous = process.env
   process.env = {
     ...previous,
@@ -261,6 +255,10 @@ function mockBucket(t, objects) {
   t.after(() => {
     process.env = previous
   })
+}
+
+function mockBucket(t, objects) {
+  mockStorageConfig(t)
   t.mock.method(getChatAttachments(), 'download', async (key) => {
     const bytes = objects.get(key)
     if (!bytes) throw new Error('missing')
@@ -531,7 +529,7 @@ test('PDF 确认路由限制页面数据大小，浏览器提取的正文进入�
   state.user = 'A'
   assert.equal((await batch(1)).status, 409)
   assert.equal((await (await batch(0)).json()).data.status, 'ready')
-  assert.equal((await imports.preview('A', id)).text, '中文原文')
+  assert.equal((await uploads.preview('A', id)).text, '中文原文')
 })
 
 test('附件提交前使用服务端模型窗口，超出时不申请轮次也不调用模型', async (t) => {

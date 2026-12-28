@@ -2,8 +2,7 @@ import 'server-only'
 import { timingSafeEqual } from 'node:crypto'
 import { sql, transaction } from '@/lib/db'
 import { lockImports } from './scope.ts'
-import { documentPrefix, temporaryKey } from './versions.ts'
-import { discardObject, discardUnusedCopies } from './storage.ts'
+import { discardObject, discardUnusedCopies, documentPrefix, temporaryKey } from './storage.ts'
 
 export function workerAuthorized(request: Request, secret: string | undefined) {
   if (

@@ -70,7 +70,7 @@ test('TXT、Markdown 和 DOCX 在浏览器切段，统一分批向量化并可�
     if (name.endsWith('.md')) assert.equal(env.chunks.get(id)[0].headingPath, '使用手册')
     if (name.endsWith('.docx')) assert.equal(env.chunks.get(id)[2].paragraph, 3)
     await finish(env, id)
-    assert((await env.api.preview('A', id)).text.includes(keyword))
+    assert((await env.preview('A', id)).text.includes(keyword))
   }
   assert.throws(() => pluginFor('not.txt.exe'), { status: 400 })
 })
@@ -102,7 +102,7 @@ test('超出函数请求上限的 PDF 分片走签名直传，服务端不再解
   await env.api.complete('A', id, { planFile })
   assert.equal(env.chunks.get(id).at(-1).page, 2)
   await finish(env, id)
-  assert.equal((await env.api.preview('A', id, 2)).text, '末页')
+  assert.equal((await env.preview('A', id, 2)).text, '末页')
 })
 
 test('解析结果不可越过页边界，不接受错版本、越界切点、伪造页码或超出单段字节预算', () => {
@@ -161,7 +161,7 @@ test('DOCX 云端解析使用真实 MIME 和文件扩展名，只提交一次，
   assert.equal(result.pages[0].text, '标题和正文')
   await env.api.complete('A', id, makePlan(name, result.pages, digest))
   await finish(env, id)
-  assert.equal((await env.api.preview('A', id, 1)).text, '标题和正文')
+  assert.equal((await env.preview('A', id, 1)).text, '标题和正文')
   await assert.rejects(env.api.recognize('A', id), { status: 409 })
 })
 
@@ -190,7 +190,7 @@ test('扩展一个按页返回的插件即可共用上传、分片、索引和�
   const { versionId: id } = await run(env, new File(['sample'], '手册.slides'))
   assert.equal(env.chunks.get(id)[1].page, 2)
   await finish(env, id)
-  assert.equal((await env.api.preview('A', id, 2)).text, '内容')
+  assert.equal((await env.preview('A', id, 2)).text, '内容')
 })
 
 test('云端额度不足时停止等待并通知失败，允许用户重新选择解析方式', async () => {
@@ -296,7 +296,7 @@ test('中途退出后不推进下一批，重新导入同一文件从第零段�
   env.tick(120000)
   assert.equal(env.versions.get(interrupted).completedChunks, 16)
   assert.equal(doc().activeVersionId, previous.versionId)
-  assert.equal((await env.api.preview('A', previous.versionId)).text, '原来的内容')
+  assert.equal((await env.preview('A', previous.versionId)).text, '原来的内容')
   const offsets = []
   const result = await importFile(
     { file, mode: 'browser', target: { ...target, requestId: 'new' } },

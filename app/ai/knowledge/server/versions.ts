@@ -40,9 +40,6 @@ export type Version = Pick<VersionProgress, 'id' | 'version' | 'status' | 'total
   uploadUntil: Date | null
 }
 
-export const temporaryKey = (versionId: string) => `staging/${versionId}`
-export const documentPrefix = (documentId: string, versionId: string) => `documents/${documentId}/${versionId}/`
-
 // 直传时只有上传授权，确认原件时才有处理租约。确认失败后允许立即替换，插入新版时会同时作废旧版。
 export function canReplace(v: Version, now: number) {
   return (
