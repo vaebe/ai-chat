@@ -1,10 +1,22 @@
-import './offline.mjs'
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
+import { citationStream, linkCitations, webSourcesForTurn } from '../../app/ai/knowledge/citation-text.ts'
 
-const { citationStream } = await import('@/app/ai/knowledge/server/citations')
-
-const { linkCitations } = await import('@/app/ai/context/chat-state')
+test('回放过滤无效网页，保留旧记录原位置和已保存的独立编号', () => {
+  const web = webSourcesForTurn([
+    { url: 'https://' },
+    { url: 'https://example.org/second', title: '第二页' },
+    { url: 'https://example.org/sixth', order: 6 }
+  ])
+  assert.deepEqual(
+    web.map(({ order }) => order),
+    [2, 6]
+  )
+  assert.equal(
+    linkCitations('〔网1〕〔网2〕〔网6〕', [], web),
+    '〔网1〕[〔网2〕](#web-source-2)[〔网6〕](#web-source-6)'
+  )
+})
 
 test('代码和引用跨分片到达时，服务端与页面只处理正文编号', () => {
   const code = [

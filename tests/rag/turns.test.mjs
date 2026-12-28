@@ -7,7 +7,8 @@ const { emptyScope, nextScope, checkRevision, ownedBases, scopeInput } = await i
 const { ChatRequestSchema, validateQuestion } = await import('@/app/ai/server/request')
 const { claimTurn, completeTurn, checkActive, cancelRecordedTurn, fingerprint, recordedTurnStatus } =
   await import('@/app/ai/server/turns')
-const { fitToolStep, historyWithin, knowledgePrompt } = await import('@/app/ai/server/context')
+const { knowledgePrompt } = await import('@/app/api/chat/prompts')
+const { fitToolStep, historyWithin } = await import('@/app/ai/server/context')
 
 const bases = [{ id: 'books', name: '手册' }]
 const selection = { knowledgeMode: 'strict', baseIds: ['books'] }

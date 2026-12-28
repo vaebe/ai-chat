@@ -21,7 +21,6 @@ const { importFile } = await import('@/app/ai/knowledge/import/import-file')
 const mocks = new Set([
   '@clerk/nextjs/server',
   '@ai-sdk/gateway',
-  './tools/keenable.ts',
   './conversations.ts',
   './model-catalog.ts',
   '@/lib/prisma',
@@ -65,7 +64,17 @@ function send(id, scopeRevision = 0, publicQuery, parts = [{ type: 'text', text:
   return POST(new Request('https://offline.invalid/api/chat', { method: 'POST', body: JSON.stringify(body) }))
 }
 
-test('聊天路由和 AI SDK 真实流协议，普通聊天保留原工具，选库后无工具，重送只调用一次', async () => {
+test('聊天路由和 AI SDK 真实流协议，普通聊天保留原工具，选库后无工具，重送只调用一次', async (t) => {
+  const key = process.env.KEENABLE_API_KEY
+  process.env.KEENABLE_API_KEY = 'offline'
+  t.after(() => {
+    if (key === undefined) delete process.env.KEENABLE_API_KEY
+    else process.env.KEENABLE_API_KEY = key
+  })
+  const search = t.mock.method(globalThis, 'fetch', async () =>
+    Response.json({ results: [{ url: 'https://public.invalid/item', title: '测试公开标题', snippet: '测试摘要' }] })
+  )
+
   state.user = null
   assert.equal((await send('none')).status, 401)
   state.user = 'A'
@@ -76,6 +85,9 @@ test('聊天路由和 AI SDK 真实流协议，普通聊天保留原工具，选
   assert.match(stream, /模拟回复/)
   assert.ok(state.calls[0].tools.some((t) => t.name === 'web_search'))
   assert.ok(state.calls[0].tools.some((t) => t.name.startsWith('github_')))
+  const instructions = state.calls[0].prompt.find((message) => message.role === 'system').content
+  assert.match(instructions, /当前日期: 2026-12-27 20:00:00  \n- 当前时间戳: 1000  \n/)
+  assert.match(instructions, /1\. \*\*输出格式\*\*  \n   - 严格使用 Markdown 格式。  \n/)
   assert.equal(state.saved[0].message.parts.at(-1).text, '模拟回复。')
   assert.equal(state.searches, 0)
   state.scope = { ...emptyScope(), knowledgeMode: 'strict', scopeRevision: 1, baseIds: ['kb'] }
@@ -96,6 +108,7 @@ test('聊天路由和 AI SDK 真实流协议，普通聊天保留原工具，选
   assert.equal(state.saved[1].metadata.usageDetails.inputTokens, 18)
   assert.equal(state.saved[1].metadata.usageDetails.outputTokens, 3)
   assert.equal((await send('bad', 1, '越界搜索')).status, 400)
+  assert.equal(search.mock.callCount(), 0)
   state.scope = { ...state.scope, knowledgeMode: 'mixed', scopeRevision: 2 }
   const mixed = await send('mixed', 2, ' 公开关键词 ')
   assert.equal(mixed.status, 200)
@@ -107,7 +120,11 @@ test('聊天路由和 AI SDK 真实流协议，普通聊天保留原工具，选
   assert.equal(skipped.status, 200)
   assert.doesNotMatch(await skipped.text(), /网1|测试公开标题|"type":"error"/)
   assert.deepEqual(state.saved[3].metadata.webSources, [])
-  assert.deepEqual(state.queries, ['公开关键词'])
+  assert.equal(state.calls[3].tools?.length ?? 0, 0)
+  assert.equal(search.mock.callCount(), 1)
+  const [url, options] = search.mock.calls[0].arguments
+  assert.equal(url, 'https://api.keenable.ai/v1/search')
+  assert.deepEqual(JSON.parse(options.body), { query: '公开关键词', max_results: 6, snippet_max_length: 1000 })
   assert.ok(!state.failed)
 })
 
