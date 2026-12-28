@@ -8,7 +8,8 @@ const { useInputStore } = await import('@/app/ai/store/input-store')
 const { useConversationStore } = await import('@/app/ai/store/conversation-store')
 const { attachmentError, attachmentLimit, draftError, uploadInput } = await import('@/app/ai/context/message-parts')
 const { ChatRequestSchema } = await import('@/app/ai/server/request')
-const { documentLocation, readExcerpt, progressText } = await import('@/app/ai/knowledge/documents')
+const { documentLocation, readExcerpt } = await import('@/app/ai/knowledge/excerpts')
+const { documentProgress } = await import('@/app/ai/knowledge/import/import-session')
 
 const { createChatTransport } = await import('@/app/ai/context/transport')
 const { importFile } = await import('@/app/ai/knowledge/import/import-file')
@@ -268,8 +269,11 @@ test('回放保留消息与出处版本，只为已核对编号建立原文链�
 })
 
 test('结束状态展示成功或失败原因', () => {
-  assert.equal(progressText({ status: 'ready' }), '可用')
-  assert.equal(progressText({ status: 'failed', error: '服务不可用' }), '服务不可用')
+  assert.equal(documentProgress({ status: 'ready' }, { live: false, refreshing: false }).text, '可用')
+  assert.equal(
+    documentProgress({ status: 'failed', error: '服务不可用' }, { live: false, refreshing: false }).text,
+    '服务不可用'
+  )
 })
 
 test('实际聊天发送入口只发送本轮用户消息与范围版本，识别 HTTP 409', async () => {
@@ -474,11 +478,24 @@ test('过大或空文件不申请上传，空白文本在本地拦截', async ()
   await assert.rejects(upload(new File(['   '], '手册.txt')), /内容为空/)
 })
 
+test('最后一批结束后等待详情刷新，不把旧进度当成中断', () => {
+  const stale = { status: 'indexing', totalChunks: 24, completedChunks: 16 }
+  assert.deepEqual(documentProgress(stale, { live: false, refreshing: true }), {
+    text: '正在更新文档状态',
+    inactive: false
+  })
+  assert.deepEqual(documentProgress(stale, { live: false, refreshing: false }), {
+    text: '本页没有正在执行的导入，可重新上传',
+    inactive: true
+  })
+  assert.match(documentProgress(stale, { live: true, refreshing: true }).text, /16 \/ 24/)
+})
+
 test('解析和向量化阶段展示实际进度', () => {
   const task = { id: 'document', status: 'pending', totalChunks: 0 }
-  assert.match(progressText(task), /解析/)
+  assert.match(documentProgress(task, { live: true, refreshing: false }).text, /解析/)
   const indexing = { ...task, status: 'indexing', totalChunks: 24, completedChunks: 8 }
-  assert.match(progressText(indexing), /8 \/ 24/)
+  assert.match(documentProgress(indexing, { live: true, refreshing: false }).text, /8 \/ 24/)
 })
 
 test('聊天附件中断、取消或选库冲突均不提交聊天，重试前保留原始文件', async () => {

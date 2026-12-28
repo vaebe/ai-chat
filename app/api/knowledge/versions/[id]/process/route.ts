@@ -1,7 +1,7 @@
 import { z } from 'zod'
 import { boundedBody } from '@/lib/http'
 import { respond } from '@/app/ai/knowledge/server/response'
-import { imports } from '@/app/ai/knowledge/server/imports'
+import { imports } from '@/app/ai/knowledge/import/server/imports'
 
 const batch = z.object({ offset: z.number().int().nonnegative() })
 

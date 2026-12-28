@@ -8,7 +8,7 @@ import { Input } from '@/components/ui/input'
 import { ChunkList } from './document-viewer'
 import { ResourceStatus, useResource } from '@/app/ai/components/resource'
 import { resultOf } from '@/lib/http'
-import { documentLocation, readExcerpt } from './documents'
+import { documentLocation, readExcerpt } from './excerpts'
 
 function Candidate({ messageId, chunkId }: { messageId: string; chunkId: string }) {
   const load = useCallback(() => readExcerpt('candidates', messageId, chunkId), [messageId, chunkId])

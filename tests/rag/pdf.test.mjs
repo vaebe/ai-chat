@@ -6,7 +6,7 @@ import { fixture } from './import-fixtures.mjs'
 import { bookSample, pdfSample, readSample } from './file-samples.mjs'
 
 const { preparePdf } = await import('@/app/ai/knowledge/import/browser-pdf')
-const { cloudPdf, llamaParse } = await import('@/app/ai/knowledge/server/cloud')
+const { cloudPdf, llamaParse } = await import('@/app/ai/knowledge/import/server/cloud')
 const { pdfPages } = await import('@/app/ai/knowledge/import/pdf')
 const { makePlan } = await import('@/app/ai/knowledge/import/split')
 const { validateUpload } = await import('@/app/ai/knowledge/import/formats')

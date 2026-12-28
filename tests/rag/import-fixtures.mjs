@@ -4,7 +4,7 @@ import { randomUUID, hash } from 'node:crypto'
 
 const { makePlan } = await import('@/app/ai/knowledge/import/split')
 const { previewDocument } = await import('@/app/ai/knowledge/server/documents')
-const { createImports } = await import('@/app/ai/knowledge/server/imports')
+const { createImports } = await import('@/app/ai/knowledge/import/server/imports')
 const { HttpError, missing } = await import('@/lib/http')
 
 export const handbook = '# 研发手册\r\n## 联网工具\n每次可以读取 1～20 个公开网页，每页最多 8,000 字。'

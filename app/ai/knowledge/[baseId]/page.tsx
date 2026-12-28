@@ -1,6 +1,6 @@
 'use client'
 
-import { useCallback, useEffect, useState } from 'react'
+import { useCallback, useEffect, useState, useTransition } from 'react'
 import { useParams } from 'next/navigation'
 import dayjs from 'dayjs'
 import { FileText, Plus, Search, Trash2 } from 'lucide-react'
@@ -20,8 +20,7 @@ import {
 import type { KnowledgeDocument } from '@/app/ai/knowledge/types'
 import { KnowledgeFrame } from '../frame'
 import { ResourceStatus, useResource } from '@/app/ai/components/resource'
-import { progressText } from '../documents'
-import { currentProgress, onImportChange } from '../import/import-session'
+import { currentProgress, documentProgress, onImportChange } from '@/app/ai/knowledge/import/import-session'
 import { ImportDialog } from './import-dialog'
 
 export default function KnowledgeBasePage() {
@@ -33,12 +32,15 @@ function Library({ baseId }: { baseId: string }) {
   const getDetail = useCallback(() => getKnowledgeBase(baseId), [baseId])
   const { data, error, refresh } = useResource(getDetail)
   const [progress, setProgress] = useState(currentProgress)
+  const [refreshing, startRefresh] = useTransition()
   useEffect(
     () =>
       onImportChange((id, batch) => {
         if (id !== baseId) return
         setProgress(currentProgress())
-        if (!batch || batch.completedChunks === 0) void refresh()
+        // Worker 结束后，等详情刷新再判断是否需要重新上传。
+        if (!batch) startRefresh(refresh)
+        else if (batch.completedChunks === 0) void refresh()
       }),
     [refresh, baseId]
   )
@@ -103,7 +105,7 @@ function Library({ baseId }: { baseId: string }) {
             {data.documents.map((doc) => {
               const live = doc.pending && progress.get(doc.pending.id)
               const version = doc.pending && live ? { ...doc.pending, ...live } : doc.pending
-              const inactive = version && !live && (version.status === 'indexing' || version.status === 'pending')
+              const status = version && documentProgress(version, { live: !!live, refreshing })
               const failed = version?.status === 'failed'
               return (
                 <li key={doc.id} className="flex items-center gap-4 py-5">
@@ -123,7 +125,7 @@ function Library({ baseId }: { baseId: string }) {
                         className={`mt-2 text-sm wrap-anywhere ${failed ? 'text-destructive' : 'text-gold'}`}
                       >
                         {doc.active && failed && '更新失败，仍在使用上一版。'}
-                        {inactive ? '本页没有正在执行的导入，可重新上传' : progressText(version)}
+                        {status?.text}
                         {live && !failed && version.totalChunks > 0 && (
                           <progress
                             aria-label="处理进度"
@@ -146,10 +148,10 @@ function Library({ baseId }: { baseId: string }) {
                         </Button>
                       </>
                     )}
-                    {(!version || inactive || failed || version.status === 'uploading') && (
+                    {(!version || status?.inactive || failed || version.status === 'uploading') && (
                       <Button
                         variant="ghost"
-                        disabled={!inactive && version?.canReplace === false}
+                        disabled={!status?.inactive && version?.canReplace === false}
                         onClick={() => setImporting(doc)}
                       >
                         {doc.active ? '替换' : '重新上传'}

@@ -9,7 +9,7 @@ import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } f
 import { Input } from '@/components/ui/input'
 import type { ListedChunk } from '@/app/ai/knowledge/server/bases'
 import { previewPageSize } from '@/app/ai/knowledge/import/limits'
-import { documentLocation } from './documents'
+import { documentLocation } from './excerpts'
 import { ResourceStatus, useResource } from '@/app/ai/components/resource'
 
 const Markdown = dynamic(() => import('streamdown').then((module) => module.Streamdown))

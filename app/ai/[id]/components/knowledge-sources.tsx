@@ -1,7 +1,7 @@
 import { useCallback } from 'react'
 import { BookOpenText, ChevronDown, Globe } from 'lucide-react'
 import type { KnowledgeCitation } from '@/app/ai/knowledge/types'
-import { documentLocation, readExcerpt } from '@/app/ai/knowledge/documents'
+import { documentLocation, readExcerpt } from '@/app/ai/knowledge/excerpts'
 import type { WebSource } from '@/app/ai/knowledge/citation-text'
 import { Dialog, DialogContent, DialogTitle, DialogDescription, DialogHeader } from '@/components/ui/dialog'
 import { Source, Sources, SourcesContent, SourcesTrigger } from '@/components/ai-elements/sources'
