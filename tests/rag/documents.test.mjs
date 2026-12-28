@@ -7,7 +7,6 @@ import { fixture, textInput, handbook, update, other } from './import-fixtures.m
 const { textBytes } = await import('@/app/ai/knowledge/import/limits')
 const { decodeText, splitDocument, makePlan } = await import('@/app/ai/knowledge/import/split')
 const { baseDetails } = await import('@/app/ai/knowledge/server/bases')
-const { workerAuthorized } = await import('@/app/ai/knowledge/server/jobs')
 const { HttpError } = await import('@/lib/http')
 
 test('首次发布恰好发生在详情的两次读取之间，刷新时统计已允许检索', async () => {
@@ -327,16 +326,6 @@ test('删除库后预览和处理均被拦截，私有原件不再读取', async
   await assert.rejects(preview('A', a.versionId), { status: 404 })
   await assert.rejects(api.processVersion('A', a.versionId, 0), { status: 404 })
   assert.equal(reads.length, 3)
-})
-
-test('内部入口只接收正确路径、非空服务凭据和完整 Bearer 值', () => {
-  const request = (token, path = 'jobs') =>
-    new Request('https://offline.invalid/api/knowledge/' + path, { headers: { authorization: 'Bearer ' + token } })
-  assert.equal(workerAuthorized(request('x'), 'x'), true)
-  assert.equal(workerAuthorized(request('x', 'jobs/other'), 'x'), false)
-  assert.equal(workerAuthorized(request('x'), 'y'), false)
-  assert.equal(workerAuthorized(request('undefined'), undefined), false)
-  assert.equal(workerAuthorized(request(''), ''), false)
 })
 
 test('200 万字 Markdown 文件与 TXT 粘贴内容通过分片校验，保留原文偏移并分批处理', async () => {

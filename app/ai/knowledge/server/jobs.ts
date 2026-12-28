@@ -1,20 +1,7 @@
 import 'server-only'
-import { timingSafeEqual } from 'node:crypto'
 import { sql, transaction } from '@/lib/db'
 import { lockImports } from './scope.ts'
 import { discardObject, discardUnusedCopies, documentPrefix, temporaryKey } from './storage.ts'
-
-export function workerAuthorized(request: Request, secret: string | undefined) {
-  if (
-    !secret?.trim() ||
-    !['GET', 'POST'].includes(request.method) ||
-    new URL(request.url).pathname !== '/api/knowledge/jobs'
-  )
-    return false
-  const expected = Buffer.from('Bearer ' + secret)
-  const received = Buffer.from(request.headers.get('authorization') ?? '')
-  return received.length === expected.length && timingSafeEqual(received, expected)
-}
 
 const expired = `("cleanedAt" IS NULL AND "purgeAt"<=now() AND ("leaseUntil" IS NULL OR "leaseUntil"<=now()))`
 const staleTemp = `("tempCleanedAt" IS NULL
@@ -38,7 +25,7 @@ async function clean({ id, userId }: ExpiredVersion) {
       userId
     ])
     if (version.purge) {
-      // 即使对象存储暂时不可用，也先收回读取权限和索引。后续定时任务重试删除对象。
+      // 即使对象存储暂时不可用，也先收回读取权限和索引。下次维护时重试删除对象。
       await q('UPDATE document_version SET "deletedAt"=COALESCE("deletedAt",now()) WHERE id=$1 AND "userId"=$2', [
         id,
         userId
