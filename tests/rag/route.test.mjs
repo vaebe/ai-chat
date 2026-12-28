@@ -21,7 +21,6 @@ const { importFile } = await import('@/app/ai/knowledge/import/import-file')
 const mocks = new Set([
   '@clerk/nextjs/server',
   '@ai-sdk/gateway',
-  './conversations.ts',
   './model-catalog.ts',
   '@/lib/prisma',
   './turns.ts',
@@ -33,7 +32,7 @@ const hooks = registerHooks({
     const fromChat = /\/app\/(?:api\/chat|ai\/server)\//.test(context.parentURL)
     if (
       (fromChat && mocks.has(name)) ||
-      (context.parentURL?.endsWith('/ai/server/attachments.ts') && name === '@/lib/db') ||
+      (/\/ai\/server\/(attachments|conversations)\.ts$/.test(context.parentURL) && name === '@/lib/db') ||
       (context.parentURL?.endsWith('/knowledge/server/response.ts') && name === '@clerk/nextjs/server') ||
       name === '@/app/ai/knowledge/import/server/imports'
     )
@@ -77,9 +76,13 @@ test('聊天路由和 AI SDK 真实流协议，普通聊天保留原工具，选
 
   state.user = null
   assert.equal((await send('none')).status, 401)
+  state.user = 'B'
+  assert.equal((await send('not-owned')).status, 404)
   state.user = 'A'
+  state.authCalls = 0
   const plain = await send('ordinary')
   assert.equal(plain.status, 200)
+  assert.equal(state.authCalls, 1)
   const stream = await plain.text()
   assert.doesNotMatch(stream, /"type":"error"/)
   assert.match(stream, /模拟回复/)

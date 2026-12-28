@@ -3,8 +3,13 @@ import { Chat, useChat } from '@ai-sdk/react'
 import type { UIMessage } from 'ai'
 import { nanoid } from 'nanoid'
 import { toast } from 'sonner'
-import { generateAiConversationTitle, getAiMessages } from '@/app/ai/server/conversations'
-import { cancelTurn, getTurnStatus, updateConversationKnowledge } from '@/app/ai/server/actions'
+import {
+  generateAiConversationTitle,
+  getAiMessages,
+  cancelTurn,
+  getTurnStatus,
+  updateConversationKnowledge
+} from '@/app/ai/actions'
 import type { KnowledgeScope } from '@/app/ai/knowledge/types'
 import { DEFAULT_CONVERSATION_NAME, type ChatDraft } from '@/app/ai/conversation'
 import { useConversationStore } from '../store/conversation-store'

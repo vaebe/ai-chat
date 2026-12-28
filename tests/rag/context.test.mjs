@@ -137,7 +137,7 @@ function pair(index, version = 'v', scopeRevision = 3) {
         ...base,
         documentVersionIds: [version],
         answerStatus: 'answered',
-        citations: [{ name: source.name, versionId: version }]
+        citations: [{ documentId: 'doc', chunkId: 'c', versionId: version }]
       }
     }
   ]
@@ -151,6 +151,9 @@ function historyStore() {
     calls,
     async active(turn, ids) {
       return turn.userId === 'A' ? ids.filter((id) => id !== 'deleted') : []
+    },
+    async titles(turn, refs) {
+      return new Map(refs.map((ref) => [ref, source.name]))
     },
     async read(request) {
       return rows.get(key(request))
@@ -383,4 +386,22 @@ test('模型目录首次获取失败时使用保守窗口，不连续请求', as
   assert.equal(inputBudget('offline', [], await lookup('offline')), 12288)
   assert.equal(await lookup('another'), undefined)
   assert.equal(calls, 1)
+})
+
+test('选库历史必须有已完成且轮次标识一致的问答，切库前的迟到回复不会配到新问题', async () => {
+  const [first, late] = pair(1, 'v', 2)
+  const [current, reply] = pair(2)
+  const [third, incomplete] = pair(3)
+  delete incomplete.metadata.turnStatus
+  const [fourth, missingId] = pair(4)
+  delete missingId.metadata.turnId
+  const { history } = await conversationContext(
+    turn,
+    [first, current, late, reply, third, incomplete, fourth, missingId],
+    historyStore()
+  )
+  assert.deepEqual(
+    history.map((row) => row.id),
+    ['u2', 'a2']
+  )
 })

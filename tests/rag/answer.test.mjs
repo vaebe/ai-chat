@@ -353,7 +353,7 @@ test('补全追问后、向量查询前复查历史来源版本，失效时中�
       [],
       {
         signal: controller.signal,
-        historyStore: { active: async () => ['v'] },
+        historyStore: { active: async () => ['v'], titles: async () => new Map([[source, source.name]]) },
         search: (input) =>
           retrieve(input, {
             corpus: async () => ({ status: 'ready', documents: [{ id: 'other', name: '其他.md' }] }),

@@ -12,6 +12,7 @@ export const imports = uploads.api
 export const state = {
   scope: emptyScope(),
   user: 'A',
+  authCalls: 0,
   saved: [],
   searches: 0,
   reservations: [],
@@ -19,17 +20,26 @@ export const state = {
   seen: new Set()
 }
 export const modelContextWindow = async (model) => state.windows?.[model]
-export const auth = async () => ({ userId: state.user })
-export const sql = async () => [{ ...state.scope }]
+export const auth = async () => {
+  state.authCalls++
+  return { userId: state.user }
+}
+export const sql = async () => [
+  {
+    ...state.scope,
+    bases: state.scope.bases.length ? state.scope.bases : state.scope.baseIds.map((id) => ({ id, name: id }))
+  }
+]
+export const transaction = async (run) => run(sql)
 export const db = {
   orm: {
     public: {
       AiConversation: {
         where({ id, userId, deletedAt }) {
+          const owned = id === 'chat' && userId === 'A' && deletedAt === null && !state.removed
           return {
-            select: () => ({
-              first: () => (id === 'chat' && userId === 'A' && deletedAt === null && !state.removed ? { id } : null)
-            })
+            select: () => ({ first: () => (owned ? { id } : null) }),
+            include: () => ({ first: () => (owned ? { id, messages: state.history ?? [] } : null) })
           }
         }
       },
@@ -51,7 +61,6 @@ export const db = {
     }
   }
 }
-export const getAiMessages = async () => ({ code: 0, data: { ...state.scope, messages: state.history ?? [] } })
 function remember(message, metadata) {
   state.history?.push({ ...message, parts: JSON.stringify(message.parts), metadata: JSON.stringify(metadata) })
 }
