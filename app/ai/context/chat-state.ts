@@ -1,6 +1,5 @@
 import type { ApiResponse } from '@/lib/http'
 import type { UIMessage } from 'ai'
-import { createCitationTextMapper } from '../knowledge/citation-text.ts'
 import type { AiMessage, ChatDraft } from '@/app/ai/conversation'
 import type { KnowledgeScope, KnowledgeCitation, RetrievalReport, UsageDetails } from '@/app/ai/knowledge/types'
 
@@ -94,37 +93,6 @@ export function replayMessages(messages: AiMessage[], now = Date.now()): UIMessa
     }
     return { parts: JSON.parse(parts), metadata: meta, role: role as UIMessage['role'], id }
   })
-}
-
-export type WebSource = { order: number; title: string; url: string }
-
-export function webSourcesForTurn(sources: ChatMetadata['webSources']): WebSource[] {
-  if (!Array.isArray(sources)) return []
-  return sources.flatMap((source, index) => {
-    const url = source?.url
-    if (typeof url !== 'string' || !/^https?:\/\//i.test(url) || !URL.canParse(url)) return []
-    const title = typeof source.title === 'string' && source.title.trim()
-    // 保留原始序号，过滤无效地址后不能把〔网2〕错配给第三条。
-    const order = source.order ?? index + 1
-    if (!Number.isInteger(order) || order < 1 || order > 6) return []
-    return [{ order, title: title || url, url }]
-  })
-}
-
-export function linkCitations(text: string, citations: KnowledgeCitation[], web: WebSource[] = []) {
-  if (!citations.length && !web.length) return text
-  const byOrder = new Map(citations.map((item) => [item.order, item.ref]))
-  const link = createCitationTextMapper((prose) =>
-    prose.replace(/〔(网?)(\d+)〕/g, (value, kind, order) => {
-      if (kind === '网') {
-        const source = web.find((item) => item.order === Number(order))
-        return source ? `[${value}](#web-source-${source.order})` : value
-      }
-      const ref = byOrder.get(Number(order))
-      return ref ? `[${value}](#source-${ref})` : value
-    })
-  )
-  return link(text, true)
 }
 
 type TurnResponse = ApiResponse<{ status: string }>

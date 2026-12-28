@@ -2,6 +2,7 @@ import './offline.mjs'
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 
+const { linkCitations, webSourcesForTurn } = await import('@/app/ai/knowledge/citation-text')
 const { latestRequest } = await import('@/app/ai/hooks/latest-request')
 const { useInputStore } = await import('@/app/ai/store/input-store')
 const { useConversationStore } = await import('@/app/ai/store/conversation-store')
@@ -19,11 +20,9 @@ const {
   interruptedTurn,
   restoreDraft,
   isScopeConflict,
-  linkCitations,
   ordinaryScope,
   prepareTurn,
-  replayMessages,
-  webSourcesForTurn
+  replayMessages
 } = await import('@/app/ai/context/chat-state')
 
 const selected = { ...chooseBases(ordinaryScope, [{ id: 'A', name: '开发资料' }]), scopeRevision: 3 }

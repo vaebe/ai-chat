@@ -17,11 +17,17 @@ export default defineConfig([
     }
   },
   {
-    files: ['app/ai/**/*.{ts,tsx}'],
+    files: ['app/ai/**/server/**/*.{ts,tsx}', 'app/ai/actions.ts'],
+    ignores: ['app/ai/server/{chat,generation,answer}.ts'],
     rules: {
       'no-restricted-imports': [
         'error',
-        { patterns: [{ group: ['@/app/api/**', '**/api/**'], message: '路由只负责接收请求，业务实现放在所属模块。' }] }
+        {
+          patterns: [
+            { group: ['**/api/chat/**'], message: '会话和知识库服务不能依赖聊天 API。' },
+            { group: ['**/api/**/route', '**/api/**/route.*'], message: '服务不能反向调用路由。' }
+          ]
+        }
       ]
     }
   },

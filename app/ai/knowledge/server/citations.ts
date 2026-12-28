@@ -1,54 +1,7 @@
 import { sql, type Query } from '@/lib/db'
 import { missing } from '@/lib/http'
 import type { KnowledgeCitation, RetrievalItem, RetrievalReport } from '../types.ts'
-import { createCitationTextMapper } from '../citation-text.ts'
-import { passageText, type Evidence } from '../search/retrieval.ts'
-
-// 模型可能跨多个 token 写完 [K1]，编号只对正文生效。
-export function citationStream(evidence: Evidence[], webCount = 0) {
-  const citedPages = new Set<number>()
-  const citations: KnowledgeCitation[] = []
-  let invalid = false
-  const write = createCitationTextMapper((text) => {
-    return text.replace(/(?:\[|〔|【)([KW]\d+)(?:\]|〕|】)|〔网?\d+〕/g, (_token, ref: string) => {
-      if (ref?.startsWith('W') && /^W[1-6]$/.test(ref) && Number(ref.slice(1)) <= webCount) {
-        const order = Number(ref.slice(1))
-        citedPages.add(order)
-        return '〔网' + order + '〕'
-      }
-      const source = evidence.find((s) => s.ref === ref)
-      if (!source) {
-        invalid = true
-        return '〔来源未核实〕'
-      }
-      let record = citations.find((c) => c.ref === ref)
-      if (!record) {
-        const { documentId, versionId, chunkId, name, headingPath, page, paragraph } = source
-        record = {
-          ref,
-          order: citations.length + 1,
-          documentId,
-          versionId,
-          chunkId,
-          name,
-          headingPath,
-          page,
-          paragraph
-        }
-        citations.push(record)
-      }
-      return '〔' + record.order + '〕'
-    })
-  })
-  return {
-    write,
-    citations,
-    citedPages,
-    get invalid() {
-      return invalid
-    }
-  }
-}
+import { passageText } from '../search/retrieval.ts'
 
 export function citationIds(citations: KnowledgeCitation[]) {
   return citations.map(({ ref, order, documentId, versionId, chunkId }) => ({

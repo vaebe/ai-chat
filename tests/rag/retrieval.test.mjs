@@ -6,7 +6,7 @@ import assert from 'node:assert/strict'
 const { expandQuestion, rankPassages, retrieve } = await import('@/app/ai/knowledge/search/retrieval')
 const { indexProfile, tokenize } = await import('@/app/ai/knowledge/search/profile')
 const { splitDocument } = await import('@/app/ai/knowledge/import/split')
-const { knowledgePrompt } = await import('@/app/ai/server/context')
+const { knowledgePrompt } = await import('@/app/api/chat/prompts')
 const { readCandidate, readCitation } = await import('@/app/ai/knowledge/server/citations')
 
 const input = { userId: 'A', baseIds: ['manuals'], requestId: 'q', query: '那搜索一次返回几条？' }
