@@ -40,7 +40,7 @@ export function fixture(options = {}) {
       if (!bytes || options.failCopy) throw new Error('offline copy error')
       objects.set('rag/' + to, bytes.slice())
     },
-    async sign(key, size, type, digest) {
+    async sign({ key, size, contentType: type, digest }) {
       return { url: 'https://offline.invalid/rag/' + key, headers: { size, type, digest }, method: 'PUT' }
     }
   }

@@ -81,8 +81,10 @@ export async function ordinaryChat(
     if (chunk.value.type === 'abort') throw new Error('stream failed')
     if (chunk.value.type !== 'finish') writer.write(chunk.value)
   }
-  if (!reply || reply.parts.every((p) => p.type === 'step-start')) throw new Error('empty reply')
   const finishReason = await result.finishReason
+  // 模型可能在返回首段文字前就触发长度限制或内容过滤，仍需保存原因供回放。
+  const limited = finishReason === 'length' || finishReason === 'content-filter'
+  if (!reply || (!limited && reply.parts.every((p) => p.type === 'step-start'))) throw new Error('empty reply')
   const notices: string[] = []
   if (missingHistoryFile) notices.push('部分历史附件已不存在，本轮已省略。需要参考时请重新上传。')
   if (finishReason === 'length') notices.push('回答达到长度限制，内容未完成。')

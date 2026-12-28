@@ -92,7 +92,13 @@ test('同名对象签名只使用已选存储桶，绑定长度、类型、校�
       })
     })
     t.after(() => files.raw.destroy())
-    const ticket = await signUpload(files, 'staging/id', 456, 'application/pdf', hash('sha256', 'file'), ttl)
+    const ticket = await signUpload(files, {
+      key: 'staging/id',
+      size: 456,
+      contentType: 'application/pdf',
+      digest: hash('sha256', 'file'),
+      expiresIn: ttl
+    })
     const url = new URL(ticket.url)
     assert.equal(url.pathname, '/' + bucket + '/staging/id')
     assert.equal(url.searchParams.get('X-Amz-Expires'), String(ttl))

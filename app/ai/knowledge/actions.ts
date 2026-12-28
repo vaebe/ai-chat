@@ -1,6 +1,5 @@
 'use server'
 
-import { auth } from '@clerk/nextjs/server'
 import { randomUUID } from 'node:crypto'
 import { z } from 'zod'
 import { HttpError, type ApiResponse } from '@/lib/http'
@@ -65,17 +64,12 @@ const retrievalInput = z.strictObject({
 })
 
 export async function testRetrieval(input: z.input<typeof retrievalInput>): Promise<ApiResponse<RetrievalPreview>> {
-  const { userId } = await auth()
-  if (!userId) return { code: 401, msg: '请先登录' }
-  const parsed = retrievalInput.safeParse(input)
-  if (!parsed.success) return { code: 400, msg: '请检查知识库范围和问题长度' }
-  try {
+  const { code, msg, data } = await authorized(async (userId) => {
+    const parsed = retrievalInput.safeParse(input)
+    if (!parsed.success) throw new HttpError(400, '请检查知识库范围和问题长度')
     const { previewRetrieval } = await import('@/app/ai/knowledge/search/query')
-    const { report, notice } = await previewRetrieval({ ...parsed.data, userId, requestId: randomUUID() })
-    return { code: 0, msg: notice ?? '检索完成', data: report }
-  } catch (error) {
-    return error instanceof HttpError
-      ? { code: error.status, msg: error.message }
-      : { code: 503, msg: '资料检索失败，请稍后重试' }
-  }
+    return previewRetrieval({ ...parsed.data, userId, requestId: randomUUID() })
+  }, '资料检索失败，请稍后重试')
+  if (!data) return { code, msg }
+  return { code, msg: data.notice ?? '检索完成', data: data.report }
 }

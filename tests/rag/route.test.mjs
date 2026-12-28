@@ -563,6 +563,10 @@ test('PDF 确认路由限制页面数据大小，浏览器提取的正文进入�
   state.user = 'A'
   assert.equal((await batch(1)).status, 409)
   assert.equal((await (await batch(0)).json()).data.status, 'ready')
+  const embedded = uploads.calls.length
+  assert.equal((await batch(16)).status, 409)
+  assert.equal((await (await batch(0)).json()).data.status, 'ready')
+  assert.equal(uploads.calls.length, embedded)
   assert.equal((await uploads.preview('A', id)).text, '中文原文')
 })
 
@@ -670,23 +674,36 @@ test('截断、过滤的回答保留原因，回放后不再进入完整历史',
   t.after(() => {
     delete state.history
     delete state.finishReason
+    delete state.deltas
     Object.assign(state, before)
   })
   state.scope = emptyScope()
   state.user = 'A'
   state.history = []
-  for (const reason of ['length', 'content-filter']) {
+  for (const [reason, notice] of [
+    ['length', /长度限制/],
+    ['content-filter', /过滤/]
+  ]) {
     state.finishReason = reason
-    const output = await (await send('partial-' + reason)).text()
-    assert.match(output, /内容未完成/)
-    const meta = JSON.parse(state.history.at(-1).metadata)
-    assert.equal(meta.answerStatus, 'partial')
-    assert.equal(meta.finishReason, reason)
-    assert.equal(meta.turnStatus, 'completed')
+    for (const deltas of [['部分回答'], []]) {
+      state.deltas = deltas
+      const output = await (await send('partial-' + reason + deltas.length)).text()
+      assert.match(output, /内容未完成/)
+      const saved = state.history.at(-1)
+      assert.equal(saved.role, 'assistant')
+      const meta = JSON.parse(saved.metadata)
+      assert.match(meta.notice, notice)
+      assert.equal(meta.answerStatus, 'partial')
+      assert.equal(meta.finishReason, reason)
+      assert.equal(meta.turnStatus, 'completed')
+    }
   }
   delete state.finishReason
+  delete state.deltas
   await (await send('after-partial')).text()
   assert.equal(state.calls.at(-1).prompt.filter((m) => m.role === 'assistant').length, 0)
+  state.deltas = []
+  assert.match(await (await send('empty-stop')).text(), /"type":"error"/)
 })
 
 test('两种回答只提交一次。保存失败、已取消或迟到的完成都不能发 finish 或开放引用', async (t) => {

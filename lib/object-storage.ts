@@ -40,13 +40,17 @@ function privateBucket(bucket: 'uploads' | 'rag') {
 export const getChatAttachments = privateBucket('uploads')
 export const getKnowledgeDocuments = privateBucket('rag')
 
+export type UploadOptions = {
+  key: string
+  size: number
+  contentType: string
+  digest: string
+  expiresIn: number
+}
+
 export async function signUpload(
   files: Files<NeonAdapter>,
-  key: string,
-  size: number,
-  contentType: string,
-  digest: string,
-  expiresIn: number
+  { key, size, contentType, digest, expiresIn }: UploadOptions
 ) {
   const checksum = Buffer.from(digest, 'hex').toString('base64')
   const command = new PutObjectCommand({

@@ -313,7 +313,10 @@ const fakeUrl =
   'data:text/javascript,' +
   encodeURIComponent(`
   export const state = {userId:'A'}
-  export const auth=async()=>({userId:state.userId})
+  export const auth=async()=>{
+    if (state.authError) throw state.authError
+    return {userId:state.userId}
+  }
   export const sql=(...args)=>state.sql(...args)
   export const embedQuery=(...args)=>state.embed(...args)
 `)
@@ -332,6 +335,17 @@ const hooks = registerHooks({
 const { testRetrieval } = await import('@/app/ai/knowledge/actions')
 const { searchKnowledge } = await import('@/app/ai/knowledge/search/query')
 hooks.deregister()
+
+test('检索测试遇到登录服务异常时返回检索失败提示，不向页面抛出内部错误', async (t) => {
+  state.authError = new Error('auth unavailable')
+  t.after(() => {
+    delete state.authError
+  })
+  assert.deepEqual(await testRetrieval({ query: '测试', baseIds: ['manuals'] }), {
+    code: 503,
+    msg: '资料检索失败，请稍后重试'
+  })
+})
 
 test('检索测试 Action 校验身份、库范围和长度，返回原文前复查全部候选，不向客户端返回向量', async () => {
   const request = { query: '连接错误 E-204 怎么办？', baseIds: ['manuals'] }
@@ -381,7 +395,7 @@ test('检索测试 Action 校验身份、库范围和长度，返回原文前复
     { budget: 1 },
     { userId: 'B' }
   ]) {
-    assert.equal((await testRetrieval({ ...request, ...extra })).code, 400)
+    assert.deepEqual(await testRetrieval({ ...request, ...extra }), { code: 400, msg: '请检查知识库范围和问题长度' })
   }
   assert.deepEqual(statements, [])
   state.userId = 'B'
@@ -391,6 +405,7 @@ test('检索测试 Action 校验身份、库范围和长度，返回原文前复
   assert.equal(calls, 0)
   const allowed = await testRetrieval(request)
   assert.equal(allowed.code, 0)
+  assert.equal(allowed.msg, '检索完成')
   assert.equal(allowed.data.items[0].reason, '预计选用')
   assert.equal(allowed.data.items[0].text, '资料正文1')
   assert.doesNotMatch(JSON.stringify(allowed.data), /embedding|vector/)

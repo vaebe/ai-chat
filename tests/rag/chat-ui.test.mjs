@@ -9,7 +9,7 @@ const { useConversationStore } = await import('@/app/ai/store/conversation-store
 const { attachmentError, attachmentLimit, draftError, uploadInput } = await import('@/app/ai/message-parts')
 const { ChatRequestSchema } = await import('@/app/api/chat/request')
 const { documentLocation, readExcerpt } = await import('@/app/ai/knowledge/excerpts')
-const { documentProgress } = await import('@/app/ai/knowledge/import/import-session')
+const { documentProgress } = await import('@/app/ai/knowledge/[baseId]/document-progress')
 
 const { createChatTransport } = await import('@/app/ai/[id]/transport')
 const { importFile } = await import('@/app/ai/knowledge/import/import-file')

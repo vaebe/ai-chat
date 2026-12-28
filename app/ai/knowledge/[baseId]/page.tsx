@@ -20,7 +20,8 @@ import {
 import type { KnowledgeDocument } from '@/app/ai/knowledge/types'
 import { KnowledgeFrame } from '../frame'
 import { ResourceStatus, useResource } from '@/app/ai/components/resource'
-import { currentProgress, documentProgress, onImportChange } from '@/app/ai/knowledge/import/import-session'
+import { currentProgress, onImportChange } from '@/app/ai/knowledge/import/import-session'
+import { documentProgress } from './document-progress'
 import { ImportDialog } from './import-dialog'
 
 export default function KnowledgeBasePage() {

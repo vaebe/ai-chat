@@ -1,17 +1,11 @@
 import 'server-only'
 import { HttpError } from '@/lib/http'
-import { getKnowledgeDocuments, signUpload } from '@/lib/object-storage'
+import { getKnowledgeDocuments, signUpload, type UploadOptions } from '@/lib/object-storage'
 
 export type FileStore = {
   copy: (from: string, to: string) => Promise<void>
   get: (key: string, size: number) => Promise<Uint8Array>
-  sign: (
-    key: string,
-    size: number,
-    contentType: string,
-    digest: string,
-    expiresIn: number
-  ) => ReturnType<typeof signUpload>
+  sign: (options: UploadOptions) => ReturnType<typeof signUpload>
 }
 
 export const temporaryKey = (versionId: string) => `staging/${versionId}`
@@ -34,8 +28,7 @@ export const documentStorage: FileStore = {
   async copy(from, to) {
     await getKnowledgeDocuments().copy(from, to, { timeout: 45_000 })
   },
-  sign: (key, size, contentType, digest, expiresIn) =>
-    signUpload(getKnowledgeDocuments(), key, size, contentType, digest, expiresIn)
+  sign: (options) => signUpload(getKnowledgeDocuments(), options)
 }
 
 export async function discardObject(key: string) {

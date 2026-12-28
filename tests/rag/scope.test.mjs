@@ -135,10 +135,16 @@ test('标题只允许完整的普通首轮交给模型，手动改名优先', as
   const user = message('user')
   const answer = message('assistant')
   state.prompts = []
+  state.messages = []
+  state.name = 'New Chat'
+  assert.notEqual((await generateAiConversationTitle('chat')).code, 0)
+  assert.equal(state.name, 'New Chat')
   for (const messages of [
     [message('user', { knowledgeMode: 'strict' }), answer],
     [user, message('assistant', { knowledgeMode: 'mixed' })],
     [message('user', { turnStatus: 'processing' })],
+    [message('user', { turnStatus: 'cancelled' })],
+    [message('user', { turnStatus: 'failed' })],
     [user],
     [user, message('user')],
     [user, message('assistant', { turnId: 'another' })],

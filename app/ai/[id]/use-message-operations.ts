@@ -28,11 +28,12 @@ import {
   type ChatMetadata
 } from '@/app/ai/context/chat-state'
 
-async function generateTitle(id: string) {
+async function generateTitle(id: string, accountId?: string) {
   try {
     const res = await generateAiConversationTitle(id)
-    if (res.code === 0 && res.data?.name) {
-      useConversationStore.getState().renameConversation(id, res.data.name, DEFAULT_CONVERSATION_NAME)
+    const store = useConversationStore.getState()
+    if (accountId === store.accountId && res.code === 0 && res.data?.name) {
+      store.renameConversation(id, res.data.name, DEFAULT_CONVERSATION_NAME)
     }
   } catch {
     toast.error('自动生成标题失败')
@@ -124,18 +125,6 @@ export function useMessageOperations(id: string) {
       try {
         await chat.sendMessage({ id: turnId, role: 'user', parts }, { body })
         if (chat.error) throw chat.error
-        const info = chat.lastMessage?.metadata as ChatMetadata | undefined
-        if (
-          first &&
-          range.knowledgeMode === 'off' &&
-          accountId === useConversationStore.getState().accountId &&
-          chat.lastMessage?.role === 'assistant' &&
-          info?.turnStatus === 'completed' &&
-          info.answerStatus !== 'partial' &&
-          activeTurn.current === turnId
-        ) {
-          void generateTitle(id)
-        }
       } catch (error) {
         // 提前停止时 POST 的 409 可能先于取消确认返回，不将主动停止当成发送冲突。
         if (stopping.current) await stopping.current.catch(() => undefined)
@@ -165,6 +154,8 @@ export function useMessageOperations(id: string) {
         if (!unsent) throw error
       } finally {
         if (activeTurn.current === turnId) activeTurn.current = null
+        // 停止或失败时首问也可能已落库。服务端只根据首轮记录决定跳过、截取或调用标题模型。
+        if (first && accountId === useConversationStore.getState().accountId) void generateTitle(id, accountId)
       }
     },
     [chat, id, reload, requests, setMessages]

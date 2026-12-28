@@ -143,7 +143,13 @@ export function createImports({ store, files, embed, cloud, clock = Date.now }: 
     if (v.uploaded || (v.leaseUntil && +v.leaseUntil > clock())) return result(v, true)
     const ttl = v.size > fileBytes || v.preparation === 'worker-cloud' ? 1800 : 300
     if (+v.createdAt + day <= clock() + ttl * 1000) throw new HttpError(409, '上传已过期，请重新导入')
-    const signed = await files.sign(temporaryKey(v.id), v.size, mime(v.name), v.digest, ttl)
+    const signed = await files.sign({
+      key: temporaryKey(v.id),
+      size: v.size,
+      contentType: mime(v.name),
+      digest: v.digest,
+      expiresIn: ttl
+    })
     return store.atomic(userId, async (tx) => {
       const current = await tx.version(v.id)
       if (current.uploaded || (current.leaseUntil && +current.leaseUntil > clock())) return result(current, true)
@@ -164,7 +170,13 @@ export function createImports({ store, files, embed, cloud, clock = Date.now }: 
   async function signPlan(userId: string, versionId: string, input: unknown) {
     const file = planFile.parse(input)
     const v = await store.atomic(userId, async (tx) => pendingUpload(await tx.version(id.parse(versionId))))
-    return files.sign(planKey(v, file.digest), file.size, 'application/json', file.digest, 300)
+    return files.sign({
+      key: planKey(v, file.digest),
+      size: file.size,
+      contentType: 'application/json',
+      digest: file.digest,
+      expiresIn: 300
+    })
   }
 
   // 外部任务号由服务端保管。浏览器只能操作自己尚未确认的版本。
@@ -278,14 +290,11 @@ export function createImports({ store, files, embed, cloud, clock = Date.now }: 
   async function processVersion(userId: string, versionId: string, offset: number) {
     const task = await store.atomic(userId, async (tx) => {
       const v = await tx.version(id.parse(versionId))
+      if (offset > v.completedChunks) throw new HttpError(409, '分片顺序不一致，请重新导入')
       if (v.status === 'ready' || v.status === 'superseded') return { v }
       if (!v.uploaded || !v.totalChunks) throw new HttpError(409, '请重新上传原件')
       if (v.indexProfile !== indexProfile) throw new HttpError(409, '索引配置已变更，请重新导入')
-      if (v.status === 'failed') return { v }
-      if (offset !== v.completedChunks) {
-        if (offset < v.completedChunks) return { v }
-        throw new HttpError(409, '分片顺序不一致，请重新导入')
-      }
+      if (v.status === 'failed' || offset < v.completedChunks) return { v }
       const now = clock()
       if (v.leaseUntil && +v.leaseUntil > now) return { v }
       if ((await tx.running(new Date(now))) >= 2) throw new HttpError(429, '同时最多处理两份文档，请稍后重试')

@@ -136,10 +136,10 @@ export function gateway(model) {
       return {
         stream: convertArrayToReadableStream([
           { type: 'stream-start', warnings: [] },
-          { type: 'text-start', id: 'x' },
+          ...(deltas.length ? [{ type: 'text-start', id: 'x' }] : []),
           ...deltas.map((delta) => ({ type: 'text-delta', id: 'x', delta })),
           ...(state.interrupted ? [{ type: 'error', error: new Error('provider failed') }] : []),
-          { type: 'text-end', id: 'x' },
+          ...(deltas.length ? [{ type: 'text-end', id: 'x' }] : []),
           {
             type: 'finish',
             finishReason: { unified: state.finishReason ?? 'stop', raw: state.finishReason ?? 'stop' },
