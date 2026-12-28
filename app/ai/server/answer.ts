@@ -6,7 +6,8 @@ import { citationIds, storedReport } from '../knowledge/server/citations.ts'
 import { insufficient, knowledgePrompt } from '@/app/api/chat/prompts'
 import { fitWebResults, type PublicPage } from './context.ts'
 import { conversationContext, type HistoryStore } from './history.ts'
-import { emptySearch, estimateTokens, type SearchInput, type SearchResult } from '../knowledge/search/retrieval.ts'
+import { estimateTokens } from '@/app/ai/token-budget'
+import { emptySearch, type SearchInput, type SearchResult } from '../knowledge/search/retrieval.ts'
 import type { Turn, TurnMeta, TurnStatus } from './turns.ts'
 
 type AnswerParams = {

@@ -1,6 +1,6 @@
 import { useCallback, useState } from 'react'
 import { ChevronRight, ListFilter, Search } from 'lucide-react'
-import { testRetrieval } from '@/app/ai/knowledge/search/preview'
+import { testRetrieval } from './actions'
 import type { KnowledgeCitation, RetrievalPreview, RetrievalReport, UsageDetails } from '@/app/ai/knowledge/types'
 import { Button } from '@/components/ui/button'
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from '@/components/ui/dialog'

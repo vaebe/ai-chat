@@ -320,8 +320,7 @@ const fakeUrl =
 const { state } = await import(fakeUrl)
 const hooks = registerHooks({
   resolve(name, context, next) {
-    if (context.parentURL?.endsWith('/app/ai/knowledge/search/preview.ts') && name === '@clerk/nextjs/server')
-      return { shortCircuit: true, url: fakeUrl }
+    if (name === '@clerk/nextjs/server') return { shortCircuit: true, url: fakeUrl }
     if (
       context.parentURL?.endsWith('/app/ai/knowledge/search/query.ts') &&
       ['@/lib/db', './embedding.ts'].includes(name)
@@ -330,7 +329,8 @@ const hooks = registerHooks({
     return next(name, context)
   }
 })
-const { testRetrieval } = await import('@/app/ai/knowledge/search/preview')
+const { testRetrieval } = await import('@/app/ai/knowledge/actions')
+const { searchKnowledge } = await import('@/app/ai/knowledge/search/query')
 hooks.deregister()
 
 test('检索测试 Action 校验身份、库范围和长度，返回原文前复查全部候选，不向客户端返回向量', async () => {
@@ -377,6 +377,8 @@ test('检索测试 Action 校验身份、库范围和长度，返回原文前复
     { baseIds: ['a', 'b', 'c', 'd'] },
     { query: ' ' },
     { query: 'x'.repeat(1801) },
+    { previous },
+    { budget: 1 },
     { userId: 'B' }
   ]) {
     assert.equal((await testRetrieval({ ...request, ...extra })).code, 400)
@@ -392,11 +394,24 @@ test('检索测试 Action 校验身份、库范围和长度，返回原文前复
   assert.equal(allowed.data.items[0].reason, '预计选用')
   assert.equal(allowed.data.items[0].text, '资料正文1')
   assert.doesNotMatch(JSON.stringify(allowed.data), /embedding|vector/)
+  const selection = ({ items }) => items.map(({ chunkId, selected, ref }) => [chunkId, selected, ref])
+  assert.deepEqual(selection(allowed.data), [
+    ['c1', true, 'K1'],
+    ['c2', false, undefined]
+  ])
+  // 未入选的片段在召回后失效，正式检索无需复查它，检索测试须阻止原文返回。
   removed = true
+  const complete = { ...input, ...request, budget: 12000 }
+  const chat = await searchKnowledge(complete)
+  assert.deepEqual(selection(chat.report), selection(allowed.data))
+  const limited = await searchKnowledge({ ...complete, budget: 1 })
+  assert.deepEqual(limited.selected, [])
+  assert.match(limited.report.items[0].reason, /预算/)
+
   const lost = await testRetrieval(request)
   assert.equal(lost.code, 404)
   assert.equal(lost.data, undefined)
-  assert.equal(calls, 2)
+  assert.equal(calls, 4)
 })
 
 test('指定扩展名的比较不以其他格式替代，省略扩展名时仍可匹配', async () => {
