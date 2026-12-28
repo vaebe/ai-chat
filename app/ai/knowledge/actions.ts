@@ -24,7 +24,7 @@ export async function updateKnowledgeBase(input: BaseInput & { id: string }) {
 export async function getKnowledgeBase(id: string) {
   return authorized(async (userId) => {
     const details = await baseDetails(userId, id)
-    const { cloudPdf } = await import('./server/cloud')
+    const { cloudPdf } = await import('@/app/ai/knowledge/import/server/cloud')
     const cloud = cloudPdf()
     return { ...details, pdfCloud: cloud ? { id: cloud.id, label: cloud.label } : null }
   })

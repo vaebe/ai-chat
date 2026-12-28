@@ -34,7 +34,7 @@ const hooks = registerHooks({
       (fromChat && mocks.has(name)) ||
       (/\/ai\/server\/(attachments|conversations)\.ts$/.test(context.parentURL) && name === '@/lib/db') ||
       (context.parentURL?.endsWith('/knowledge/server/response.ts') && name === '@clerk/nextjs/server') ||
-      name === '@/app/ai/knowledge/server/imports'
+      name === '@/app/ai/knowledge/import/server/imports'
     )
       return { shortCircuit: true, url: new URL('route-services.mjs', import.meta.url).href }
     return next(name, context)
@@ -46,7 +46,7 @@ const { POST: authorizeChat, GET: previewChat } = await import('@/app/api/chat/a
 const { POST: authorize } = await import('@/app/api/knowledge/uploads/route')
 const { POST: complete } = await import('@/app/api/knowledge/uploads/[id]/complete/route')
 const { POST: processBatch } = await import('@/app/api/knowledge/versions/[id]/process/route')
-const { imports } = await import('@/app/ai/knowledge/server/imports')
+const { imports } = await import('@/app/ai/knowledge/import/server/imports')
 hooks.deregister()
 
 function send(id, scopeRevision = 0, publicQuery, parts = [{ type: 'text', text: '测试问题' }], model = 'offline') {

@@ -2,12 +2,12 @@ import 'server-only'
 import { randomUUID, hash } from 'node:crypto'
 import { z } from 'zod'
 import { HttpError, missing } from '@/lib/http'
-import type { ImportResult, UploadTicket } from '../types.ts'
-import { sourceText } from '../import/split.ts'
-import { planBytes, fileBytes } from '../import/limits.ts'
-import { pluginFor, validateUpload } from '../import/formats.ts'
+import type { ImportResult, UploadTicket } from '@/app/ai/knowledge/types'
+import { sourceText } from '@/app/ai/knowledge/import/split'
+import { planBytes, fileBytes } from '@/app/ai/knowledge/import/limits'
+import { pluginFor, validateUpload } from '@/app/ai/knowledge/import/formats'
 import { validatePlan } from './validate-plan.ts'
-import { dimensions, indexProfile } from '../search/profile.ts'
+import { dimensions, indexProfile } from '@/app/ai/knowledge/search/profile'
 import {
   id,
   metadata,
@@ -18,12 +18,12 @@ import {
   claim,
   checkClaim,
   type Version
-} from './versions.ts'
+} from '@/app/ai/knowledge/server/versions'
 import type { CloudPdfParser } from '@/app/ai/knowledge/import/pdf'
-import { documentStore, type ImportStore, type ImportTx } from './documents.ts'
-import { embedDocuments } from '../search/embedding.ts'
+import { documentStore, type ImportStore, type ImportTx } from '@/app/ai/knowledge/server/documents'
+import { embedDocuments } from '@/app/ai/knowledge/search/embedding'
 import { cloudPdf, processCloudPdf } from './cloud.ts'
-import { documentStorage, originalKey, temporaryKey, planKey, type FileStore } from './storage.ts'
+import { documentStorage, originalKey, temporaryKey, planKey, type FileStore } from '@/app/ai/knowledge/server/storage'
 
 const planFile = z.object({
   size: z.number().int().positive().max(planBytes),

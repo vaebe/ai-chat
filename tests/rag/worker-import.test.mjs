@@ -6,8 +6,8 @@ import { fixture } from './import-fixtures.mjs'
 import { docxSample, pdfSample } from './file-samples.mjs'
 
 const { makePlan } = await import('@/app/ai/knowledge/import/split')
-const { validatePlan } = await import('@/app/ai/knowledge/server/validate-plan')
-const { llamaParse } = await import('@/app/ai/knowledge/server/cloud')
+const { validatePlan } = await import('@/app/ai/knowledge/import/server/validate-plan')
+const { llamaParse } = await import('@/app/ai/knowledge/import/server/cloud')
 const { pluginFor } = await import('@/app/ai/knowledge/import/formats')
 
 const { importFile } = await import('@/app/ai/knowledge/import/import-file')
