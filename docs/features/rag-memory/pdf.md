@@ -27,16 +27,17 @@ DOCX 默认选择「浏览器提取文字」，按段落引用。选择「云端
 
 ## 启用与部署
 
-1. 新库按[开发说明](./development.md)初始化知识库和聊天表。**已有知识库也要在部署新版前应用 [knowledge.sql](../../../prisma/knowledge.sql)**，增加 `document_version."pdfSelection"` 和 `document_pdf.recognized` 两列。前者保存指定页范围，后者暂存识别结果。旧版本按原有 `preparation` 区分本地解析和整份识别，已有预览和引用无需重建。
+1. 新库按[开发说明](./development.md)初始化。已有知识库也要在升级前应用 [knowledge.sql](../../../prisma/knowledge.sql) 和 [llamaparse.sql](../../../prisma/llamaparse.sql)。前者增加云端任务来源、密钥摘要和暂存点数，后者保存每个账号的加密配置。已有预览和引用无需重建。
 2. 按 [.env.example](../../../.env.example) 配好数据库、存储和向量服务。确认私有桶允许浏览器签名直传和桶内复制。用 `pnpm dev` 或 `pnpm build` 生成浏览器 worker、字符映射和字体，见[准备脚本](../../../scripts/pdf-assets.mjs)。[Next.js 配置](../../../next.config.ts)给服务端校验和旧版预览打包服务端资源。
 3. 浏览器逐批调用 [处理接口](../../../app/api/knowledge/versions/%5Bid%5D/process/route.ts)，每批同步写入向量。无需配置队列或导入调度器。
 4. 需要清理过期文件、聊天附件和取消标记时，定时调用 `GET /api/knowledge/jobs`，携带 `Authorization: Bearer <CRON_SECRET>`。维护接口不会推进导入。
-5. 在服务端配置 `LLAMA_CLOUD_API_KEY` 并重启即可启用云端识别。未配置时「云端」不可选，「自动」仍可导入浏览器能读全的 PDF。若有页面需要识别，通知会列出原页码和原因，本次导入停止。
+5. 站点默认使用 `LLAMA_CLOUD_API_KEY`。用户可在「个人配置」里启用自己的项目 Key，无需站点提供 Key。保存个人 Key 前，按 [README](../../../README.md) 配好服务端加密密钥。如果两种来源都没启用，仍可在浏览器提取文字，需要识别时会提示页码。
 
 ## 文件限制、费用和恢复
 
 - **文件限制**为 PDF 200 MiB、2,000 页，DOCX 10 MiB，正文统一 200 万个 Unicode 码点和 12,000 段。超出 1,500,000 字节的分片数据单独签名直传，最多 32 MiB。普通上传授权 5 分钟，大于 10 MiB 或需要云端识别时为 30 分钟。云端轮询与最终提交均需要在授权有效期内完成。服务端仍会读取原件并验证摘要，实际处理能力受内存、超时和[供应商限制](https://developers.llamaindex.ai/llamaparse/general/limitations/)影响。
-- **云端识别**使用 Cost-effective 档，由 [LlamaParse 管理计费和余额](https://developers.llamaindex.ai/llamaparse/general/billing/)。项目不设置月上限。收到 HTTP 402 会提示检查余额或存储配额，401 和 403 提示检查密钥与权限。识别提交结果不确定时停止，避免自动重发产生重复费用。
+- **云端识别**使用 Cost-effective 档，由 [LlamaParse 管理计费](https://developers.llamaindex.ai/llamaparse/general/billing/)。确认前显示来源，浮窗按文件显示服务返回的点数。缺少用量时显示「暂不可查」，不额外请求。个人配置中的月额度属于整个项目，只有上限和用量都可确认时才显示剩余。
+- **切换来源**只影响新提交。原任务沿用提交时的来源，Key 更换或移除后会提示无法继续。额度不足时提示对应来源，任何失败都不会自动改用另一方的 Key。
 - **向量索引**每批最多 16 段，同一份文档一次一批。项目记录实际用量，不设每日 token 上限。模型服务仍可能限流或收费，整本书的处理时间取决于解析和向量服务的响应速度。
 - **向量服务限流（429）**时，浮窗会显示倒计时。同一批最多自动重试 3 次，优先按服务端指示等待，未指定时依次等待 5、15、30 秒。仍然失败时暂停。断网等无法确认结果的情况不自动重发。
 - **从断点继续**。点「继续导入」从第一段未写入的内容开始，无需再次上传或识别。重新选择相同文件并选中原文档，处理配置一致时也能沿用进度。「另存为新文档」会独立导入。新版全部完成前，检索仍使用上一可用版本。

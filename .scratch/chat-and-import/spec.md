@@ -1,6 +1,8 @@
 # AI 对话与界面、LlamaParse 配置与导入点数
 
-Status: ready-for-agent
+Status: closed
+
+已在 `codex/pdf-auto-parse` 完成 5 张任务单。见[验收记录](./acceptance.md)。
 
 桌面端教学项目，保留原方案的 7 项功能。优先复用现有对话、个人账号、文档导入和进度浮窗。
 
