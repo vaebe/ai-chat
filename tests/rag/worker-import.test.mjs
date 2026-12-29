@@ -467,6 +467,17 @@ async function pageImages(bytes, expectedCount, numbers) {
   }
 }
 
+test('两页同样只读到页码，自动 PDF 仅提交还有扫描正文的一页', async (t) => {
+  useNodePdf(t)
+  const { scanDrawing } = await import('./file-samples.mjs')
+  const original = pdfSample(['7', { text: '7', drawing: scanDrawing }])
+  const { env, uploads } = captureCloud(['扫描正文'])
+  const { versionId: id } = await run(env, new File([original], '页码.pdf'), 'auto')
+  assert.equal(uploads.length, 1)
+  assert.deepEqual(await pageImages(uploads[0], 1, [1]), await pageImages(original, 2, [2]))
+  assert.equal((await env.preview('A', id)).text, '7\n扫描正文')
+})
+
 test('300 页 PDF 只发原第 12、203 页的扫描图，保留原件和空页，检索命中原第 203 页', async (t) => {
   useNodePdf(t)
   const { scanDrawing } = await import('./file-samples.mjs')

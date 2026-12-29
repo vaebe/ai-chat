@@ -54,11 +54,13 @@ export async function readPages(task: PDFDocumentLoadingTask, OPS: typeof import
     const pages: PdfPage[] = []
     const needsRecognition: { page: number; reason: string }[] = []
     // 变换坐标、保存图形状态等指令本身不会在纸上留下内容。
-    const paint = new Set([
+    const textPaint = new Set([
       OPS.showText,
       OPS.showSpacedText,
       OPS.nextLineShowText,
-      OPS.nextLineSetSpacingShowText,
+      OPS.nextLineSetSpacingShowText
+    ])
+    const graphics = new Set([
       OPS.constructPath,
       OPS.rawFillPath,
       OPS.shadingFill,
@@ -86,8 +88,12 @@ export async function readPages(task: PDFDocumentLoadingTask, OPS: typeof import
           length = countDocumentChars(part, length)
           text += part
         }
-        if (!text.trim() && (await page.getOperatorList()).fnArray.some((op) => paint.has(op)))
-          needsRecognition.push({ page: number, reason: '页面有绘制内容，未提取到文字' })
+        const { fnArray } = await page.getOperatorList()
+        const hasGraphics = fnArray.some((op) => graphics.has(op))
+        if (!text.trim()) {
+          if (hasGraphics || fnArray.some((op) => textPaint.has(op)))
+            needsRecognition.push({ page: number, reason: '页面有绘制内容，未提取到文字' })
+        } else if (hasGraphics) needsRecognition.push({ page: number, reason: '存在未提取的图文' })
         pages.push({ text, page: number })
       } catch (error) {
         if (error instanceof HttpError || (error instanceof Error && error.name === 'PasswordException')) throw error
