@@ -25,17 +25,21 @@ function LayoutSidebar({ pending = false }: { pending?: boolean }) {
       aria-label="聊天导航"
       className={cn(
         'flex shrink-0 flex-col border-r bg-sidebar text-sidebar-foreground',
-        compact ? 'w-16 px-3' : 'w-[clamp(13.5rem,24vw,16.625rem)] px-3.5'
+        compact ? 'w-16 px-3' : 'w-[clamp(10.5rem,24vw,16.625rem)] px-3.5'
       )}
     >
       <div
         className={cn(
           'flex shrink-0 items-center',
-          compact ? 'flex-col gap-4 pt-6 pb-3' : 'h-19 justify-between pl-1.5'
+          compact ? 'flex-col gap-4 pt-6 pb-3' : 'h-19 justify-between gap-2 pl-1.5'
         )}
       >
-        <Link href="/" aria-label="AI Chat 首页" className="inline-flex rounded-md">
-          <Brand compact={compact} className="text-2xl" />
+        <Link href="/" aria-label="AI Chat 首页" className="inline-flex min-w-0 rounded-md">
+          {/* 只展示图标所在的第一行，放不下的名称会整块移出可见区域。 */}
+          <Brand
+            compact={compact}
+            className="h-[1.08em] min-w-0 shrink flex-wrap overflow-clip text-2xl leading-none"
+          />
         </Link>
         <SidebarToggleIcon />
       </div>
