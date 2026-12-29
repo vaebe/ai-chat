@@ -478,8 +478,7 @@ test('两页同样只读到页码，自动 PDF 仅提交还有扫描正文的一
   assert.equal((await env.preview('A', id)).text, '7\n扫描正文')
 })
 
-const codeScreenshot =
-  'q 0.2 g 40 420 310 120 re f 1 g BT /F1 14 Tf 58 500 Td (const CodeCaptureWord = 42) Tj ET Q\n'
+const codeScreenshot = 'q 0.2 g 40 420 310 120 re f 1 g BT /F1 14 Tf 58 500 Td (const CodeCaptureWord = 42) Tj ET Q\n'
 
 test('OCR 文字层与扫描正文逐行对齐时保留本地，仅提交多出截图和只读到页码的两页', async (t) => {
   useNodePdf(t)
@@ -499,15 +498,60 @@ test('OCR 文字层与扫描正文逐行对齐时保留本地，仅提交多出�
   assert.equal((await env.preview('A', id)).text, 'First line of the text\nSecond line is longer\n含代码截图\n扫描正文')
 })
 
-test('300 页 PDF 只发原第 12、203 页的扫描图，保留原件和空页，检索命中原第 203 页', async (t) => {
+test('相同纯色背景和分隔线只作装饰，额外的柱状图与公式各随正文提交', async (t) => {
   useNodePdf(t)
-  const { scanDrawing } = await import('./file-samples.mjs')
+  const decoration = 'q 0.8 0.9 1 rg 0 0 612 792 re f 1 w 40 730 m 570 730 l S Q\n'
+  const chart = 'q 0.2 g 40 400 50 100 re 110 400 50 160 re 180 400 50 130 re f Q\n'
+  const formula = 'q 2 w 80 450 m 85 455 l 90 430 l 100 470 l 140 470 l S Q\n'
+  const original = pdfSample([
+    { text: 'Reading', drawing: decoration },
+    { text: 'Data', drawing: decoration + chart },
+    { text: 'Math', drawing: decoration + formula }
+  ])
+  const { env, uploads } = captureCloud(['含图表', '含公式'])
+  const { versionId: id } = await run(env, new File([original], '图文混排.pdf'), 'auto')
+  assert.equal(uploads.length, 1)
+  assert.deepEqual(await pageImages(uploads[0], 2, [1, 2]), await pageImages(original, 3, [2, 3]))
+  assert.equal((await env.preview('A', id)).text, 'Reading\n含图表\n含公式')
+})
+
+test('正文出现成串替换符、私用字符或无效控制符时只替换受影响的页', async (t) => {
+  useNodePdf(t)
+  const broken = ['页眉\n�����', '\uE101\uE102\uE103', '\0\x01\x02']
+  const original = pdfSample(['短标题', ...broken, '可读正文'])
+  const { env, uploads } = captureCloud(['扫描内容甲', '扫描内容乙', '扫描内容丙'])
+  const { versionId: id } = await run(env, new File([original], '乱码.pdf'), 'auto')
+  assert.equal(uploads.length, 1)
+  const { getDocument } = await import('./pdfjs-node.mjs')
+  const task = getDocument({ data: uploads[0].slice() })
+  try {
+    const doc = await task.promise
+    assert.equal(doc.numPages, 3)
+    for (const [index, line] of broken.entries()) {
+      const page = await doc.getPage(index + 1)
+      const { items } = await page.getTextContent()
+      assert.equal(items.map((item) => item.str).join(''), line.replace('\n', ''))
+    }
+  } finally {
+    await task.destroy()
+  }
+  assert.equal((await env.preview('A', id)).text, '短标题\n扫描内容甲\n扫描内容乙\n扫描内容丙\n可读正文')
+})
+
+test('300 页 PDF 仅提交带代码截图的正文与扫描表格，检索分别命中原第 12、203 页', async (t) => {
+  useNodePdf(t)
+  const { rasterDrawing } = await import('./file-samples.mjs')
   const sheets = Array.from({ length: 300 }, (_, i) => 'privatePage' + (i + 1))
-  sheets[11] = ''
+  sheets[11] = { text: 'Example', drawing: await rasterDrawing(codeScreenshot) }
   sheets[46] = {}
-  sheets[202] = { drawing: scanDrawing.replace('40 460', '80 250') }
+  sheets[202] = {
+    drawing: await rasterDrawing(
+      '40 450 300 100 re 40 500 m 340 500 l 250 450 m 250 550 l S ' +
+        'BT /F1 14 Tf 60 520 Td (TableCaptureWord) Tj 210 0 Td (123) Tj ET'
+    )
+  }
   const original = pdfSample(sheets)
-  const { env, uploads } = captureCloud(['CodeCaptureWord', 'TableCaptureWord'])
+  const { env, uploads } = captureCloud(['Example\nCodeCaptureWord', 'TableCaptureWord'])
   const { versionId: id } = await run(env, new File([original], '扫描表格.pdf'), 'auto')
   assert.equal(uploads.length, 1)
   const expected = await pageImages(original, 300, [12, 203])
@@ -516,9 +560,12 @@ test('300 页 PDF 只发原第 12、203 页的扫描图，保留原件和空页�
   assert.doesNotMatch(Buffer.from(uploads[0]).toString('latin1'), /privatePage/)
   assert.deepEqual(env.objects.get('rag/' + env.versions.get(id).objectKey), original)
   assert.equal((await env.preview('A', id)).pages, 300)
-  assert.equal((await env.preview('A', id, 12)).text, 'CodeCaptureWord')
+  assert.equal((await env.preview('A', id, 12)).text, 'Example\nCodeCaptureWord')
   assert.equal((await env.preview('A', id, 47)).text, '')
   assert.equal((await env.preview('A', id, 300)).text, 'privatePage300')
+  const code = await searchImported(env, id, 'CodeCaptureWord')
+  assert.equal(code.selected[0].page, 12)
+  assert.equal(code.selected[0].text, 'Example\nCodeCaptureWord')
   const result = await searchImported(env, id, 'TableCaptureWord')
   assert.equal(result.selected[0].page, 203)
   assert.equal(result.selected[0].text, 'TableCaptureWord')

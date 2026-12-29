@@ -56,12 +56,7 @@ export async function readPages(task: PDFDocumentLoadingTask, OPS: typeof import
     const pages: PdfPage[] = []
     const needsRecognition: { page: number; reason: string }[] = []
     // 变换坐标、保存图形状态等指令本身不会在纸上留下内容。
-    const textPaint = new Set([
-      OPS.showText,
-      OPS.showSpacedText,
-      OPS.nextLineShowText,
-      OPS.nextLineSetSpacingShowText
-    ])
+    const textPaint = new Set([OPS.showText, OPS.showSpacedText, OPS.nextLineShowText, OPS.nextLineSetSpacingShowText])
     const graphics = new Set([
       OPS.constructPath,
       OPS.rawFillPath,
@@ -92,7 +87,10 @@ export async function readPages(task: PDFDocumentLoadingTask, OPS: typeof import
         }
         const { fnArray } = await page.getOperatorList()
         const hasGraphics = fnArray.some((op) => graphics.has(op))
-        if (!text.trim()) {
+        if (hasBrokenText(text)) {
+          needsRecognition.push({ page: number, reason: '文字层含乱码' })
+          text = ''
+        } else if (!text.trim()) {
           if (hasGraphics || fnArray.some((op) => textPaint.has(op)))
             needsRecognition.push({ page: number, reason: '页面有绘制内容，未提取到文字' })
         } else if (
@@ -117,4 +115,14 @@ export async function readPages(task: PDFDocumentLoadingTask, OPS: typeof import
   } finally {
     await task.destroy()
   }
+}
+
+function hasBrokenText(text: string) {
+  // 普通换行和制表符、正文中偶尔出现的私用区图标不当作乱码。
+  return (
+    !text.isWellFormed() ||
+    /(?!\s)\p{Cc}/u.test(text) ||
+    /[\uFFFD\p{Co}]\s*[\uFFFD\p{Co}]/u.test(text) ||
+    /^[\uFFFD\p{Co}]$/u.test(text.trim())
+  )
 }

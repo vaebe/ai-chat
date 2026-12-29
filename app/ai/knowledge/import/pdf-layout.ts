@@ -43,22 +43,41 @@ function matchesLine(top: number, bottom: number, columns: Uint16Array, boxes: B
   return columns.every((count, x) => !count || covered[x])
 }
 
+// 只豁免一条连续的细实线。虚线、折线和多根线可能属于图表。
+function isDivider(columns: Uint16Array, height: number) {
+  const left = columns.findIndex(Boolean)
+  const right = columns.findLastIndex(Boolean)
+  const width = right - left + 1
+  return (
+    Math.min(width, height) <= 4 &&
+    Math.max(width, height) >= 48 &&
+    columns.subarray(left + 1, right).every((count) => count === height)
+  )
+}
+
 function matchesLayout({ width, height, data }: ImageData, boxes: Box[]) {
   // 横向投影划分行块，再在每个行块内核对纵向投影，行间和两侧的独立图文不能被忽略。
   const columns = new Uint16Array(width)
   let top = 0
+  let divider = false
   for (let y = 0; y <= height; y++) {
     let ink = false
     for (let x = 0; y < height && x < width; x++) {
       const i = (y * width + x) * 4
-      if (data[i] < 240 || data[i + 1] < 240 || data[i + 2] < 240) {
+      // 从纸张左上角取底色，只容忍颜色量化误差，任一通道有明显差异都算前景。
+      if (
+        Math.abs(data[i] - data[0]) > 4 ||
+        Math.abs(data[i + 1] - data[1]) > 4 ||
+        Math.abs(data[i + 2] - data[2]) > 4
+      ) {
         columns[x]++
         ink = true
       }
     }
     if (ink) continue
     if (y > top) {
-      if (!matchesLine(top, y, columns, boxes)) return false
+      if (!divider && isDivider(columns, y - top)) divider = true
+      else if (!matchesLine(top, y, columns, boxes)) return false
       columns.fill(0)
     }
     top = y + 1
@@ -86,8 +105,8 @@ export async function graphicsCovered(
     boxes.push({ left, right, baseline, size: baseline - top })
   }
   const factory = doc.canvasFactory as WorkerCanvasFactory
-  const width = Math.round(viewport.width)
-  const height = Math.round(viewport.height)
+  const width = Math.floor(viewport.width)
+  const height = Math.floor(viewport.height)
   const surface = factory.create(width, height)
   try {
     // 不画已经提取的文字，避免让文字本身成为“扫描底图已覆盖”的证据。
