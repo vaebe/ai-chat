@@ -2,7 +2,7 @@ import { getFileHash, uploadFile } from '@/lib/browser-upload'
 import { pluginFor, validateUpload, type ParseMode } from './formats.ts'
 import { makePlan, type Section } from './split.ts'
 import { pdfPageSequence, type PdfInspection, type PdfPage } from './pdf.ts'
-import { browserResultBytes, planBytes } from './limits.ts'
+import { browserResultBytes, planBytes, PlanError } from './limits.ts'
 import type { ImportResult, UploadTicket, VersionProgress } from '../types.ts'
 import { resultOf } from '@/lib/http'
 
@@ -63,7 +63,7 @@ export async function importFile(
     const plan = new File([JSON.stringify(makePlan(target.name, source, digest))], 'plan.json', {
       type: 'application/json'
     })
-    if (plan.size > planBytes) throw new Error('文档结构过大，请拆分后导入')
+    if (plan.size > planBytes) throw new PlanError('size')
     return plan
   }
   // 本地可完成的检查都在申请上传前做，避免空片段等错误留下待提交版本。
@@ -98,19 +98,22 @@ export async function importFile(
       inspection ? `云端正在识别 ${inspection.needsRecognition.length} / ${inspection.pageCount} 页` : '云端正在识别'
     )
     const recognized = await recognize(url, request, notify, inspection?.needsRecognition.length)
-    // 云端返回的是子文档页码。整页替换，不把同一页的两个版本拼在一起。
-    if (inspection) {
-      inspection.needsRecognition.forEach(({ page }, index) => {
-        inspection.pages[page - 1] = { page, text: recognized[index].text }
-      })
+    try {
+      let merged = recognized
+      if (inspection && pdfSelection) {
+        // 按原页码整页替换。两份结果分别未超限，合并后仍可能超过全文上限。
+        pdfSelection.pages.forEach((page, index) => {
+          inspection.pages[page - 1] = { page, text: recognized[index].text }
+        })
+        merged = pdfPageSequence(inspection.pages, inspection.pageCount)
+      }
+      plan = split(merged)
+    } catch (error) {
+      // 分片还会过滤页脚等内容。根据实际分片结果结束失败版本，避免替换被上传授权锁住。
+      if (plugin.extension !== '.pdf' || !(error instanceof PlanError)) throw error
+      await post(url + '/complete', { digest, planFailure: error.reason })
+      throw error
     }
-    const merged = inspection?.pages ?? recognized
-    if (plugin.extension === '.pdf' && !merged.some(({ text }) => text.trim())) {
-      // 识别已创建待处理版本。通知服务端结束它，避免替换被上传授权锁住。
-      await post(url + '/complete', { digest, spans: [], labels: [] })
-      throw new Error('没有可建立索引的正文')
-    }
-    plan = split(merged)
   }
   notify('正在提交分片')
   let result: ImportResult

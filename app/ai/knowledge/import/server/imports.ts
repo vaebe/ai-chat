@@ -5,7 +5,7 @@ import { z } from 'zod'
 import { HttpError, missing } from '@/lib/http'
 import type { ImportResult, UploadTicket } from '@/app/ai/knowledge/types'
 import { sourceText } from '@/app/ai/knowledge/import/split'
-import { planBytes, fileBytes } from '@/app/ai/knowledge/import/limits'
+import { planBytes, fileBytes, PlanError } from '@/app/ai/knowledge/import/limits'
 import { pluginFor, validateUpload } from '@/app/ai/knowledge/import/formats'
 import { validatePlan } from './validate-plan.ts'
 import { dimensions, indexProfile } from '@/app/ai/knowledge/search/profile'
@@ -30,7 +30,7 @@ const planFile = z.object({
   size: z.number().int().positive().max(planBytes),
   digest: z.string().regex(/^[a-f0-9]{64}$/)
 })
-const emptyPlan = z.strictObject({ digest: z.string(), spans: z.tuple([]), labels: z.tuple([]) })
+const failedPlan = z.strictObject({ digest: z.string(), planFailure: z.enum(['empty', 'characters', 'chunks', 'size']) })
 const ticket = metadata
   .extend({
     preparation,
@@ -275,12 +275,10 @@ export function createImports({ store, files, embed, cloud, clock = Date.now }: 
     const { v } = reserved
     if (!reserved.claimed) return result(v, true)
     try {
-      if (
-        v.preparation === 'worker-cloud' &&
-        /\.pdf$/i.test(v.name) &&
-        emptyPlan.safeParse(payload).data?.digest === v.digest
-      )
-        throw new HttpError(400, '没有可建立索引的正文')
+      if (v.preparation === 'worker-cloud' && /\.pdf$/i.test(v.name)) {
+        const failure = failedPlan.safeParse(payload).data
+        if (failure?.digest === v.digest) throw new PlanError(failure.planFailure)
+      }
       // 每次确认都复制到独立路径。先固定这一份字节再校验，迟到的复制不能覆盖已确认的版本。
       const objectKey = originalKey(v.documentId, v.id, v.leaseId)
       await files.copy(temporaryKey(v.id), objectKey)

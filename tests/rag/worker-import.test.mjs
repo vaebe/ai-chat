@@ -785,6 +785,40 @@ test('自动 PDF 仅送识别的页面返回空串，保留本地正文和空页
   assert.equal(env.calls.length, 1)
 })
 
+test('PDF 合并后只剩会被分片过滤的页脚，结束替换并保留旧版', async (t) => {
+  useNodePdf(t)
+  const { env, uploads } = captureCloud([''])
+  const name = '手册.pdf'
+  const previous = await run(env, new File([pdfSample(['OldContent'])], name), 'auto')
+  const target = { name, documentId: previous.documentId, requestId: 'footer', baseId: 'manuals' }
+  const file = new File([pdfSample(['第 1 页', ''])], name)
+  await assert.rejects(
+    importFile({ file, mode: 'auto', target }, () => {}, mockRequests(env)),
+    /没有可建立索引的正文/
+  )
+  const failed = env.docs.get(previous.documentId).pendingVersionId
+  const status = await env.api.status('A', failed)
+  assert.equal(status.status, 'failed')
+  assert.equal(status.canReplace, true)
+  assert.equal((await searchImported(env, previous.versionId, 'OldContent')).selected[0].text, 'OldContent')
+  assert.equal(uploads.length, 1)
+})
+
+test('PDF 仅在合并后超过 200 万字，停止分片并释放替换，保留超限原因', async (t) => {
+  useNodePdf(t)
+  const { env, uploads } = captureCloud(['A'.repeat(2_000_000)])
+  const file = new File([pdfSample(['front', ''])], '超限.pdf')
+  await assert.rejects(run(env, file, 'auto'), /超过 200 万字/)
+  const [id] = env.versions.keys()
+  const status = await env.api.status('A', id)
+  assert.equal(status.status, 'failed')
+  assert.equal(status.canReplace, true)
+  assert.match(status.error, /超过 200 万字/)
+  assert.equal(uploads.length, 1)
+  assert.equal(env.copies.length, 0)
+  assert.equal(env.calls.length, 0)
+})
+
 test('选页识别后原件复制失败，原请求补传时沿用已确认的正文，旧版在发布前仍可检索', async (t) => {
   useNodePdf(t)
   const { env, uploads } = captureCloud(['CloudText'])

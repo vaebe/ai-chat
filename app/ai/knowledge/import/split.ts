@@ -1,5 +1,5 @@
 import { HttpError } from '@/lib/http'
-import { countDocumentChars, documentChunks, textBytes } from './limits.ts'
+import { countDocumentChars, documentChunks, PlanError, textBytes } from './limits.ts'
 
 export type Section = { text: string; page?: number; paragraph?: number; headingPath?: string }
 export type Chunk = {
@@ -56,7 +56,7 @@ const fence = /^\s*(`{3,}|~{3,})/
 const encoder = new TextEncoder()
 export const maxInputBytes = 2048
 
-function splitSection(name: string, section: Section, offset: number, chunks: Chunk[], limit: number, plain = false) {
+function splitSection(name: string, section: Section, offset: number, chunks: Chunk[], plain = false) {
   const { text } = section
   const path: string[] = []
   const heading = () => section.headingPath ?? path.filter(Boolean).join(' › ')
@@ -107,7 +107,7 @@ function splitSection(name: string, section: Section, offset: number, chunks: Ch
           page: section.page ?? null,
           paragraph: section.paragraph ?? null
         })
-        if (chunks.length > limit) throw new HttpError(413, `片段过多，请拆成多份文档（每份最多 ${limit} 段）`)
+        if (chunks.length > documentChunks) throw new PlanError('chunks')
       }
       if (pos >= until) break
       const overlap = !structured && pos - from > 160 && !/[\r\n]$/.test(body)
@@ -167,7 +167,7 @@ export function splitDocument(name: string, content: string | Section[]) {
   function splitSections(plain: boolean) {
     let offset = 0
     for (const section of sections) {
-      splitSection(name, section, offset, chunks, documentChunks, plain)
+      splitSection(name, section, offset, chunks, plain)
       offset += section.text.length + 1
     }
   }
@@ -178,7 +178,7 @@ export function splitDocument(name: string, content: string | Section[]) {
     // 标题或短段过密时按长度重切。PDF 仍然逐页切分，DOCX 记录片段起始段落。
     chunks.length = 0
     if (!isText && sections[0]?.paragraph != null) {
-      splitSection(name, { text: sourceText(sections) }, 0, chunks, documentChunks, true)
+      splitSection(name, { text: sourceText(sections) }, 0, chunks, true)
       let index = 0
       let start = 0
       for (const chunk of chunks) {
@@ -196,7 +196,7 @@ export function splitDocument(name: string, content: string | Section[]) {
       }
     } else splitSections(true)
   }
-  if (!chunks.length) throw new HttpError(400, '没有可建立索引的正文')
+  if (!chunks.length) throw new PlanError('empty')
   return chunks
 }
 
