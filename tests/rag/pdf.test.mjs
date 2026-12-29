@@ -217,6 +217,8 @@ test('提交失败区分供应商余额、鉴权、限流和不确定结果，�
     assert.doesNotMatch(result.error, /secret/)
     env.tick(90000)
     await assert.rejects(env.api.recognize('A', id), { status: 409 })
+    await assert.rejects(authorize(env), { status: 409, message: result.error })
+    assert.equal((await env.api.status('A', id)).canReplace, true)
     assert.equal(calls, 1)
     await assert.rejects(authorize(env, 'worker'), { status: 409 })
   }

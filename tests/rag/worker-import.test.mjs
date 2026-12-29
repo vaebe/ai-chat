@@ -785,6 +785,54 @@ test('自动 PDF 仅送识别的页面返回空串，保留本地正文和空页
   assert.equal(env.calls.length, 1)
 })
 
+test('选页识别后原件复制失败，原请求补传时沿用已确认的正文，旧版在发布前仍可检索', async (t) => {
+  useNodePdf(t)
+  const { env, uploads } = captureCloud(['CloudText'])
+  const name = '手册.pdf'
+  const previous = await run(env, new File([pdfSample(['OldContent'])], name), 'auto')
+  const bytes = pdfSample(['NewContent', ''])
+  const input = {
+    name,
+    documentId: previous.documentId,
+    baseId: 'manuals',
+    requestId: 'replace',
+    size: bytes.length,
+    digest: hash('sha256', bytes),
+    preparation: 'worker-cloud',
+    pdfSelection: { pageCount: 2, pages: [2] }
+  }
+  const { versionId, url } = await env.api.authorize('A', input)
+  env.objects.set(new URL(url).pathname.slice(1), bytes)
+  const recognize = () => env.api.recognize('A', versionId)
+  await recognize()
+  const confirmed = await recognize()
+  const plan = makePlan(
+    name,
+    [
+      { page: 1, text: 'NewContent' },
+      { page: 2, text: 'CloudText' }
+    ],
+    input.digest
+  )
+  const copy = env.files.copy
+  env.files.copy = async () => {
+    throw new Error('offline copy failure')
+  }
+  await assert.rejects(env.api.complete('A', versionId, plan), { status: 503 })
+  env.files.copy = copy
+  assert.equal((await env.api.status('A', versionId)).canReplace, true)
+  assert.equal((await searchImported(env, previous.versionId, 'OldContent')).selected[0].text, 'OldContent')
+
+  const retry = await env.api.authorize('A', input)
+  assert.equal(retry.versionId, versionId)
+  env.objects.set(new URL(retry.url).pathname.slice(1), bytes)
+  assert.deepEqual(await recognize(), confirmed)
+  assert.equal(uploads.length, 1)
+  await env.api.complete('A', versionId, plan)
+  assert.equal((await env.api.processVersion('A', versionId, 0)).status, 'ready')
+  assert.equal((await env.preview('A', versionId)).text, 'NewContent\nCloudText')
+})
+
 test('单页读取失败时仅发异常页，按返回的部分文字整页替换并保留后续内容', async (t) => {
   useNodePdf(t)
   const original = pdfSample(['first', { text: 'local', drawing: '/Missing Do' }, 'last'])

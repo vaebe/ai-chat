@@ -94,8 +94,6 @@ async function save(q: Query, v: Version) {
     ]
   )
   if (!changed.length) missing()
-  if (v.status === 'failed' && v.preparation === 'worker-cloud')
-    await q('UPDATE document_pdf SET recognized=NULL,"jobId"=NULL WHERE "versionId"=$1', [v.id])
   await q('UPDATE knowledge_base SET "updatedAt"=now() WHERE "userId"=$1 AND id=$2', [v.userId, doc.baseId])
 }
 
@@ -262,8 +260,8 @@ export const documentStore: ImportStore = {
 function pdfStore(q: Query) {
   return {
     async state(id: string) {
-      const [row] = await q<{ jobId: string | null; pageCount: number; submittedAt: Date }>(
-        'SELECT "jobId","pageCount","submittedAt" FROM document_pdf WHERE "versionId"=$1',
+      const [row] = await q<{ jobId: string | null; pageCount: number; submittedAt: Date; staged: boolean }>(
+        'SELECT "jobId","pageCount","submittedAt",recognized IS NOT NULL AS staged FROM document_pdf WHERE "versionId"=$1',
         [id]
       )
       return row
@@ -277,6 +275,9 @@ function pdfStore(q: Query) {
     },
     async stage(id: string, texts: string[]) {
       await q('UPDATE document_pdf SET recognized=$2,"jobId"=NULL WHERE "versionId"=$1', [id, texts])
+    },
+    async clearRecognition(id: string) {
+      await q('UPDATE document_pdf SET recognized=NULL,"jobId"=NULL WHERE "versionId"=$1', [id])
     },
     async recognized(id: string) {
       const [row] = await q<{ recognized: string[] | null }>(

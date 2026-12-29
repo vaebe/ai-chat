@@ -53,7 +53,14 @@ export function fixture(options = {}) {
       const tx = {
         pdf: {
           async state(id) {
-            return structuredClone(pdfRows.get(id))
+            const row = pdfRows.get(id)
+            if (row)
+              return {
+                jobId: row.jobId,
+                pageCount: row.pageCount,
+                submittedAt: row.submittedAt,
+                staged: !!row.recognized
+              }
           },
           async markSubmitted(id, pageCount) {
             assert.ok(!pdfRows.has(id))
@@ -64,6 +71,9 @@ export function fixture(options = {}) {
           },
           async stage(id, texts) {
             Object.assign(pdfRows.get(id), { recognized: texts, jobId: null })
+          },
+          async clearRecognition(id) {
+            if (pdfRows.has(id)) Object.assign(pdfRows.get(id), { recognized: null, jobId: null })
           },
           async recognized(id) {
             return pdfRows.get(id)?.recognized
@@ -122,8 +132,6 @@ export function fixture(options = {}) {
         async save(v) {
           const doc = docs.get(v.documentId)
           assert.equal(doc.pendingVersionId, v.id)
-          if (v.status === 'failed' && pdfRows.has(v.id))
-            Object.assign(pdfRows.get(v.id), { recognized: null, jobId: null })
           if (v.status === 'ready') {
             assert.equal(chunks.get(v.id).filter((c) => c.embedding).length, v.totalChunks)
             if (doc.activeVersionId) versions.get(doc.activeVersionId).status = 'superseded'

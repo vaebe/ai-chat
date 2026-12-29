@@ -152,6 +152,13 @@ export function createImports({ store, files, embed, cloud, clock = Date.now }: 
     return { v, unchanged: false }
   }
 
+  async function checkCloudRetry(tx: ImportTx, v: Version) {
+    if (v.preparation !== 'worker-cloud' || v.status !== 'failed' || v.uploaded) return
+    const state = await tx.pdf.state(v.id)
+    // 已提交、没有可继续的任务或结果。原请求不能重启失败版本或再次付费。
+    if (state && !state.jobId && !state.staged) throw new HttpError(409, v.errorCode || '识别已结束，请重新导入')
+  }
+
   async function authorize(userId: string, input: unknown): Promise<UploadTicket> {
     const info = ticket.parse(input)
     const { maxBytes } = validateUpload(info.name, info.size)
@@ -159,7 +166,11 @@ export function createImports({ store, files, embed, cloud, clock = Date.now }: 
       throw new HttpError(400, '仅云端识别 PDF 时可指定页码')
     if (info.preparation === 'worker-cloud' && (!cloud || !pluginFor(info.name).cloud))
       throw new HttpError(400, '云端解析未启用或格式不支持')
-    const { v, unchanged } = await store.atomic(userId, (tx) => reserve(tx, userId, info))
+    const { v, unchanged } = await store.atomic(userId, async (tx) => {
+      const reservation = await reserve(tx, userId, info)
+      await checkCloudRetry(tx, reservation.v)
+      return reservation
+    })
     if (v.uploaded || (v.leaseUntil && +v.leaseUntil > clock())) return result(v, true)
     const ttl = v.size > fileBytes || v.preparation === 'worker-cloud' ? 1800 : 300
     if (+v.createdAt + day <= clock() + ttl * 1000) throw new HttpError(409, '上传已过期，请重新导入')
@@ -173,6 +184,7 @@ export function createImports({ store, files, embed, cloud, clock = Date.now }: 
     return store.atomic(userId, async (tx) => {
       const current = await tx.version(v.id)
       if (current.uploaded || (current.leaseUntil && +current.leaseUntil > clock())) return result(current, true)
+      await checkCloudRetry(tx, current)
       current.status = 'uploading'
       current.uploadUntil = new Date(clock() + ttl * 1000)
       current.errorCode = null
@@ -227,6 +239,7 @@ export function createImports({ store, files, embed, cloud, clock = Date.now }: 
           current.status = 'failed'
           current.uploadUntil = null
           current.errorCode = error.message
+          await tx.pdf.clearRecognition(v.id)
           await tx.save(current)
         }
         return result
@@ -321,6 +334,8 @@ export function createImports({ store, files, embed, cloud, clock = Date.now }: 
         release(current)
         current.status = 'failed'
         current.errorCode = cause.message
+        // 原件存储暂时不可用时，同一请求补传仍可使用已确认的识别结果。
+        if (current.preparation === 'worker-cloud' && cause.status !== 503) await tx.pdf.clearRecognition(v.id)
         await tx.save(current)
       })
       throw cause
