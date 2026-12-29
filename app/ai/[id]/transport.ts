@@ -1,12 +1,12 @@
 import { DefaultChatTransport, type ChatTransport, type UIMessage } from 'ai'
 import dayjs from 'dayjs'
+import { requestAttachmentTickets } from '../api'
 import { getFileHash, uploadFile } from '@/lib/browser-upload'
 import { draftFile, attachmentReference, maxAttachments } from '@/app/ai/message-parts'
 import { useConversationStore } from '@/app/ai/store/conversation-store'
 import { selectReasoningEffort, useInputStore } from '@/app/ai/store/input-store'
 
 type Send = Parameters<ChatTransport<UIMessage>['sendMessages']>[0]
-type Ticket = { expiresAt?: string; url: string; headers: Record<string, string>; reference: string }
 
 async function uploadAttachments(message: UIMessage, options: Send, request: typeof fetch) {
   const { abortSignal: signal } = options
@@ -21,22 +21,16 @@ async function uploadAttachments(message: UIMessage, options: Send, request: typ
     attachments.push({ file, info: { filename, mediaType, size: file.size, digest: await getFileHash(file) } })
   }
   async function authorize(start: number) {
-    const response = await request('/api/chat/attachments', {
-      method: 'POST',
-      signal,
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
+    const { data: tickets } = await requestAttachmentTickets(
+      {
         id: options.chatId,
         turnId: message.id,
         scopeRevision: (options.body as { scopeRevision?: number } | undefined)?.scopeRevision,
         files: attachments.slice(start).map(({ info }) => info)
-      })
-    })
-    if (!response.ok) {
-      const reason = response.status === 409 ? '会话范围已更新，请确认后重发' : '暂时无法上传附件，请稍后重试'
-      throw Object.assign(new Error(reason), { statusCode: response.status })
-    }
-    const tickets: Ticket[] = await response.json()
+      },
+      request,
+      signal
+    )
     if (tickets.length !== attachments.length - start) throw new Error('附件授权失败，请重试')
     return tickets
   }

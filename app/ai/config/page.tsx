@@ -18,7 +18,9 @@ import { Input } from '@/components/ui/input'
 import type { ApiResponse } from '@/lib/http'
 import type { LlamaSettings } from './server/llamaparse'
 import { readLlamaSettings, removeLlamaKey, setLlamaSource, testLlamaKey } from './actions'
-import { quotaLabel, readQuota } from './quota'
+import { quotaLabel } from './quota'
+import { readQuota, saveKey } from './api'
+import { ApiError } from '@/lib/request'
 
 export default function ConfigPage() {
   const { data, error, refresh } = useResource(readLlamaSettings)
@@ -28,16 +30,6 @@ export default function ConfigPage() {
       {data ? <LlamaCard initial={data} /> : <ResourceStatus error={error} refresh={refresh} />}
     </div>
   )
-}
-
-async function saveKey(key: string): Promise<ApiResponse<LlamaSettings>> {
-  const response = await fetch('/api/config/llamaparse', {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ key }),
-    redirect: 'error'
-  })
-  return response.json()
 }
 
 function ProjectQuota({ disabled }: { disabled: boolean }) {
@@ -90,8 +82,12 @@ function LlamaCard({ initial }: { initial: LlamaSettings }) {
       setEditing(false)
       setRemoving(false)
       toast.success(success)
-    } catch {
-      toast.error('操作未确认，请刷新页面检查当前配置')
+    } catch (error) {
+      toast.error(
+        error instanceof ApiError && error.statusCode && error.code !== -1
+          ? error.message
+          : '操作未确认，请刷新页面检查当前配置'
+      )
     } finally {
       setBusy(false)
     }

@@ -1,6 +1,6 @@
 import 'server-only'
 import { hash } from 'node:crypto'
-import { logFailure } from '@/app/ai/knowledge/server/response'
+import { logFailure } from '@/lib/log'
 import { FilesError } from 'files-sdk'
 import { z } from 'zod'
 import { getLlamaSettings, getPersonalKey } from '@/app/ai/config/server/llamaparse'

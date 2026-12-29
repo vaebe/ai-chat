@@ -2,6 +2,7 @@ import 'server-only'
 import { randomUUID, hash } from 'node:crypto'
 import { isDeepStrictEqual } from 'node:util'
 import { z } from 'zod'
+import { isRateLimited, RateLimitError } from '@/app/ai/knowledge/server/usage'
 import { retryDatabase } from '@/lib/db'
 import { HttpError, missing } from '@/lib/http'
 import type { ImportResult, UploadTicket } from '@/app/ai/knowledge/types'
@@ -441,13 +442,10 @@ export function createImports({ store, files, embed, cloud, clock = Date.now }: 
         const now = clock()
         if (v.leaseUntil && +v.leaseUntil > now) {
           // 刷新前的请求可能仍在写入。等租约到期后再查原偏移，避免重复计算。
-          if (resume)
-            throw Object.assign(new HttpError(429, '当前批次仍在处理中，请稍后重试'), {
-              retryAfterMs: +v.leaseUntil - now
-            })
+          if (resume) throw new RateLimitError('当前批次仍在处理中，请稍后重试', +v.leaseUntil - now)
           return { v }
         }
-        if ((await tx.running(new Date(now))) >= 2) throw new HttpError(429, '同时最多处理两份文档，请稍后重试')
+        if ((await tx.running(new Date(now))) >= 2) throw new RateLimitError('同时最多处理两份文档，请稍后重试')
         claim(v, now)
         v.status = 'indexing'
         await tx.save(v)
@@ -490,8 +488,7 @@ export function createImports({ store, files, embed, cloud, clock = Date.now }: 
       })
     } catch (error) {
       if (error instanceof HttpError && error.status === 404) throw error
-      const cause = error as { statusCode?: number; retryAfterMs?: number } | undefined
-      const limited = cause?.statusCode === 429 || (error instanceof HttpError && error.status === 429)
+      const limited = isRateLimited(error)
       const message =
         error instanceof HttpError ? error.message : limited ? '向量服务限流，请稍后重试' : '处理失败，请稍后重试'
       // 限流时先提交租约释放和原偏移，再向浏览器返回 429。等待期间不占用并发名额。
@@ -499,7 +496,7 @@ export function createImports({ store, files, embed, cloud, clock = Date.now }: 
         current.status = limited ? 'pending' : 'failed'
         current.errorCode = message
       })
-      if (limited) throw Object.assign(new HttpError(429, message), { retryAfterMs: cause?.retryAfterMs })
+      if (limited) throw error instanceof HttpError ? error : new RateLimitError(message)
       return saved
     }
   }

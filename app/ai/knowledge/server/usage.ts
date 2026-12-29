@@ -2,7 +2,19 @@ import { transaction, sql } from '@/lib/db'
 import { HttpError } from '@/lib/http'
 
 export type UsageKey = { userId: string; operation: 'import' | 'query' | 'answer'; requestId: string }
+
+export class RateLimitError extends HttpError {
+  readonly retryAfterMs?: number
+
+  constructor(message: string, retryAfterMs?: number) {
+    super(429, message)
+    if (retryAfterMs !== undefined && Number.isFinite(retryAfterMs) && retryAfterMs > 0)
+      this.retryAfterMs = retryAfterMs
+  }
+}
+
 export function isRateLimited(error: unknown) {
+  if (error instanceof HttpError) return error.status === 429
   return typeof error === 'object' && error !== null && 'statusCode' in error && error.statusCode === 429
 }
 
@@ -15,12 +27,7 @@ export async function reserveUsage(key: UsageKey, amount: number) {
         `SELECT 1 FROM usage_reservation
          WHERE operation='import' AND status='reserved' AND "expiresAt">now() LIMIT 2`
       )
-      if (active.length >= 2) {
-        throw Object.assign(new HttpError(429, '知识库导入繁忙，请稍后重试'), {
-          statusCode: 429,
-          retryAfterMs: 60000
-        })
-      }
+      if (active.length >= 2) throw new RateLimitError('知识库导入繁忙，请稍后重试', 60_000)
     }
     const rows = await q(
       `INSERT INTO usage_reservation ("userId",operation,"requestId",reserved,status,"expiresAt")

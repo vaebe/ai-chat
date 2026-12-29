@@ -2,10 +2,10 @@ import 'server-only'
 import { gateway } from '@ai-sdk/gateway'
 import { embedMany } from 'ai'
 import { embeddingModel, dimensions } from './profile.ts'
-import { isRateLimited, reserveUsage, settleUsage, type UsageKey } from '../server/usage.ts'
+import { isRateLimited, RateLimitError, reserveUsage, settleUsage, type UsageKey } from '../server/usage.ts'
 import type { QueryGuard } from './retrieval.ts'
 import { retryDatabase } from '@/lib/db'
-import { HttpError } from '@/lib/http'
+import { HttpError, retryDelay } from '@/lib/http'
 
 export function normalizeVectors(vectors: number[][], count: number, size = dimensions) {
   if (vectors.length !== count) throw new Error('向量数量不符')
@@ -21,11 +21,7 @@ export function normalizeVectors(vectors: number[][], count: number, size = dime
 function retryAfterMs(error: unknown) {
   type HttpError = { responseHeaders?: Record<string, string> }
   const failure = error as HttpError & { cause?: HttpError }
-  const value = (failure.responseHeaders?.['retry-after'] ?? failure.cause?.responseHeaders?.['retry-after'])?.trim()
-  if (!value) return
-  const now = Date.now()
-  const delay = /^\d+$/.test(value) ? Number(value) * 1000 : Date.parse(value) - now
-  if (delay > 0 && Number.isFinite(new Date(now + delay).getTime())) return delay
+  return retryDelay(failure.responseHeaders?.['retry-after'] ?? failure.cause?.responseHeaders?.['retry-after'])
 }
 
 async function embedBatch(key: UsageKey, values: string[], guard?: QueryGuard) {
@@ -58,10 +54,7 @@ async function embedBatch(key: UsageKey, values: string[], guard?: QueryGuard) {
     if (!submitted) throw error
     if (isRateLimited(error)) {
       rejected = true
-      throw Object.assign(new HttpError(429, '向量服务繁忙，请稍后重试'), {
-        statusCode: 429,
-        retryAfterMs: retryAfterMs(error)
-      })
+      throw new RateLimitError('向量服务繁忙，请稍后重试', retryAfterMs(error))
     }
     // SDK 异常可能包含分片原文，只记录错误类型和状态码。
     const causes = []

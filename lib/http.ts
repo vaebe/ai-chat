@@ -44,7 +44,20 @@ export async function readJson(request: Request): Promise<unknown> {
     }
     chunks.push(value)
   }
-  return JSON.parse(await new Blob(chunks).text())
+  const text = await new Blob(chunks).text()
+  try {
+    return JSON.parse(text)
+  } catch {
+    throw new HttpError(400, '请求体不是有效的 JSON')
+  }
+}
+
+// Retry-After 可以是秒数或 HTTP 日期。无效或过期时由调用方选择等待时间。
+export function retryDelay(value: string | null | undefined, now = Date.now()) {
+  const text = value?.trim()
+  if (!text) return
+  const ms = /^\d+$/.test(text) ? Number(text) * 1000 : Date.parse(text) - now
+  if (ms > 0 && Number.isFinite(new Date(now + ms).getTime())) return ms
 }
 
 export function resultOf<T>(response: ApiResponse<T>) {

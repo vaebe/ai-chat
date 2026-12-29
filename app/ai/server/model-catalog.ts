@@ -1,10 +1,15 @@
 import 'server-only'
+import { HttpError } from '@/lib/http'
+import { logFailure } from '@/lib/log'
 import { gateway } from '@ai-sdk/gateway'
 import { getReasoningEfforts } from '@/app/ai/reasoning'
 
 export async function listChatModels() {
   // Gateway 的认证请求头只由服务端发送。
-  const { models } = await gateway.getAvailableModels()
+  const { models } = await gateway.getAvailableModels().catch((error: unknown) => {
+    logFailure('获取模型列表', error)
+    throw new HttpError(502, '获取模型列表失败')
+  })
   return models
     .filter(({ modelType, pricing }) => modelType === 'language' && pricing)
     .map((model) => ({ ...model, reasoningEfforts: getReasoningEfforts(model.id) }))

@@ -1,3 +1,4 @@
+import { request, ApiError } from '@/lib/request'
 import { type ApiResponse } from '@/lib/http'
 import type { KnowledgeCitation } from '@/app/ai/knowledge/types'
 
@@ -10,13 +11,15 @@ type Excerpt = Location & { name: string; text: string; outdated: boolean }
 export async function readExcerpt(
   type: 'citations' | 'candidates',
   messageId: string,
-  ref: string,
-  request = fetch
+  ref: string
 ): Promise<ApiResponse<Excerpt>> {
-  const result = await request(`/api/knowledge/${type}/${encodeURIComponent(messageId)}/${encodeURIComponent(ref)}`, {
-    cache: 'no-store'
-  })
-  if (result.status === 404 || result.status === 410) return { code: result.status, msg: '来源不可用' }
-  if (!result.ok) throw new Error('暂时无法读取原文')
-  return result.json()
+  try {
+    return await request.get<Excerpt>(
+      `/api/knowledge/${type}/${encodeURIComponent(messageId)}/${encodeURIComponent(ref)}`
+    )
+  } catch (error) {
+    if (error instanceof ApiError && (error.code === 404 || error.code === 410))
+      return { code: error.code, msg: '来源不可用' }
+    throw error
+  }
 }
