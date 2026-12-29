@@ -30,7 +30,10 @@ const planFile = z.object({
   size: z.number().int().positive().max(planBytes),
   digest: z.string().regex(/^[a-f0-9]{64}$/)
 })
-const failedPlan = z.strictObject({ digest: z.string(), planFailure: z.enum(['empty', 'characters', 'chunks', 'size']) })
+const failedPlan = z.strictObject({
+  digest: z.string(),
+  planFailure: z.enum(['empty', 'characters', 'chunks', 'size'])
+})
 const ticket = metadata
   .extend({
     preparation,
