@@ -568,3 +568,29 @@ test('指定页保留所需字体、文字和图像，排除文档附件和其�
   assert.match(output, /\/Used /)
   assert.doesNotMatch(output, /\/Unused |PrivateImage|PrivatePage|PrivateAttachment|\/EmbeddedFile|\/Filespec/)
 })
+
+test('自动 PDF 仅送识别的页面返回空串，保留本地正文和空页，合并整份都为空时终止替换', async (t) => {
+  useNodePdf(t)
+  const { env, uploads } = captureCloud([''])
+  const name = '手册.pdf'
+  const original = await run(env, new File([pdfSample(['LocalText', ''])], name), 'auto')
+  assert.deepEqual(await env.preview('A', original.versionId, 2), { name, text: '', pages: 2 })
+  assert.equal(original.totalChunks, 1)
+  assert.equal((await searchImported(env, original.versionId, 'LocalText')).selected[0].page, 1)
+
+  const file = new File([pdfSample([{}, ''])], name)
+  const target = { name, baseId: 'manuals', documentId: original.documentId, requestId: 'empty' }
+  await assert.rejects(
+    importFile({ file, mode: 'auto', target }, () => {}, mockRequests(env)),
+    /没有可建立索引的正文/
+  )
+  assert.equal(uploads.length, 2)
+  assert.equal(env.copies.length, 1)
+  const failed = env.docs.get(original.documentId).pendingVersionId
+  const status = await env.api.status('A', failed)
+  assert.equal(status.status, 'failed')
+  assert.equal(status.canReplace, true)
+  await assert.rejects(env.preview('A', failed), { status: 404 })
+  assert.equal((await searchImported(env, original.versionId, 'LocalText')).selected[0].page, 1)
+  assert.equal(env.calls.length, 1)
+})

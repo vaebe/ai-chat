@@ -29,6 +29,7 @@ const planFile = z.object({
   size: z.number().int().positive().max(planBytes),
   digest: z.string().regex(/^[a-f0-9]{64}$/)
 })
+const emptyPlan = z.strictObject({ digest: z.string(), spans: z.tuple([]), labels: z.tuple([]) })
 const ticket = metadata
   .extend({
     preparation,
@@ -260,6 +261,12 @@ export function createImports({ store, files, embed, cloud, clock = Date.now }: 
     const { v } = reserved
     if (!reserved.claimed) return result(v, true)
     try {
+      if (
+        v.preparation === 'worker-cloud' &&
+        /\.pdf$/i.test(v.name) &&
+        emptyPlan.safeParse(payload).data?.digest === v.digest
+      )
+        throw new HttpError(400, '没有可建立索引的正文')
       // 每次确认都复制到独立路径。先固定这一份字节再校验，迟到的复制不能覆盖已确认的版本。
       const objectKey = originalKey(v.documentId, v.id, v.leaseId)
       await files.copy(temporaryKey(v.id), objectKey)
