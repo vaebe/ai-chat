@@ -2,6 +2,7 @@ import './offline.mjs'
 import { hash } from 'node:crypto'
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
+import { useNodePdf } from './pdfjs-node.mjs'
 import { fixture } from './import-fixtures.mjs'
 import { bookSample, pdfSample, readSample } from './file-samples.mjs'
 
@@ -19,25 +20,25 @@ const pages = [
   { page: 1, text: '中文手册' },
   { page: 2, text: '' }
 ]
-const local = {
-  id: 'browser',
-  async parse() {
-    return { status: 'ready', pages }
-  }
-}
-
-test('默认浏览器不外发，自动模式仅在有空页时转云端，强制云端跳过本地提取', async () => {
-  assert.deepEqual(await preparePdf(file, 'browser', local), { parser: 'browser', pages })
-  assert.deepEqual(await preparePdf(file, 'auto', local), { parser: 'cloud' })
-  assert.equal(
-    (await preparePdf(file, 'auto', { parse: async () => ({ status: 'ready', pages: pages.slice(0, 1) }) })).parser,
-    'browser'
-  )
+test('主动选择云端跳过本地提取', async () => {
   assert.deepEqual(await preparePdf(file, 'cloud', { parse: assert.fail }), { parser: 'cloud' })
-  await assert.rejects(
-    preparePdf(file, 'browser', { parse: async () => ({ status: 'ready', pages: [{ page: 1, text: '' }] }) }),
-    /扫描件/
+})
+
+test('自动 PDF 只把无文字层的扫描页列为待识别，保留前后页和原页数', async (t) => {
+  useNodePdf(t)
+  const bytes = pdfSample(['第一页', '', '第三页'])
+  const result = await preparePdf(new File([bytes], '扫描.pdf'), 'auto')
+  assert.equal(result.pageCount, 3)
+  assert.deepEqual(result.pages, [
+    { page: 1, text: '第一页' },
+    { page: 2, text: '' },
+    { page: 3, text: '第三页' }
+  ])
+  assert.deepEqual(
+    result.needsRecognition.map(({ page }) => page),
+    [2]
   )
+  assert.match(result.needsRecognition[0].reason, /无.*文字|未.*文字/)
 })
 
 test('插件输出拒绝缺页、乱序、伪造位置、无效字符和超限内容', () => {
@@ -323,4 +324,29 @@ test('500 页扫描件等待云端任务，完成后不重发原件，保留空�
   assert.equal((await env.preview('A', id, 250)).text, '')
   assert.equal((await env.preview('A', id, 500)).text, '扫描页500')
   assert.equal(uploads, 1)
+})
+
+test('自动 PDF 单页读取失败时标出原因并继续提取后续页', async (t) => {
+  useNodePdf(t)
+  // 页树正常，第二页引用了缺失的 XObject，PDF.js 会在读取该页内容流时抛错。
+  const bytes = pdfSample(['first', { drawing: '/Missing Do' }, 'third'])
+  const result = await preparePdf(new File([bytes], '内容流异常.pdf'), 'auto')
+  assert.equal(result.pageCount, 3)
+  assert.deepEqual(
+    result.pages.map(({ text }) => text),
+    ['first', '', 'third']
+  )
+  assert.deepEqual(
+    result.needsRecognition.map(({ page }) => page),
+    [2]
+  )
+  assert.match(result.needsRecognition[0].reason, /读取失败/)
+})
+
+test('自动 PDF 只有图形状态更新、没有绘制内容的插页也保留为空白', async (t) => {
+  useNodePdf(t)
+  const bytes = pdfSample(['first', { drawing: 'q 1 0 0 1 30 30 cm Q' }, 'last'])
+  const result = await preparePdf(new File([bytes], '插页.pdf'), 'auto')
+  assert.deepEqual(result.needsRecognition, [])
+  assert.deepEqual(result.pages[1], { page: 2, text: '' })
 })

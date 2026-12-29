@@ -2,6 +2,7 @@ import './offline.mjs'
 import assert from 'node:assert/strict'
 import { hash } from 'node:crypto'
 import { test } from 'node:test'
+import { useNodePdf } from './pdfjs-node.mjs'
 import { fixture } from './import-fixtures.mjs'
 import { docxSample, pdfSample } from './file-samples.mjs'
 
@@ -55,6 +56,59 @@ async function finish(env, id) {
   await assert.rejects(env.api.status('B', id), { status: 404 })
   assert.equal(env.calls.length, Math.ceil(count / 16))
 }
+
+// 用已发布的分片模拟关键词召回，分词、排序和来源页码沿用产品检索流程。
+async function searchImported(env, versionId, query) {
+  const { retrieve } = await import('@/app/ai/knowledge/search/retrieval')
+  const { tokenize } = await import('@/app/ai/knowledge/search/profile')
+  const { documentId, name, totalChunks } = env.versions.get(versionId)
+  assert.equal(env.docs.get(documentId).activeVersionId, versionId)
+  return retrieve(
+    { userId: 'A', baseIds: ['manuals'], requestId: 'query', query },
+    {
+      corpus: async () => ({ status: 'ready', documents: [{ id: documentId, name, versionId, totalChunks }] }),
+      embed: async () => [],
+      candidates: async ({ terms }) =>
+        env.chunks.get(versionId).flatMap((chunk, ordinal) => {
+          const words = tokenize(chunk.text)
+          const keywordScore = terms.filter((term) => words.includes(term)).length
+          if (!keywordScore || !chunk.embedding) return []
+          return [
+            {
+              ...chunk,
+              documentId,
+              name,
+              versionId,
+              chunkId: String(ordinal),
+              vector: chunk.embedding,
+              score: 0,
+              keywordScore,
+              keywordRank: 1
+            }
+          ]
+        })
+    }
+  )
+}
+
+test('自动 PDF 保留短标题、真空白页和单独页码，末页仍有索引，零识别请求', async (t) => {
+  useNodePdf(t)
+  const cloud = llamaParse('offline', assert.fail)
+  const env = fixture({ cloud })
+  const bytes = pdfSample(['前言', '正文内容', {}, '4', '末页关键词'])
+  const { versionId: id } = await run(env, new File([bytes], '手册.pdf'), 'auto')
+  const full = await env.preview('A', id)
+  assert.equal(full.pages, 5)
+  assert.equal(full.text, '前言\n正文内容\n\n4\n末页关键词')
+  assert.equal((await env.preview('A', id, 3)).text, '')
+  assert.deepEqual(
+    env.chunks.get(id).map((chunk) => chunk.page),
+    [1, 2, 4, 5]
+  )
+  const result = await searchImported(env, id, '末页关键词')
+  assert.equal(result.selected[0].page, 5)
+  assert.equal(result.selected[0].text, '末页关键词')
+})
 
 test('TXT、Markdown 和 DOCX 在浏览器切段，统一分批向量化并可预览', async () => {
   const text = '字'.repeat(2_000_000)
@@ -310,4 +364,68 @@ test('中途退出后不推进下一批，重新导入同一文件从第零段�
   assert.notEqual(result.versionId, interrupted)
   assert.equal(doc().activeVersionId, result.versionId)
   await assert.rejects(env.api.processVersion('A', interrupted, 16), { status: 404 })
+})
+
+test('自动 PDF 全为空白插页时明确提示无可索引内容，不上传也不请求识别', async (t) => {
+  useNodePdf(t)
+  const request = t.mock.fn(assert.fail)
+  const env = fixture({ cloud: llamaParse('offline', request) })
+  const file = new File([pdfSample([{}, {}])], '白纸.pdf')
+  await assert.rejects(run(env, file, 'auto'), /没有可建立索引的正文/)
+  assert.equal(request.mock.callCount(), 0)
+  assert.equal(env.objects.size, 0)
+})
+
+test('全扫描 PDF 先保留所有待识别页，自动导入只提交一次原件并取得逐页结果', async (t) => {
+  useNodePdf(t)
+  const bytes = pdfSample(['', '', ''])
+  const requests = []
+  const cloud = llamaParse('offline', async (url, init) => {
+    requests.push(init.method)
+    if (init.method === 'POST' && url.endsWith('/parse/upload')) {
+      assert.deepEqual(new Uint8Array(await init.body.get('file').arrayBuffer()), bytes)
+      return Response.json({ id: 'scan' })
+    }
+    assert.equal(url, 'https://api.cloud.llamaindex.ai/api/v2/parse/scan?expand=markdown')
+    return Response.json({
+      job: { id: 'scan', status: 'COMPLETED' },
+      markdown: {
+        pages: [1, 2, 3].map((page_number) => ({ page_number, markdown: '正文' + page_number, success: true }))
+      }
+    })
+  })
+  const env = fixture({ cloud })
+  const { versionId: id } = await run(env, new File([bytes], '扫描.pdf'), 'auto')
+  assert.deepEqual(requests, ['POST', 'GET'])
+  assert.equal((await env.preview('A', id)).text, '正文1\n正文2\n正文3')
+})
+
+test('自动 PDF 无法打开、受密码保护、页树损坏或超限时停止，不回退整份识别', async (t) => {
+  useNodePdf(t)
+  const request = t.mock.fn(assert.fail)
+  const env = fixture({ cloud: llamaParse('offline', request) })
+  const raw = new TextDecoder().decode(pdfSample(['first', 'second', 'third']))
+  const key = '0'.repeat(64)
+  const protectedPdf = raw.replace(
+    '/Root 1 0 R',
+    `/Root 1 0 R /Encrypt << /Filter /Standard /V 1 /R 2 /P -4 /O <${key}> /U <${key}> >>`
+  )
+  for (const [bytes, reason] of [
+    ['%PDF-1.7\nbroken', /损坏/],
+    [protectedPdf, /密码保护/],
+    [raw.replace('4 0 R 6 0 R 8 0 R', '4 0 R 0 0 R 8 0 R'), /页序/],
+    [pdfSample(Array(2001).fill({})), /页数过多/]
+  ]) {
+    await assert.rejects(run(env, new File([bytes], '异常.pdf'), 'auto'), reason)
+  }
+  assert.equal(request.mock.callCount(), 0)
+  assert.equal(env.objects.size, 0)
+})
+
+test('自动 PDF 遇到尚不能识别的部分页面，提示原页码和原因，避免静默漏页', async (t) => {
+  useNodePdf(t)
+  const env = fixture()
+  const file = new File([pdfSample(['first', '', {}, 'last'])], '混合.pdf')
+  await assert.rejects(run(env, file, 'auto'), /第 2 页.*未提取到文字/)
+  assert.equal(env.calls.length, 0)
 })

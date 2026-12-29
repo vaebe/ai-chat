@@ -16,7 +16,7 @@ export interface CloudPdfParser extends PdfParser {
 export const maxPages = 2000
 
 // 页码从 1 开始，空页也占一个位置。不能让缺页、乱序或截断的结果进入索引。
-export function pdfPages(input: unknown, expected?: number): PdfPage[] {
+export function pdfPageSequence(input: unknown, expected?: number): PdfPage[] {
   if (!Array.isArray(input) || !input.length || (expected !== undefined && input.length !== expected))
     throw new HttpError(400, 'PDF 解析结果缺页，请重新导入')
   if (input.length > maxPages) throw new HttpError(413, 'PDF 页数过多，请拆分文档')
@@ -32,6 +32,11 @@ export function pdfPages(input: unknown, expected?: number): PdfPage[] {
     length = countDocumentChars(item.text, length)
     return { page: index + 1, text: item.text as string }
   })
+  return pages
+}
+
+export function pdfPages(input: unknown, expected?: number): PdfPage[] {
+  const pages = pdfPageSequence(input, expected)
   if (!pages.some(({ text }) => text.trim()))
     throw new HttpError(400, 'PDF 没有可提取的文字，扫描件请选择云端识别，或先用 OCR 添加文字层')
   return pages

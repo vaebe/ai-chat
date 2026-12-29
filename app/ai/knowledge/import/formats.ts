@@ -40,7 +40,13 @@ const pdf: DocumentPlugin = {
   async read(file, mode) {
     const { preparePdf } = await import('./browser-pdf.ts')
     const result = await preparePdf(file, mode)
-    return result.parser === 'browser' ? result.pages : null
+    if (result.parser === 'cloud') return null
+    if (mode === 'auto' && result.needsRecognition.length) {
+      if (result.needsRecognition.length === result.pageCount) return null
+      const details = result.needsRecognition.map(({ page, reason }) => `第 ${page} 页（${reason}）`)
+      throw new HttpError(400, 'PDF 需要按页识别，已停止导入。' + details.join('、'))
+    }
+    return result.pages
   }
 }
 

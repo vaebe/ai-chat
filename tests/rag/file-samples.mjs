@@ -1,6 +1,4 @@
 import './offline.mjs'
-import { createRequire } from 'node:module'
-import { dirname } from 'node:path'
 
 const { readPages } = await import('@/app/ai/knowledge/import/browser-pdf')
 const { pdfPages, textOptions } = await import('@/app/ai/knowledge/import/pdf')
@@ -11,23 +9,29 @@ export async function readSample(name, bytes) {
   validateUpload(name, bytes.byteLength)
   const plugin = pluginFor(name)
   if (plugin.output !== 'pages') return plugin.read(new File([bytes], name), 'browser')
-  const { getDocument, VerbosityLevel } = await import('pdfjs-dist/legacy/build/pdf.mjs')
-  const assets = dirname(createRequire(import.meta.url).resolve('pdfjs-dist/package.json'))
+  const { getDocument, OPS, VerbosityLevel } = await import('./pdfjs-node.mjs')
   const task = getDocument({
     ...textOptions,
     data: new Uint8Array(bytes),
-    cMapUrl: assets + '/cmaps/',
-    standardFontDataUrl: assets + '/standard_fonts/',
-    useWorkerFetch: false,
     verbosity: VerbosityLevel.ERRORS
   })
-  return pdfPages(await readPages(task))
+  return pdfPages((await readPages(task, OPS)).pages)
 }
 import { strToU8, zipSync } from 'fflate'
 
+// 四行点阵字母 PDF，只有黑白像素，没有可提取的文字层。
+export const scanDrawing =
+  'q 144 0 0 252 40 460 cm BI /W 16 /H 28 /CS /G /BPC 1 /D [1 0] /F /AHx ID\n' +
+  'e73c94a0e4b884a0872000000000'.repeat(4) +
+  '>\nEI Q\n'
+
 // 在内存中生成包含真实页树、内容流、交叉引用表的 PDF。
 export function pdfSample(pages = ['First page', 'Second page'], image = '') {
-  const chinese = pages.some((text) => /\p{Script=Han}/u.test(text))
+  // 字符串沿用旧样本约定，空串表示扫描页。对象可独立指定文字和绘制内容，{} 是真空白页。
+  const sheets = pages.map((page) =>
+    typeof page === 'string' ? { text: page, drawing: page ? image : image + scanDrawing } : page
+  )
+  const chinese = sheets.some(({ text }) => /\p{Script=Han}/u.test(text))
   const objects = [
     '<< /Type /Catalog /Pages 2 0 R >>',
     `<< /Type /Pages /Kids [${pages.map((_, i) => 4 + 2 * i + ' 0 R').join(' ')}] /Count ${pages.length} >>`,
@@ -37,12 +41,11 @@ export function pdfSample(pages = ['First page', 'Second page'], image = '') {
        /CIDSystemInfo << /Registry (Adobe) /Ordering (GB1) /Supplement 4 >> >>] >>`
       : '<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>'
   ]
-  for (const text of pages) {
+  for (const { text = '', drawing = '' } of sheets) {
     const lines = text
       .split('\n')
       .map((line) => (chinese ? '<' + Buffer.from(line, 'utf16le').swap16().toString('hex') + '>' : '(' + line + ')'))
-    const content =
-      image + (text ? 'BT /F1 11 Tf 14 TL 40 750 Td ' + lines.join(' Tj T* ') + ' Tj ET' : '0 0 100 100 re f')
+    const content = drawing + '\n' + (text ? 'BT /F1 11 Tf 14 TL 40 750 Td ' + lines.join(' Tj T* ') + ' Tj ET' : '')
     objects.push(
       `<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Resources << /Font << /F1 3 0 R >> >> /Contents ${objects.length + 2} 0 R >>`,
       `<< /Length ${content.length} >>\nstream\n${content}\nendstream`
