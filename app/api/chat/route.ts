@@ -1,5 +1,11 @@
 import { auth } from '@clerk/nextjs/server'
-import { consumeStream, createUIMessageStream, createUIMessageStreamResponse, type UIMessage } from 'ai'
+import {
+  consumeStream,
+  createUIMessageStream,
+  createUIMessageStreamResponse,
+  type UIMessage,
+  type UIMessageStreamWriterWithOutcome
+} from 'ai'
 import { ZodError } from 'zod'
 import { HttpError } from '@/lib/http'
 import { readConversation } from '@/app/ai/server/conversations'
@@ -18,12 +24,15 @@ async function loadChatHistory(userId: string, id: string) {
     if (error instanceof HttpError) throw error
     throw new HttpError(503, '加载聊天历史失败')
   })
-  const history = conversation.messages.map((item) => ({
+  type HistoryPart = UIMessage['parts'][number]
+  const history = conversation.messages.map<UIMessage>((item) => ({
     id: item.id,
-    role: item.role,
+    role: item.role as UIMessage['role'],
     metadata: JSON.parse(item.metadata ?? '{}'),
-    parts: (JSON.parse(item.parts) as UIMessage['parts']).filter((part) => part.type !== 'data-thinking-summary')
-  })) as UIMessage[]
+    parts: (JSON.parse(item.parts) as HistoryPart[]).filter(
+      (part: HistoryPart) => part.type !== 'data-thinking-summary'
+    )
+  }))
   return { history, scope }
 }
 
@@ -91,7 +100,7 @@ export async function POST(request: Request) {
     }
 
     const stream = createUIMessageStream({
-      async execute({ writer }) {
+      async execute({ writer }: { writer: UIMessageStreamWriterWithOutcome }) {
         const monitor = watchTurn(turn)
         try {
           const chat = { writer, input, turn, history, budget, signal: monitor.signal }

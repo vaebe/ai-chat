@@ -91,7 +91,7 @@ export function ConversationOperations({ className, conversation }: Conversation
       </DropdownMenu>
 
       <Dialog open={editing} onOpenChange={setEditing}>
-        <DialogContent className="max-w-[25rem]" initialFocus={inputRef} finalFocus={triggerRef}>
+        <DialogContent className="max-w-100" initialFocus={inputRef} finalFocus={triggerRef}>
           <DialogHeader>
             <DialogTitle>编辑对话名称</DialogTitle>
           </DialogHeader>

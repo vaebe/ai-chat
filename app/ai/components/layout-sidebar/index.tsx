@@ -53,7 +53,7 @@ function LayoutSidebar({ pending = false }: { pending?: boolean }) {
           title={compact ? '我的知识库' : undefined}
           className={navItem}
         >
-          <BookOpenText className="size-[1.125rem]" />
+          <BookOpenText className="size-4.5" />
           {!compact && '我的知识库'}
         </Link>
         <Link
@@ -63,7 +63,7 @@ function LayoutSidebar({ pending = false }: { pending?: boolean }) {
           title={compact ? '个人配置' : undefined}
           className={navItem}
         >
-          <Settings2 className="size-[1.125rem]" />
+          <Settings2 className="size-4.5" />
           {!compact && '个人配置'}
         </Link>
       </nav>

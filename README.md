@@ -26,18 +26,15 @@ ai-chat 是一款面向桌面浏览器的 AI 聊天应用。你可以在对话�
 
 导入时可以拖动浮窗，或将它收成胶囊，点击再展开。保持标签页打开，就可以继续聊天。本次云端解析使用了 **3 点站点额度**，浮窗按文件显示服务返回的实际用量。
 
-<details>
-<summary>查看 PDF 解析选项和 LlamaParse 配置</summary>
+#### PDF 解析选项和 LlamaParse 配置
 
 「自动」逐页检查，浏览器能读全时无需云端解析。整份扫描件可能需要识别全部页面。「云端」直接提交整份原件。无论选择哪种方式，原件都会上传至知识库私有存储，正文会分批发送给在线向量模型建立索引。详见 [PDF 导入说明](docs/features/rag-memory/pdf.md)。
 
-<img src="public/img/guide/pdf-import.png" alt="导入 PDF 时选择自动或云端，并确认使用的额度来源" width="510">
+![导入 PDF 时选择自动或云端，并确认使用的额度来源](public/img/guide/pdf-import.png)
 
 云端解析默认使用站点额度。也可以从侧栏进入「个人配置」，填入自己的 LlamaCloud 项目 Key，点击「测试并保存」。连接测试只读取项目信息，不提交文档。启用个人 Key 后可查看项目共享额度，额度不足时不会自动切回站点。
 
-<img src="public/img/guide/llamaparse.png" alt="LlamaParse 个人配置中的站点默认、个人 Key 和测试并保存入口" width="735">
-
-</details>
+![LlamaParse 个人配置中的站点默认、个人 Key 和测试并保存入口](public/img/guide/llamaparse.png)
 
 ### 知识库问答 · 点击引用核对原文
 
@@ -51,7 +48,7 @@ ai-chat 是一款面向桌面浏览器的 AI 聊天应用。你可以在对话�
 
 点击 **〔1〕** 就能核对这个容易混淆的细节。手册写明下午场 **14:20 开始**，凭报名码在二楼青禾厅门口签到，但没有写下午场几点开放签到。「提前十五分钟」只出现在上午场的说明里。
 
-<img src="public/img/guide/citation.png" alt="第 2 页下午场原文，显示活动时间和青禾厅门口的签到要求" width="576">
+![第 2 页下午场原文，显示活动时间和青禾厅门口的签到要求](public/img/guide/citation.png)
 
 ### 联网工具
 

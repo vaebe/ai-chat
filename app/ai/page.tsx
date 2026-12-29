@@ -69,7 +69,7 @@ function NewConversation({ initialScope, draftId }: { initialScope: KnowledgeSco
       disabled={creating}
       onChangeScope={changeScope}
       onSubmit={handleSubmit}
-      className="mx-auto w-[88%] max-w-[46rem]"
+      className="mx-auto w-[88%] max-w-184"
     />
   )
 }

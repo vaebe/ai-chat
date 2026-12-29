@@ -251,7 +251,7 @@ export const MessageResponse = memo(
       className={cn(
         'w-full min-w-0 space-y-2.5 [&>*:first-child]:mt-0 [&>*:last-child]:mb-0',
         '[&_blockquote]:border-s [&_blockquote]:border-gold [&_blockquote]:font-serif [&_blockquote]:text-base [&_blockquote]:font-medium [&_blockquote]:text-secondary-foreground [&_blockquote]:not-italic',
-        '[&_[data-streamdown=link]]:text-gold [&_[data-streamdown=link]]:underline-offset-4',
+        '**:data-[streamdown=link]:text-gold **:data-[streamdown=link]:underline-offset-4',
         className
       )}
       {...props}
