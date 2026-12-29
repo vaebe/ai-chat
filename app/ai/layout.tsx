@@ -59,7 +59,7 @@ export default function AiLayout({ children }: { children: React.ReactNode }) {
     if (!pending && userId) return stopImports
   }, [pending, userId])
 
-  if (pending && !inLibrary) return <Loading text="加载中…" />
+  if (pending && !inLibrary) return <Loading text="加载中…" className="h-screen" />
   return (
     <div className="flex h-screen overflow-hidden">
       <LayoutSidebar pending={pending} />
