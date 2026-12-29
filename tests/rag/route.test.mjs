@@ -5,7 +5,8 @@ import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { readUIMessageStream } from 'ai'
 import { createGateway } from '@ai-sdk/gateway'
-import { readSample, pdfSample } from './file-samples.mjs'
+import { readSample, pdfSample, scanDrawing } from './file-samples.mjs'
+import { getDocument, useNodePdf } from './pdfjs-node.mjs'
 import { state, uploads } from './route-services.mjs'
 
 const { getChatAttachments } = await import('@/lib/object-storage')
@@ -45,6 +46,7 @@ const { chatObjectKey, modelMessage } = await import('@/app/ai/server/attachment
 const { POST } = await import('@/app/api/chat/route')
 const { POST: authorizeChat, GET: previewChat } = await import('@/app/api/chat/attachments/route')
 const { POST: authorize } = await import('@/app/api/knowledge/uploads/route')
+const { POST: recognize } = await import('@/app/api/knowledge/uploads/[id]/recognize/route')
 const { POST: complete } = await import('@/app/api/knowledge/uploads/[id]/complete/route')
 const { POST: processBatch } = await import('@/app/api/knowledge/versions/[id]/process/route')
 const { imports } = await import('@/app/ai/knowledge/import/server/imports')
@@ -234,6 +236,153 @@ test('回答网关明确拒绝建流才释放额度，未知错误保留预占',
     assert.doesNotMatch(response, /internal test error/)
     assert.equal(state.actual.released, status === 429)
     assert.equal(state.saved.length, saves)
+  }
+})
+
+function applyForUpload(body) {
+  return authorize(new Request('https://app.invalid/api/knowledge/uploads', { method: 'POST', body }))
+}
+
+test('上传申请按字节限制为 16 KiB，超过一个字节就拒绝，后续接口仍保留原限制', async () => {
+  state.user = 'A'
+  const data = JSON.stringify({
+    name: '测试.pdf',
+    requestId: 'large-selection',
+    baseId: 'manuals',
+    digest: 'a'.repeat(64),
+    size: 1000,
+    preparation: 'worker-cloud',
+    pdfSelection: { pageCount: 2000, pages: Array.from({ length: 1999 }, (_, i) => i + 2) }
+  })
+  const body = data + ' '.repeat(16 * 1024 - Buffer.byteLength(data))
+  assert.equal((await applyForUpload(body)).status, 200)
+  assert.equal((await applyForUpload(body + ' ')).status, 413)
+  const req = new Request('https://app.invalid/api/knowledge/versions/task/process', {
+    method: 'POST',
+    body: JSON.stringify({ offset: 0 }).padEnd(1025)
+  })
+  assert.equal((await processBatch(req, { params: Promise.resolve({ id: 'task' }) })).status, 413)
+})
+
+test('上传申请拒绝非法选页和无关内容，原件页数不符时停止在外发前', async (t) => {
+  state.user = 'A'
+  state.onCloudRequest = t.mock.fn(assert.fail)
+  t.after(() => delete state.onCloudRequest)
+  const original = pdfSample(['one', 'two', 'three'])
+  const input = {
+    name: '三页.pdf',
+    requestId: 'invalid-selection',
+    baseId: 'manuals',
+    digest: hash('sha256', original),
+    size: original.length,
+    preparation: 'worker-cloud',
+    pdfSelection: { pageCount: 3, pages: [2] }
+  }
+  const apply = (change) => applyForUpload(JSON.stringify({ ...input, ...change }))
+  for (const pages of [[], [1, 2, 3], [2, 2], [3, 2], [1.5], [0], [4], ['2']]) {
+    assert.equal((await apply({ pdfSelection: { pageCount: 3, pages } })).status, 400)
+  }
+  for (const change of [
+    { preparation: 'worker' },
+    { name: '表单.docx' },
+    { text: '正文' },
+    { pdfSelection: { ...input.pdfSelection, reasons: ['扫描件'] } },
+    { pdfSelection: { ...input.pdfSelection, pageCount: 2001 } },
+    { pdfSelection: { pages: [2] } }
+  ]) {
+    assert.equal((await apply(change)).status, 400)
+  }
+  const response = await apply({ pdfSelection: { pageCount: 4, pages: [2] } })
+  assert.equal(response.status, 200)
+  const { data: ticket } = await response.json()
+  uploads.objects.set(new URL(ticket.url).pathname.slice(1), original)
+  const result = await recognize(new Request('https://app.invalid'), {
+    params: Promise.resolve({ id: ticket.versionId })
+  })
+  assert.equal(result.status, 400)
+  assert.match((await result.json()).msg, /页数/)
+  assert.equal(state.onCloudRequest.mock.callCount(), 0)
+})
+
+// 扫描页没有文字层。在页面底部 50 × 40 格中涂黑一格，缩小后可从像素位置读回原页码。
+function markedScan(n) {
+  const x = ((n - 1) % 50) * 8
+  const y = (39 - Math.floor((n - 1) / 50)) * 8
+  return { drawing: scanDrawing + `${x} ${y} 8 8 re f` }
+}
+
+async function scanNumbers(file) {
+  const task = getDocument({ data: new Uint8Array(await file.arrayBuffer()) })
+  try {
+    const pdf = await task.promise
+    const numbers = []
+    const { context } = pdf.canvasFactory.create(77, 99)
+    for (let i = 1; i <= pdf.numPages; i++) {
+      const page = await pdf.getPage(i)
+      const viewport = page.getViewport({ scale: 1 / 8 })
+      await page.render({ canvasContext: context, viewport }).promise
+      const pixels = context.getImageData(0, 59, 50, 40).data
+      numbers.push(pixels.findIndex((value) => value < 128) / 4 + 1)
+      page.cleanup()
+    }
+    return numbers
+  } finally {
+    await task.destroy()
+  }
+}
+
+test('自动导入 2,000 页 PDF，通过上传路由分别只发奇数页和第 2 至 2,000 页，合并后按原页预览', async (t) => {
+  useNodePdf(t)
+  state.user = 'A'
+  t.after(() => delete state.onCloudRequest)
+  const numbers = Array.from({ length: 2000 }, (_, i) => i + 1)
+  for (const selected of [numbers.filter((n) => n % 2), numbers.slice(1)]) {
+    const scans = new Set(selected)
+    const original = pdfSample(numbers.map((n) => (scans.has(n) ? markedScan(n) : 'local' + n)))
+    const file = new File([original], '手册.pdf')
+    const target = { name: file.name, baseId: 'manuals', requestId: 'scans-' + selected.length }
+    const sent = []
+    state.onCloudRequest = async (url, init) => {
+      if (init.method === 'POST' && url.endsWith('/parse/upload')) {
+        sent.push(await scanNumbers(init.body.get('file')))
+        return Response.json({ id: 'scan' })
+      }
+      assert.equal(init.method, 'GET')
+      assert.equal(url, 'https://api.cloud.llamaindex.ai/api/v2/parse/scan?expand=markdown')
+      const pages = selected.map((n, i) => ({ page_number: i + 1, success: true, markdown: 'cloud' + n }))
+      return Response.json({ job: { id: 'scan', status: 'COMPLETED' }, markdown: { pages } })
+    }
+    const request = async (url, init) => {
+      if (init.method === 'PUT') {
+        assert.equal(new URL(url).origin, 'https://offline.invalid')
+        uploads.objects.set(new URL(url).pathname.slice(1), new Uint8Array(await init.body.arrayBuffer()))
+        return new Response()
+      }
+      if (url === '/api/knowledge/uploads') {
+        assert.deepEqual(JSON.parse(init.body), {
+          ...target,
+          size: file.size,
+          digest: hash('sha256', original),
+          preparation: 'worker-cloud',
+          pdfSelection: { pageCount: 2000, pages: selected }
+        })
+        return applyForUpload(init.body)
+      }
+      const req = new Request(new URL(url, 'https://app.invalid'), init)
+      const [, id, action] = url.match(
+        /^\/api\/knowledge\/(?:uploads|versions)\/([^/]+)\/(recognize|complete|process)$/
+      )
+      const route = { recognize, complete, process: processBatch }[action]
+      return route(req, { params: Promise.resolve({ id }) })
+    }
+    const result = await importFile({ file, target, mode: 'auto' }, () => {}, request)
+    assert.equal(result.status, 'ready')
+    assert.deepEqual(sent, [selected])
+    const expected = numbers.map((n) => (scans.has(n) ? 'cloud' : 'local') + n)
+    const full = await uploads.preview('A', result.versionId)
+    assert.equal(full.pages, 2000)
+    assert.deepEqual(full.text.split('\n'), expected)
+    assert.equal((await uploads.preview('A', result.versionId, 2000)).text, expected.at(-1))
   }
 })
 
