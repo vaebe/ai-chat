@@ -1,7 +1,7 @@
 import { getFileHash, uploadFile } from '@/lib/browser-upload'
 import { pdfCloudDisabled, pluginFor, validateUpload, type ParseMode } from './formats.ts'
 import { makePlan, type Section } from './split.ts'
-import { pdfPageSequence, type PdfInspection, type PdfPage } from './pdf.ts'
+import { pdfPageSequence, type CloudSource, type PdfInspection, type PdfPage } from './pdf.ts'
 import { browserResultBytes, planBytes, PlanError } from './limits.ts'
 import type { ImportResult, UploadTicket, PageCounts } from '../types.ts'
 import { indexBatches, type BatchProgress, type Checkpoint } from './index-batches.ts'
@@ -11,10 +11,13 @@ export type ImportInput = {
   file: File
   target: { requestId: string; name: string; baseId: string; documentId?: string }
   mode: ParseMode
+  cloudSource: CloudSource | null
 }
+type CloudUsage = { source: CloudSource; credits: number | null }
 export type ImportUpdate = {
   stage: 'read' | 'prepare' | 'upload' | 'cloud' | 'split' | 'submit' | 'index'
   pages?: PageCounts
+  usage?: CloudUsage
   progress?: BatchProgress
 }
 export type ImportEvent = ImportUpdate | { result: ImportResult } | { error: string }
@@ -30,11 +33,15 @@ async function postKnowledge<T>(url: string, init: RequestInit, request: typeof 
   return resultOf<T>(payload)
 }
 
-type CloudResponse = { status: 'pending'; pageCount?: number } | { status: 'ready'; pages: PdfPage[] }
+type CloudResponse =
+  { status: 'pending'; pageCount?: number } | { status: 'ready'; pages: PdfPage[]; usage: CloudUsage }
 async function recognize(url: string, request: typeof fetch, notify: Notify, expected?: number) {
   for (;;) {
     const result = await postKnowledge<CloudResponse>(url + '/recognize', {}, request)
-    if (result.status === 'ready') return pdfPageSequence(result.pages, expected)
+    if (result.status === 'ready') {
+      notify({ stage: 'cloud', usage: result.usage })
+      return pdfPageSequence(result.pages, expected)
+    }
     if (result.pageCount && !expected) {
       expected = result.pageCount
       notify({ stage: 'cloud', pages: { total: expected, cloud: expected } })
@@ -93,6 +100,7 @@ export async function importFile(input: WorkerInput, notify: Notify, request = f
     size: file.size,
     digest,
     preparation: local ? 'worker' : 'worker-cloud',
+    cloudSource: local ? undefined : input.cloudSource,
     pdfSelection
   }).catch((error) => {
     if (!inspection || !(error instanceof HttpError) || error.status !== pdfCloudDisabled) throw error

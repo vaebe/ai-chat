@@ -74,6 +74,7 @@ async function save(q: Query, v: Version) {
   const changed = await q(
     `UPDATE document_version SET status=$3,uploaded=$4,"totalChunks"=$5,"completedChunks"=$6,
     "leaseId"=$7,"leaseUntil"=$8,"errorCode"=$9,
+    "cloudKeyHash"=CASE WHEN $4 THEN NULL ELSE "cloudKeyHash" END,
     "uploadUntil"=$10,"objectKey"=$11,"purgeAt"=CASE
       WHEN NOT $4 THEN "purgeAt"
       WHEN $3 <> 'ready' THEN now()+interval '24 hours'
@@ -172,8 +173,8 @@ function importTx(userId: string, q: Query): ImportTx {
         )
       await q(
         `INSERT INTO document_version (id,"userId","documentId",version,name,"requestId","objectKey",digest,
-        size,"indexProfile",status,preparation,"pdfSelection","purgeAt")
-        VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,'uploading',$11,$12,now()+interval '24 hours')`,
+        size,"indexProfile",status,preparation,"pdfSelection","cloudSource","cloudKeyHash","purgeAt")
+        VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,'uploading',$11,$12,$13,$14,now()+interval '24 hours')`,
         [
           v.id,
           userId,
@@ -186,7 +187,9 @@ function importTx(userId: string, q: Query): ImportTx {
           v.size,
           v.indexProfile,
           v.preparation,
-          v.pdfSelection
+          v.pdfSelection,
+          v.cloudSource,
+          v.cloudKeyHash
         ]
       )
       // 签发直传地址之前即让原来的删库确认失效，签发失败也不能漏掉本次替换。
@@ -273,18 +276,22 @@ function pdfStore(q: Query) {
     async pending(id: string, jobId: string) {
       await q('UPDATE document_pdf SET "jobId"=$2 WHERE "versionId"=$1', [id, jobId])
     },
-    async stage(id: string, texts: string[]) {
-      await q('UPDATE document_pdf SET recognized=$2,"jobId"=NULL WHERE "versionId"=$1', [id, texts])
+    async stage(id: string, texts: string[], credits: number | null) {
+      await q('UPDATE document_pdf SET recognized=$2,credits=$3,"jobId"=NULL WHERE "versionId"=$1', [
+        id,
+        texts,
+        credits
+      ])
     },
     async clearRecognition(id: string) {
-      await q('UPDATE document_pdf SET recognized=NULL,"jobId"=NULL WHERE "versionId"=$1', [id])
+      await q('UPDATE document_pdf SET recognized=NULL,credits=NULL,"jobId"=NULL WHERE "versionId"=$1', [id])
     },
     async recognized(id: string) {
-      const [row] = await q<{ recognized: string[] | null }>(
-        'SELECT recognized FROM document_pdf WHERE "versionId"=$1',
+      const [row] = await q<{ recognized: string[]; credits: number | null }>(
+        'SELECT recognized,credits FROM document_pdf WHERE "versionId"=$1 AND recognized IS NOT NULL',
         [id]
       )
-      return row?.recognized
+      return row
     },
     async save(id: string, pages: { text: string }[], text: string) {
       // PostgreSQL substring 按 Unicode 字符从 1 开始。每页之间有一个换行，末尾加哨兵。
@@ -293,7 +300,7 @@ function pdfStore(q: Query) {
       await q(
         `INSERT INTO document_pdf ("versionId","pageCount",body,"pageStarts") VALUES ($1,$2,$3,$4)
         ON CONFLICT ("versionId") DO UPDATE SET "pageCount"=excluded."pageCount",body=excluded.body,
-        "pageStarts"=excluded."pageStarts","jobId"=NULL,recognized=NULL`,
+        "pageStarts"=excluded."pageStarts","jobId"=NULL,recognized=NULL,credits=NULL`,
         [id, pages.length, text, starts]
       )
     },

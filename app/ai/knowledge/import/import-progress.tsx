@@ -20,6 +20,7 @@ import { Button } from '@/components/ui/button'
 import { Separator } from '@/components/ui/separator'
 import { dismissImport, resumeImport, useImportTasks, type ImportTask } from './import-session'
 import { useFloatingPosition } from './floating-position'
+import { cloudSourceLabels } from './pdf'
 
 const stages = {
   read: '浏览器解析中',
@@ -87,6 +88,12 @@ function FileSummary({ task, compact }: { task: ImportTask; compact?: boolean })
             </span>
           )}
         </span>
+        {task.usage && (
+          <span className="text-[13px] text-muted-foreground tabular-nums">
+            本次云端消耗 · {cloudSourceLabels[task.usage.source]}{' '}
+            {task.usage.credits === null ? '暂不可查' : task.usage.credits + ' 点'}
+          </span>
+        )}
       </span>
     </>
   )

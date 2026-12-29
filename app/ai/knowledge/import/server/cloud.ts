@@ -1,15 +1,29 @@
 import 'server-only'
+import { hash } from 'node:crypto'
 import { z } from 'zod'
+import { getLlamaSettings, getPersonalKey } from '@/app/ai/config/server/llamaparse'
 import { pluginFor } from '@/app/ai/knowledge/import/formats'
 import { HttpError } from '@/lib/http'
 import type { ImportStore } from '@/app/ai/knowledge/server/documents'
 import type { Version } from '@/app/ai/knowledge/server/versions'
-import { maxPages, pdfPages, pdfPageSequence, textOptions, type CloudPdfParser } from '@/app/ai/knowledge/import/pdf'
+import {
+  cloudSourceLabels,
+  maxPages,
+  pdfPages,
+  pdfPageSequence,
+  textOptions,
+  type CloudPdfParser,
+  type CloudSource
+} from '@/app/ai/knowledge/import/pdf'
 import { pdfBytes } from '@/app/ai/knowledge/import/limits'
 
 const submitted = z.object({ id: z.string().regex(/^[\w-]{1,128}$/) })
 const result = z.object({
-  job: submitted.extend({ status: z.enum(['PENDING', 'RUNNING', 'COMPLETED', 'FAILED', 'CANCELLED']) }),
+  job: submitted.extend({
+    status: z.enum(['PENDING', 'RUNNING', 'COMPLETED', 'FAILED', 'CANCELLED']),
+    // 费用缺失或异常时仍然使用已解析好的正文。
+    usage: z.object({ credits: z.number().nonnegative() }).nullish().catch(null)
+  }),
   markdown: z
     .object({
       pages: z.array(
@@ -23,19 +37,27 @@ const result = z.object({
     .nullish()
 })
 
-export function llamaParse(key: string, request = fetch): CloudPdfParser {
+export function llamaParse(key: string, request = fetch, source: CloudSource = 'site'): CloudPdfParser {
   const endpoint = 'https://api.cloud.llamaindex.ai/api/v2/parse'
   async function call(path: string, body?: FormData) {
-    const response = await request(endpoint + path, {
-      method: body ? 'POST' : 'GET',
-      headers: { Authorization: 'Bearer ' + key },
-      body,
-      signal: AbortSignal.timeout(body ? 90_000 : 30_000),
-      redirect: 'error',
-      cache: 'no-store'
-    })
+    const signal = AbortSignal.timeout(body ? 90_000 : 30_000)
+    let response
+    try {
+      response = await request(endpoint + path, {
+        method: body ? 'POST' : 'GET',
+        headers: { Authorization: 'Bearer ' + key },
+        body,
+        signal,
+        redirect: 'error',
+        cache: 'no-store'
+      })
+    } catch (error) {
+      if (signal.aborted || (error instanceof Error && error.name === 'TimeoutError'))
+        throw new HttpError(504, '云端解析请求超时')
+      throw new HttpError(503, '云端解析网络异常')
+    }
     if (!response.ok) {
-      if (response.status === 402) throw new HttpError(402, 'LlamaParse 额度不足，请检查账户余额或存储配额')
+      if (response.status === 402) throw new HttpError(402, cloudSourceLabels[source] + '解析额度不足')
       if (response.status === 401 || response.status === 403)
         throw new HttpError(400, 'LlamaParse 鉴权失败，请检查 API 密钥和项目权限')
       if (response.status === 429) throw new HttpError(429, '云端解析限流，请稍后重试')
@@ -48,6 +70,8 @@ export function llamaParse(key: string, request = fetch): CloudPdfParser {
   return {
     id: 'llamaparse',
     label: 'LlamaParse',
+    source,
+    keyHash: hash('sha256', key),
     async parse(input) {
       if ('bytes' in input) {
         const body = new FormData()
@@ -66,22 +90,29 @@ export function llamaParse(key: string, request = fetch): CloudPdfParser {
         const job = submitted.parse(await call('/upload', body))
         return { status: 'pending', jobId: job.id }
       }
-      const data = result.safeParse(await call('/' + encodeURIComponent(input.jobId) + '?expand=markdown'))
+      const data = result.safeParse(await call('/' + encodeURIComponent(input.jobId) + '?expand=markdown,usage'))
       if (!data.success || data.data.job.id !== input.jobId) throw new HttpError(503, '云端解析结果异常')
       const { job, markdown } = data.data
       if (job.status === 'PENDING' || job.status === 'RUNNING') return { status: 'pending', jobId: job.id }
       if (job.status !== 'COMPLETED' || !markdown || markdown.pages.some((page) => !page.success))
         throw new HttpError(400, '云端未能完整解析 PDF，请检查文件后重新导入')
       const pages = markdown.pages.map(({ page_number, markdown }) => ({ page: page_number, text: markdown }))
-      return { status: 'ready', pages: pdfPageSequence(pages) }
+      return { status: 'ready', pages: pdfPageSequence(pages), credits: job.usage?.credits ?? null }
     }
   }
 }
 
-// 只在服务端选择插件，浏览器拿不到凭据，也不能指定外部请求地址。
-export function cloudPdf() {
-  const key = process.env.LLAMA_CLOUD_API_KEY?.trim()
-  return key ? llamaParse(key) : undefined
+export async function availableCloudSource(userId: string) {
+  const { source } = await getLlamaSettings(userId)
+  return source === 'personal' || process.env.LLAMA_CLOUD_API_KEY?.trim() ? source : null
+}
+
+// 新任务按登录账号选择来源。已有版本只查原来源，不跟随用户之后的配置切换。
+export async function cloudPdf(userId: string, pinned?: CloudSource) {
+  const source = pinned ?? (await availableCloudSource(userId))
+  if (!source) return
+  const key = source === 'personal' ? (await getPersonalKey(userId)).key : process.env.LLAMA_CLOUD_API_KEY?.trim()
+  return key ? llamaParse(key, fetch, source) : undefined
 }
 
 // 仅在提交云端前核对 PDF 页数，正文由浏览器或云端提取。
@@ -151,7 +182,7 @@ async function extractPdf(bytes: Uint8Array, pages: number[]) {
 }
 
 export async function processCloudPdf(
-  parser: CloudPdfParser,
+  cloud: typeof cloudPdf,
   store: ImportStore,
   version: Version,
   readBytes: () => Promise<Uint8Array>,
@@ -167,8 +198,18 @@ export async function processCloudPdf(
   if (state && !state.jobId) return { status: 'submitted' as const }
   if (state && now() - +state.submittedAt > 24 * 60 * 60_000) throw new HttpError(400, '云端解析任务超时，请重新导入')
 
+  // 增加个人配置前的旧任务只有站点来源。
+  const source = version.cloudSource ?? 'site'
+  const parser = await cloud(userId, source).catch((error) => {
+    if (source === 'personal' && error instanceof HttpError && error.status === 404)
+      throw new HttpError(400, '个人 Key 已移除，无法继续云端识别')
+    throw error
+  })
+  if (!parser) throw new HttpError(400, '站点 Key 已停用，无法继续云端识别')
+  if (version.cloudKeyHash && parser.keyHash !== version.cloudKeyHash)
+    throw new HttpError(400, cloudSourceLabels[source] + ' Key 已更换，无法继续云端识别')
   const isPdf = pluginFor(version.name).supportsPdfSelection
-  async function submit() {
+  async function submit(parser: CloudPdfParser) {
     let bytes = await readBytes()
     // DOCX 的分页取决于服务端排版，提交前没有可靠的页数。
     let pageCount = isPdf ? await countPdfPages(bytes) : maxPages
@@ -193,6 +234,7 @@ export async function processCloudPdf(
       if (error instanceof HttpError) {
         if (error.status === 400 || error.status === 402) throw error
         if (error.status === 429) throw new HttpError(400, '云端解析限流，请稍后重新导入')
+        if (error.status >= 500) throw new HttpError(error.status, error.message + '。' + uncertain.message)
       }
       throw uncertain
     }
@@ -201,11 +243,11 @@ export async function processCloudPdf(
   // 每轮只调用一次插件。轮询失败时重用任务号，不重新下载和发送 PDF。
   const { result, pageCount } = state?.jobId
     ? { result: await parser.parse({ jobId: state.jobId }), pageCount: state.pageCount }
-    : await submit()
+    : await submit(parser)
   if (result.status === 'pending') return { ...result, pageCount: isPdf ? pageCount : undefined }
   // 只有 PDF 需要等浏览器合并本地页后再判断全文是否为空。
   const pages = isPdf
     ? pdfPageSequence(result.pages, pageCount)
     : pdfPages(result.pages, undefined, '云端未识别到可建立索引的正文')
-  return { status: 'ready' as const, pages }
+  return { status: 'ready' as const, pages, credits: result.credits ?? null }
 }

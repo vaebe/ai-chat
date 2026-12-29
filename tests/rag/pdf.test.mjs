@@ -80,6 +80,30 @@ test('拒绝未启用云端、错误摘要和替换云端识别正文', async ()
   assert.equal(cloud.chunks.size, 0)
 })
 
+test('一次查询取回正文和实际点数，明确零与缺失或异常用量分开处理', async () => {
+  for (const [usage, credits] of [
+    [{ credits: 9 }, 9],
+    [{ credits: 0 }, 0],
+    [undefined, null],
+    [null, null],
+    [{ credits: null }, null],
+    [{ credits: '9' }, null],
+    [{ credits: -1 }, null]
+  ]) {
+    const urls = []
+    const cloud = llamaParse('offline', async (url) => {
+      urls.push(url)
+      return Response.json({
+        job: { id: 'scan', status: 'COMPLETED', usage },
+        markdown: { pages: [{ page_number: 1, success: true, markdown: '正文' }] }
+      })
+    })
+    const result = await cloud.parse({ jobId: 'scan' })
+    assert.deepEqual(result, { status: 'ready', pages: [{ page: 1, text: '正文' }], credits })
+    assert.deepEqual(urls, ['https://api.cloud.llamaindex.ai/api/v2/parse/scan?expand=markdown,usage'])
+  }
+})
+
 test('LlamaParse 只提交一次原件，运行中复用任务，完成后保存页码和正文', async () => {
   const calls = []
   const cloud = llamaParse('test-key', async (url, init) => {
@@ -94,10 +118,10 @@ test('LlamaParse 只提交一次原件，运行中复用任务，完成后保存
       assert.equal(config.tier, 'cost_effective')
       return Response.json({ id: 'job', status: 'PENDING' })
     }
-    assert.equal(url, 'https://api.cloud.llamaindex.ai/api/v2/parse/job?expand=markdown')
+    assert.equal(url, 'https://api.cloud.llamaindex.ai/api/v2/parse/job?expand=markdown,usage')
     if (calls.length === 2) return Response.json({ job: { id: 'job', status: 'RUNNING' } })
     return Response.json({
-      job: { id: 'job', status: 'COMPLETED' },
+      job: { id: 'job', status: 'COMPLETED', usage: { credits: 9 } },
       markdown: {
         pages: [
           { page_number: 1, success: true, markdown: '中文手册' },
@@ -114,6 +138,7 @@ test('LlamaParse 只提交一次原件，运行中复用任务，完成后保存
   assert.deepEqual(await read(), { status: 'pending', pageCount: 2 })
   const result = await read()
   assert.equal(result.status, 'ready')
+  assert.deepEqual(result.usage, { source: 'site', credits: 9 })
   // 浏览器未收到成功响应，再次轮询应取回已暂存的结果，不能重发或泄露给其他账号。
   await assert.rejects(env.api.recognize('B', id), { status: 404 })
   assert.deepEqual(await read(), result)
@@ -146,7 +171,7 @@ test('并发轮询中，迟到的运行中、不同正文和失败响应都不�
     const cloud = llamaParse('offline', async (url, init) => {
       calls.push(init.method)
       if (init.method === 'POST') return Response.json({ id: 'paid' })
-      assert.ok(url.endsWith('/parse/paid?expand=markdown'))
+      assert.ok(url.endsWith('/parse/paid?expand=markdown,usage'))
       if (calls.length === 2) {
         started.resolve()
         await release.promise
@@ -187,11 +212,11 @@ test('云端轮询遇到限流立即停止，不再次上传原件', async () =>
   assert.equal(env.chunks.size, 0)
 })
 
-test('配置密钥即可启用云端识别，空密钥不启用', (t) => {
+test('配置密钥即可启用云端识别，空密钥不启用', async (t) => {
   t.mock.property(process, 'env', { ...process.env, LLAMA_CLOUD_API_KEY: '  ' })
-  assert.equal(cloudPdf(), undefined)
+  assert.equal(await cloudPdf('A', 'site'), undefined)
   process.env.LLAMA_CLOUD_API_KEY = 'test'
-  assert.equal(cloudPdf().id, 'llamaparse')
+  assert.equal((await cloudPdf('A', 'site')).id, 'llamaparse')
 })
 
 test('提交失败区分供应商余额、鉴权、限流和不确定结果，不重复发送', async () => {
@@ -201,7 +226,7 @@ test('提交失败区分供应商余额、鉴权、限流和不确定结果，�
     [403, /鉴权/],
     [429, /限流/],
     [503, /重复扣费/],
-    [0, /重复扣费/]
+    [0, /网络.*重复扣费/]
   ]) {
     let calls = 0
     const cloud = llamaParse('key', async () => {
@@ -221,6 +246,27 @@ test('提交失败区分供应商余额、鉴权、限流和不确定结果，�
     assert.equal((await env.api.status('A', id)).canReplace, true)
     assert.equal(calls, 1)
     await assert.rejects(authorize(env, 'worker'), { status: 409 })
+  }
+})
+
+test('云端查询发生网络错误或超时，提示具体原因且不暴露错误原文，不重复提交', async () => {
+  for (const [error, reason] of [
+    [new Error('secret'), /网络/],
+    [new DOMException('secret', 'TimeoutError'), /超时/]
+  ]) {
+    const calls = []
+    const cloud = llamaParse('offline', async (_, init) => {
+      calls.push(init.method)
+      if (init.method === 'POST') return Response.json({ id: 'job' })
+      throw error
+    })
+    const env = fixture({ cloud })
+    const id = await authorize(env)
+    await env.api.recognize('A', id)
+    await assert.rejects(env.api.recognize('A', id), reason)
+    assert.doesNotMatch((await env.api.status('A', id)).error, /secret/)
+    await assert.rejects(env.api.recognize('A', id), { status: 409 })
+    assert.deepEqual(calls, ['POST', 'GET'])
   }
 })
 
@@ -262,7 +308,7 @@ test('识别协议错误或任务失败时终止替换，旧版仍可读取，�
     const cloud = llamaParse('offline', async (url, init) => {
       calls.push(init.method)
       if (init.method === 'POST') return Response.json({ id: 'x' })
-      assert.ok(url.endsWith('/parse/x?expand=markdown'))
+      assert.ok(url.endsWith('/parse/x?expand=markdown,usage'))
       return response
     })
     const env = fixture({ cloud })

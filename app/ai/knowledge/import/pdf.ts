@@ -8,15 +8,20 @@ export type PdfInspection = {
   pages: PdfPage[]
   needsRecognition: { page: number; reason: string }[]
 }
-export type PdfResult = { status: 'ready'; pages: PdfPage[] } | { status: 'pending'; jobId: string }
+export type PdfResult =
+  { status: 'ready'; pages: PdfPage[]; credits?: number | null } | { status: 'pending'; jobId: string }
 export type PdfInput = { bytes: Uint8Array; pageCount?: number; name?: string } | { jobId: string }
 export interface PdfParser {
   id: string
   parse(input: PdfInput): Promise<PdfResult>
 }
 
+export const cloudSourceLabels = { site: '站点', personal: '个人' }
+export type CloudSource = keyof typeof cloudSourceLabels
 export interface CloudPdfParser extends PdfParser {
   label: string
+  source: CloudSource
+  keyHash: string
 }
 
 export const maxPages = 2000

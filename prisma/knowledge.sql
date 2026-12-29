@@ -47,6 +47,9 @@ CREATE TABLE IF NOT EXISTS document_version (
 );
 -- 指定页识别保存原页数与有序页码。旧版沿用 preparation 区分整份云端和本地。
 ALTER TABLE document_version ADD COLUMN IF NOT EXISTS "pdfSelection" jsonb;
+-- 导入时固定来源和密钥摘要。历史云端版本只使用过站点 Key。
+ALTER TABLE document_version ADD COLUMN IF NOT EXISTS "cloudSource" text CHECK ("cloudSource" IN ('site','personal'));
+ALTER TABLE document_version ADD COLUMN IF NOT EXISTS "cloudKeyHash" text;
 CREATE INDEX IF NOT EXISTS document_version_lease ON document_version ("userId","leaseUntil") WHERE "leaseId" IS NOT NULL;
 CREATE INDEX IF NOT EXISTS document_version_purge ON document_version ("purgeAt") WHERE "cleanedAt" IS NULL;
 CREATE UNIQUE INDEX IF NOT EXISTS document_one_active ON document_version ("documentId")
@@ -81,3 +84,4 @@ CREATE TABLE IF NOT EXISTS document_pdf (
 );
 -- 识别结果按子文档页序暂存。核对分片后只保留合并的完整预览。
 ALTER TABLE document_pdf ADD COLUMN IF NOT EXISTS recognized text[];
+ALTER TABLE document_pdf ADD COLUMN IF NOT EXISTS credits double precision;

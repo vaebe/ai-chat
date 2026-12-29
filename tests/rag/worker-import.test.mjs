@@ -269,6 +269,39 @@ test('扩展一个按页返回的插件即可共用上传、分片、索引和�
   assert.equal((await env.preview('A', id, 2)).text, '内容')
 })
 
+test('Worker 向各自浮窗报告实际来源和点数，重选已完成版本时不再显示旧消耗', async () => {
+  for (const [source, credits] of [
+    ['personal', 9],
+    ['site', 0],
+    ['personal', null]
+  ]) {
+    let submissions = 0
+    const env = fixture({
+      cloud: {
+        source,
+        async parse() {
+          submissions++
+          return { status: 'ready', pages: [{ page: 1, text: '正文' }], credits }
+        }
+      }
+    })
+    const file = new File([docxSample()], '手册.docx')
+    const target = { name: file.name, baseId: 'manuals', requestId: 'initial' }
+    const input = { file, target, mode: 'cloud', cloudSource: source }
+    const usage = []
+    const notify = (update) => {
+      if (update.usage) usage.push(update.usage)
+    }
+    const { documentId } = await importFile(input, notify, mockRequests(env))
+    assert.deepEqual(usage, [{ source, credits }])
+    usage.length = 0
+    const retry = { ...input, target: { ...target, documentId, requestId: 'again' } }
+    assert.equal((await importFile(retry, notify, mockRequests(env))).status, 'ready')
+    assert.deepEqual(usage, [])
+    assert.equal(submissions, 1)
+  }
+})
+
 test('云端额度不足时停止等待并通知失败，允许用户重新选择解析方式', async () => {
   const env = fixture({ cloud: llamaParse('fake', async () => new Response(null, { status: 402 })) })
   const bytes = docxSample()
@@ -507,7 +540,7 @@ function captureCloud(texts, embed) {
       return Response.json({ id: 'server-job' })
     }
     assert.equal(init.method, 'GET')
-    assert.equal(url, 'https://api.cloud.llamaindex.ai/api/v2/parse/server-job?expand=markdown')
+    assert.equal(url, 'https://api.cloud.llamaindex.ai/api/v2/parse/server-job?expand=markdown,usage')
     return Response.json({
       job: { id: 'server-job', status: 'COMPLETED' },
       markdown: { pages: texts.map((markdown, i) => ({ page_number: i + 1, success: true, markdown })) }

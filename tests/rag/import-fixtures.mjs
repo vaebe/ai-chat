@@ -69,14 +69,15 @@ export function fixture(options = {}) {
           async pending(id, jobId) {
             pdfRows.get(id).jobId = jobId
           },
-          async stage(id, texts) {
-            Object.assign(pdfRows.get(id), { recognized: texts, jobId: null })
+          async stage(id, texts, credits) {
+            Object.assign(pdfRows.get(id), { recognized: texts, credits, jobId: null })
           },
           async clearRecognition(id) {
             if (pdfRows.has(id)) Object.assign(pdfRows.get(id), { recognized: null, jobId: null })
           },
           async recognized(id) {
-            return pdfRows.get(id)?.recognized
+            const row = pdfRows.get(id)
+            if (row?.recognized) return { recognized: row.recognized, credits: row.credits }
           },
           async save(id, pages, body) {
             pdfRows.set(id, { ...pdfRows.get(id), pageCount: pages.length, pages, body, jobId: null, recognized: null })
@@ -182,7 +183,7 @@ export function fixture(options = {}) {
     store,
     files,
     embed,
-    cloud: options.cloud,
+    cloud: async () => options.cloud && { source: 'site', ...options.cloud },
     clock: () => now
   })
   return {

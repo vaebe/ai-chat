@@ -4,6 +4,7 @@ import { nanoid } from 'nanoid'
 import { toast } from 'sonner'
 import { validateUpload, acceptedFiles, plugins, findPlugin } from '@/app/ai/knowledge/import/formats'
 import type { KnowledgeDocument } from '@/app/ai/knowledge/types'
+import { cloudSourceLabels, type CloudSource } from '../import/pdf'
 import { Button } from '@/components/ui/button'
 import {
   Dialog,
@@ -21,7 +22,7 @@ interface ImportDialogProps {
   baseId: string
   baseName: string
   documents: KnowledgeDocument[]
-  pdfCloud: { id: string; label: string } | null
+  pdfCloud: CloudSource | null
   target?: KnowledgeDocument
   onClose: () => void
 }
@@ -56,6 +57,7 @@ export function ImportDialog({ baseId, baseName, documents, pdfCloud, target, on
       startImport(
         {
           file: original,
+          cloudSource: pdfCloud,
           mode: paste ? 'browser' : parseMode,
           target: { baseId, requestId: nanoid(), name, ...(documentId ? { documentId } : {}) }
         },
@@ -183,16 +185,16 @@ export function ImportDialog({ baseId, baseName, documents, pdfCloud, target, on
                 </div>
                 {!pdfCloud ? (
                   <p className="text-xs text-muted-foreground">
-                    当前站点未启用云端识别。
+                    站点未启用云端识别，可在「个人配置」启用个人 Key。
                     {isPdf && '自动模式仍可在浏览器中解析，遇到需要识别的页面会停止并提示页码。'}
                   </p>
-                ) : isPdf ? (
+                ) : isPdf || parseMode === 'cloud' ? (
                   <p className="text-xs leading-relaxed text-gold">
-                    「自动」只发送浏览器读不全的页面，可能是部分或全部页面。「云端」直接发送整份原件。第三方解析服务{' '}
-                    {pdfCloud.label} 可能收费。
+                    {isPdf
+                      ? '「自动」只发送浏览器读不全的页面，可能是部分或全部页面。「云端」直接发送整份原件。'
+                      : '云端解析会发送整份原件。'}
+                    LlamaParse 云端解析将使用{cloudSourceLabels[pdfCloud]}额度。
                   </p>
-                ) : parseMode === 'cloud' ? (
-                  <p className="text-xs text-gold">云端解析会将整份原件发送至 {pdfCloud.label}，服务商可能收费。</p>
                 ) : null}
               </fieldset>
             )}

@@ -365,7 +365,7 @@ test('自动导入 2,000 页 PDF，通过上传路由分别只发奇数页和第
         return Response.json({ id: 'scan' })
       }
       assert.equal(init.method, 'GET')
-      assert.equal(url, 'https://api.cloud.llamaindex.ai/api/v2/parse/scan?expand=markdown')
+      assert.equal(url, 'https://api.cloud.llamaindex.ai/api/v2/parse/scan?expand=markdown,usage')
       const pages = selected.map((n, i) => ({ page_number: i + 1, success: true, markdown: 'cloud' + n }))
       return Response.json({ job: { id: 'scan', status: 'COMPLETED' }, markdown: { pages } })
     }

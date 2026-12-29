@@ -38,6 +38,8 @@ const failedPlan = z.strictObject({
 const ticket = metadata
   .extend({
     preparation,
+    // 旧版页面只支持站点。新版页面在未启用云端时明确传 null。
+    cloudSource: z.enum(['site', 'personal']).nullable().default('site'),
     pdfSelection: z
       .strictObject({
         pageCount: z.number().int().min(2).max(maxPages),
@@ -61,7 +63,7 @@ type Dependencies = {
   store: ImportStore
   files: FileStore
   embed: (userId: string, texts: string[], batchId: string) => Promise<number[][]>
-  cloud?: CloudPdfParser
+  cloud: typeof cloudPdf
   clock?: () => number
 }
 
@@ -94,7 +96,7 @@ function checkFile(v: Version, bytes: Uint8Array) {
 }
 
 export function createImports({ store, files, embed, cloud, clock = Date.now }: Dependencies) {
-  async function reserve(tx: ImportTx, userId: string, info: RequestInfo) {
+  async function reserve(tx: ImportTx, userId: string, info: RequestInfo, parser?: CloudPdfParser) {
     const { baseId, documentId, name, size, digest, requestId } = info
     const identity: unknown[] = [baseId, documentId, name, size, digest, indexProfile, info.preparation]
     if (info.pdfSelection) identity.push(info.pdfSelection)
@@ -127,6 +129,13 @@ export function createImports({ store, files, embed, cloud, clock = Date.now }: 
       // 新请求即使与当前正式版相同，也不能在另一个更新仍有效时误报替换成功。
       if (pending && v === pending && !canReplace(pending, clock())) throw new HttpError(409, '当前文档仍在处理中')
     }
+    // 续索引或复用正式版本不再调用云端，只有新识别才需要可用凭据。
+    if (info.preparation === 'worker-cloud') {
+      const plugin = pluginFor(name)
+      if (!parser && plugin.supportsPdfSelection) throw new HttpError(pdfCloudDisabled, '云端解析未启用')
+      if (!parser || !plugin.cloud) throw new HttpError(400, '云端解析未启用或格式不支持')
+      if (info.cloudSource !== parser.source) throw new HttpError(409, '云端解析来源已变更，请刷新页面后重新确认')
+    }
     const versionId = randomUUID()
     const v: Version = {
       id: versionId,
@@ -140,6 +149,8 @@ export function createImports({ store, files, embed, cloud, clock = Date.now }: 
       indexProfile,
       objectKey: originalKey(doc.id, versionId),
       preparation: info.preparation,
+      cloudSource: parser?.source ?? null,
+      cloudKeyHash: parser?.keyHash ?? null,
       pdfSelection: info.pdfSelection ?? null,
       uploadUntil: null,
       uploaded: false,
@@ -169,12 +180,15 @@ export function createImports({ store, files, embed, cloud, clock = Date.now }: 
     const plugin = pluginFor(info.name)
     if (info.pdfSelection && (info.preparation !== 'worker-cloud' || !plugin.supportsPdfSelection))
       throw new HttpError(400, '仅云端识别 PDF 时可指定页码')
-    if (info.preparation === 'worker-cloud' && !cloud && plugin.supportsPdfSelection)
-      throw new HttpError(pdfCloudDisabled, '云端解析未启用')
-    if (info.preparation === 'worker-cloud' && (!cloud || !plugin.cloud))
-      throw new HttpError(400, '云端解析未启用或格式不支持')
+    const parser = info.preparation === 'worker-cloud' ? await cloud(userId) : undefined
     const { v, unchanged } = await store.atomic(userId, async (tx) => {
-      const reservation = await reserve(tx, userId, info)
+      const reservation = await reserve(tx, userId, info, parser)
+      if (
+        info.preparation === 'worker-cloud' &&
+        !reservation.v.uploaded &&
+        (reservation.v.cloudSource ?? 'site') !== info.cloudSource
+      )
+        throw new HttpError(409, '此文件已有其他来源的云端任务，请检查原任务')
       await checkCloudRetry(tx, reservation.v)
       return reservation
     })
@@ -221,7 +235,7 @@ export function createImports({ store, files, embed, cloud, clock = Date.now }: 
   // 外部任务号由服务端保管。浏览器只能操作自己尚未确认的版本。
   async function recognize(userId: string, versionId: string) {
     const v = await store.atomic(userId, async (tx) => pendingUpload(await tx.version(id.parse(versionId))))
-    if (!cloud || v.preparation !== 'worker-cloud') throw new HttpError(400, '当前文档未选择云端识别')
+    if (v.preparation !== 'worker-cloud') throw new HttpError(400, '当前文档未选择云端识别')
     const result = await processCloudPdf(
       cloud,
       store,
@@ -238,7 +252,13 @@ export function createImports({ store, files, embed, cloud, clock = Date.now }: 
       const current = pendingUpload(await tx.version(v.id))
       // 首个成功结果一经暂存就固定下来。并发轮询或响应丢失后的重放都读取同一份。
       const stored = await tx.pdf.recognized(v.id)
-      if (stored) return { status: 'ready' as const, pages: stored.map((text, i) => ({ page: i + 1, text })) }
+      const source = v.cloudSource ?? 'site'
+      if (stored)
+        return {
+          status: 'ready' as const,
+          pages: stored.recognized.map((text, i) => ({ page: i + 1, text })),
+          usage: { source, credits: stored.credits }
+        }
       if (result.status === 'submitted') throw new HttpError(409, '云端提交结果尚未确认，请先核对，避免重复扣费')
       if (result.status === 'error') {
         const { error } = result
@@ -259,9 +279,10 @@ export function createImports({ store, files, embed, cloud, clock = Date.now }: 
       }
       await tx.pdf.stage(
         v.id,
-        result.pages.map(({ text }) => text)
+        result.pages.map(({ text }) => text),
+        result.credits
       )
-      return result
+      return { status: result.status, pages: result.pages, usage: { source, credits: result.credits } }
     })
     if (saved.status === 'error') throw saved.error
     return saved
@@ -305,7 +326,7 @@ export function createImports({ store, files, embed, cloud, clock = Date.now }: 
         const current = await tx.version(v.id)
         checkClaim(current, v.leaseId, clock())
         if (pages && v.preparation === 'worker-cloud') {
-          const stored = await tx.pdf.recognized(v.id)
+          const stored = (await tx.pdf.recognized(v.id))?.recognized
           const selection = v.pdfSelection
           if (
             !stored ||
@@ -431,7 +452,7 @@ export function createImports({ store, files, embed, cloud, clock = Date.now }: 
 }
 
 export const imports = createImports({
-  cloud: cloudPdf(),
+  cloud: cloudPdf,
   store: documentStore,
   files: documentStorage,
   embed: embedDocuments

@@ -27,7 +27,7 @@ test('同一份 PDF 再次选择相同页码时复用正在识别的任务，其
   const cloud = llamaParse('offline', async (url, init) => {
     requests.push(init.method)
     if (init.method === 'POST' && url.endsWith('/parse/upload')) return Response.json({ id: 'job' })
-    assert.equal(url, 'https://api.cloud.llamaindex.ai/api/v2/parse/job?expand=markdown')
+    assert.equal(url, 'https://api.cloud.llamaindex.ai/api/v2/parse/job?expand=markdown,usage')
     return Response.json({ job: { id: 'job', status: 'RUNNING' } })
   })
   const { api, objects } = fixture({ cloud })
@@ -54,7 +54,7 @@ test('同一 PDF 切换指定页、整份与本地时只复用相同范围，替
       return Response.json({ id: 'job' })
     }
     assert.equal(init.method, 'GET')
-    assert.equal(url, 'https://api.cloud.llamaindex.ai/api/v2/parse/job?expand=markdown')
+    assert.equal(url, 'https://api.cloud.llamaindex.ai/api/v2/parse/job?expand=markdown,usage')
     const pages = sent.at(-1).map((text, i) => ({ page_number: i + 1, success: true, markdown: '识别' + text }))
     return Response.json({ job: { id: 'job', status: 'COMPLETED' }, markdown: { pages } })
   })

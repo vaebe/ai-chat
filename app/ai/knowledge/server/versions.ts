@@ -3,7 +3,7 @@ import type { Query } from '@/lib/db'
 import { randomUUID } from 'node:crypto'
 import { z } from 'zod'
 import { HttpError } from '@/lib/http'
-import type { PdfSelection } from '@/app/ai/knowledge/import/pdf'
+import type { CloudSource, PdfSelection } from '@/app/ai/knowledge/import/pdf'
 import type { KnowledgeCitation, VersionProgress } from '@/app/ai/knowledge/types'
 import { indexProfile } from '@/app/ai/knowledge/search/profile'
 
@@ -37,6 +37,8 @@ export type Version = Pick<VersionProgress, 'id' | 'version' | 'status' | 'total
   objectKey: string
   uploaded: boolean
   preparation: z.infer<typeof preparation>
+  cloudSource: CloudSource | null
+  cloudKeyHash: string | null
   pdfSelection: PdfSelection | null
   leaseId: string | null
   leaseUntil: Date | null
