@@ -124,7 +124,7 @@ PDF 默认选「自动」。浏览器逐页判断，只把读不全的页交给 
 1. Worker 按扩展名选插件。文字和本地可解析的文件先读内容、计算摘要、切段。粘贴的文字也包装为 TXT 或 MD 文件，共用同一条路径。
 2. `POST /api/knowledge/uploads` 检查用户、知识库、类型和大小，将识别范围绑定到文档版本。需要上传时，浏览器用短期签名直接 PUT 完整原件到私有桶。
 3. 若需要识别，Worker 调用 `POST /api/knowledge/uploads/{id}/recognize`。服务端校验原件，按绑定范围提交文件并保存第三方任务号。Worker 收到等待状态时继续查询同一任务，拿到逐页文字后按原页码合并、切段。
-4. [分片数据](../../../app/ai/knowledge/import/split.ts) 含原件摘要、切点、页或段落位置和复用的标题等信息。TXT、MD 无需再上传正文。提交的数据超过 1,500,000 字节时，另申请 `POST /api/knowledge/uploads/{id}/plan` 签名地址，直传分片文件，最大 32 MiB。分片留在浏览器执行。
+4. [分片数据](../../../app/ai/knowledge/import/split.ts) 含原件摘要、切点、页或段落位置和复用的标题等信息。TXT、MD 无需再上传正文。提交的数据超过 4 MiB时，另申请 `POST /api/knowledge/uploads/{id}/plan` 签名地址，直传分片文件，最大 32 MiB。分片留在浏览器执行。
 5. `POST /api/knowledge/uploads/{id}/complete` 固定原件副本，校验摘要、[分片边界和单段输入长度](../../../app/ai/knowledge/import/server/validate-plan.ts)。服务端按切点取原文，保存片段和关键词，返回总段数。它不会重新计算文档的切点。浏览器提取的版面文字由客户端提供，不能保证逐字与原件一致。
 6. Worker 调用 [POST /api/knowledge/versions/{id}/process](../../../app/api/knowledge/versions/%5Bid%5D/process/route.ts)，提交已经写入的片段数 `offset`。服务端按账号和版本取下一批，返回实际完成数量。Worker 等到最后一批返回 `ready` 再通知用户。
 

@@ -1,5 +1,5 @@
 import { z } from 'zod'
-import { boundedBody } from '@/lib/http'
+import { readJson } from '@/lib/http'
 import { respond } from '@/app/ai/knowledge/server/response'
 import { imports } from '@/app/ai/knowledge/import/server/imports'
 
@@ -9,7 +9,7 @@ const batch = z.object({ offset: z.number().int().nonnegative(), resume: z.boole
 export async function POST(request: Request, { params }: { params: Promise<{ id: string }> }) {
   const { id } = await params
   return respond(async (userId) => {
-    const { offset, resume } = batch.parse(await (await boundedBody(request, 1024)).json())
+    const { offset, resume } = batch.parse(await readJson(request))
     return imports.processVersion(userId, id, offset, resume)
   })
 }

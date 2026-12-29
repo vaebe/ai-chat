@@ -1,6 +1,6 @@
 import { auth } from '@clerk/nextjs/server'
 import { ZodError } from 'zod'
-import { boundedBody, HttpError } from '@/lib/http'
+import { readJson, HttpError } from '@/lib/http'
 import { authorizeAttachments, attachmentLocation } from '@/app/ai/server/attachments'
 
 const headers = { 'Cache-Control': 'private, no-store', 'Referrer-Policy': 'no-referrer' }
@@ -9,8 +9,7 @@ export async function POST(request: Request) {
   const { userId } = await auth()
   if (!userId) return new Response('请先登录', { status: 401, headers })
   try {
-    const body = await boundedBody(request, 32768)
-    const tickets = await authorizeAttachments(userId, await body.json())
+    const tickets = await authorizeAttachments(userId, await readJson(request))
     return Response.json(tickets, { headers })
   } catch (error) {
     if (error instanceof HttpError) return new Response(error.message, { status: error.status, headers })

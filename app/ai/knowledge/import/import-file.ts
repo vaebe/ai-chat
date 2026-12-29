@@ -2,10 +2,10 @@ import { getFileHash, uploadFile } from '@/lib/browser-upload'
 import { pdfCloudDisabled, pluginFor, validateUpload, type ParseMode } from './formats.ts'
 import { makePlan, type Section } from './split.ts'
 import { pdfPageSequence, type CloudSource, type PdfInspection, type PdfPage } from './pdf.ts'
-import { browserResultBytes, planBytes, PlanError } from './limits.ts'
+import { planBytes, PlanError } from './limits.ts'
 import type { ImportResult, UploadTicket, PageCounts } from '../types.ts'
 import { indexBatches, type BatchProgress, type Checkpoint } from './index-batches.ts'
-import { HttpError, resultOf } from '@/lib/http'
+import { HttpError, MAX_BODY_SIZE, resultOf } from '@/lib/http'
 
 export type ImportInput = {
   file: File
@@ -187,7 +187,7 @@ export async function importFile(input: WorkerInput, notify: Notify, request = f
   }
   notify({ stage: 'submit' })
   let result: ImportResult
-  if (plan.size <= browserResultBytes) {
+  if (plan.size <= MAX_BODY_SIZE) {
     result = await postKnowledge<ImportResult>(url + '/complete', { body: plan }, request)
   } else {
     // 大分片文件同原件一样签名直传，避免超过函数请求体限制。
