@@ -522,6 +522,21 @@ test('仅填充白底、绘制空格或裁剪路径的插页在原位留空，�
   assert.equal((await env.preview('A', id)).text, 'First\n\n\n\nLast')
 })
 
+test('无文字的纯色页和单根分隔线留空，实心局部色块和扫描正文仍需识别', async (t) => {
+  useNodePdf(t)
+  const original = pdfSample([
+    { drawing: 'q 0.8 0.9 1 rg 0 0 612 792 re f Q' },
+    { drawing: 'q 1 w 40 730 m 570 730 l S Q' },
+    { drawing: 'q 0.2 g 40 400 210 160 re f Q' },
+    ''
+  ])
+  const { env, uploads } = captureCloud(['局部图形', '扫描正文'])
+  const { versionId: id } = await run(env, new File([original], '装饰插页.pdf'), 'auto')
+  assert.equal(uploads.length, 1)
+  assert.deepEqual(await pageImages(uploads[0], 2, [1, 2]), await pageImages(original, 4, [3, 4]))
+  assert.equal((await env.preview('A', id)).text, '\n\n局部图形\n扫描正文')
+})
+
 test('两页同样只读到页码，自动 PDF 仅提交还有扫描正文的一页', async (t) => {
   useNodePdf(t)
   const { scanDrawing } = await import('./file-samples.mjs')

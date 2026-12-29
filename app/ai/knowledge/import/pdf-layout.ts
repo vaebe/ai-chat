@@ -117,8 +117,7 @@ export async function graphicsCovered(
       operationsFilter
     }).promise
     const image = surface.context.getImageData(0, 0, width, height)
-    // 未读到文字时完整渲染，只有白纸才能确认为空白插页。
-    if (!operationsFilter) return image.data.every((value) => value === 255)
+    // 未读到文字时完整渲染，空的文字框列表只允许纯色背景和单条分隔线。
     return matchesLayout(image, boxes)
   } finally {
     factory.destroy(surface)
