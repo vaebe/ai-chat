@@ -18,12 +18,37 @@ export async function readSample(name, bytes) {
   return pdfPages((await readPages(task, OPS)).pages)
 }
 import { strToU8, zipSync } from 'fflate'
+import { deflateSync } from 'node:zlib'
 
 // 四行点阵字母 PDF，只有黑白像素，没有可提取的文字层。
 export const scanDrawing =
   'q 144 0 0 252 40 460 cm BI /W 16 /H 28 /CS /G /BPC 1 /D [1 0] /F /AHx ID\n' +
   'e73c94a0e4b884a0872000000000'.repeat(4) +
   '>\nEI Q\n'
+
+// 把带字的页面真正栅格化成灰度扫描图。新页面只会读到另外叠加的文字层。
+export async function rasterDrawing(drawing) {
+  const { getDocument } = await import('./pdfjs-node.mjs')
+  const task = getDocument({ ...textOptions, data: pdfSample([{ drawing }]) })
+  try {
+    const doc = await task.promise
+    const page = await doc.getPage(1)
+    const viewport = page.getViewport({ scale: 2 })
+    const { width, height } = viewport
+    const { canvas, context } = doc.canvasFactory.create(width, height)
+    await page.render({ canvas, viewport }).promise
+    const pixels = context.getImageData(0, 0, width, height).data
+    const gray = Buffer.alloc(width * height)
+    for (let i = 0; i < gray.length; i++) gray[i] = pixels[4 * i]
+    return (
+      `q 612 0 0 792 0 0 cm BI /W ${width} /H ${height} /CS /G /BPC 8 /F [/AHx /Fl] ID\n` +
+      deflateSync(gray).toString('hex') +
+      '>\nEI Q\n'
+    )
+  } finally {
+    await task.destroy()
+  }
+}
 
 // 在内存中生成包含真实页树、内容流、交叉引用表的 PDF。
 export function pdfSample(pages = ['First page', 'Second page'], image = '') {

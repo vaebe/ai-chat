@@ -478,6 +478,27 @@ test('两页同样只读到页码，自动 PDF 仅提交还有扫描正文的一
   assert.equal((await env.preview('A', id)).text, '7\n扫描正文')
 })
 
+const codeScreenshot =
+  'q 0.2 g 40 420 310 120 re f 1 g BT /F1 14 Tf 58 500 Td (const CodeCaptureWord = 42) Tj ET Q\n'
+
+test('OCR 文字层与扫描正文逐行对齐时保留本地，仅提交多出截图和只读到页码的两页', async (t) => {
+  useNodePdf(t)
+  const { rasterDrawing } = await import('./file-samples.mjs')
+  const body = 'BT /F1 14 Tf 24 TL 36 745 Td (First line of the text) Tj T* (Second line is longer) Tj ET\n'
+  const layer = 'q 3 Tr ' + body + ' Q'
+  const scan = await rasterDrawing(body)
+  const original = pdfSample([
+    { drawing: scan + layer },
+    { drawing: (await rasterDrawing(body + codeScreenshot)) + layer },
+    { drawing: scan + 'BT /F1 14 Tf 300 30 Td (3) Tj ET' }
+  ])
+  const { env, uploads } = captureCloud(['含代码截图', '扫描正文'])
+  const { versionId: id } = await run(env, new File([original], '文字层.pdf'), 'auto')
+  assert.equal(uploads.length, 1)
+  assert.deepEqual(await pageImages(uploads[0], 2, [1, 2]), await pageImages(original, 3, [2, 3]))
+  assert.equal((await env.preview('A', id)).text, 'First line of the text\nSecond line is longer\n含代码截图\n扫描正文')
+})
+
 test('300 页 PDF 只发原第 12、203 页的扫描图，保留原件和空页，检索命中原第 203 页', async (t) => {
   useNodePdf(t)
   const { scanDrawing } = await import('./file-samples.mjs')

@@ -1,6 +1,7 @@
 import { HttpError } from '@/lib/http'
 import { pdfPageSequence, textOptions, maxPages, type PdfPage, type PdfParser } from './pdf.ts'
 import { countDocumentChars } from './limits.ts'
+import { graphicsCovered, WorkerCanvasFactory } from './pdf-layout.ts'
 import type { PDFDocumentLoadingTask } from 'pdfjs-dist'
 
 export const browserPdf = {
@@ -23,6 +24,7 @@ export const browserPdf = {
       const task = getDocument({
         ...textOptions,
         data: input.bytes,
+        CanvasFactory: typeof OffscreenCanvas === 'function' ? WorkerCanvasFactory : undefined,
         cMapUrl: root + 'cmaps/',
         standardFontDataUrl: root + 'standard_fonts/',
         useWorkerFetch: true,
@@ -93,7 +95,11 @@ export async function readPages(task: PDFDocumentLoadingTask, OPS: typeof import
         if (!text.trim()) {
           if (hasGraphics || fnArray.some((op) => textPaint.has(op)))
             needsRecognition.push({ page: number, reason: '页面有绘制内容，未提取到文字' })
-        } else if (hasGraphics) needsRecognition.push({ page: number, reason: '存在未提取的图文' })
+        } else if (
+          hasGraphics &&
+          !(await graphicsCovered(doc, page, content, (index) => !textPaint.has(fnArray[index])))
+        )
+          needsRecognition.push({ page: number, reason: '存在未提取的图文' })
         pages.push({ text, page: number })
       } catch (error) {
         if (error instanceof HttpError || (error instanceof Error && error.name === 'PasswordException')) throw error
