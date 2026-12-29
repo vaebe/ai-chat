@@ -612,7 +612,9 @@ test('300 页 PDF 仅提交带代码截图的正文与扫描表格，检索分�
   const expected = await pageImages(original, 300, [12, 203])
   assert.notEqual(expected[0], expected[1])
   assert.deepEqual(await pageImages(uploads[0], 2, [1, 2]), expected)
-  assert.doesNotMatch(Buffer.from(uploads[0]).toString('latin1'), /privatePage/)
+  const decoded = await decodedPdf(uploads[0])
+  assert.match(decoded, /Example/)
+  assert.doesNotMatch(decoded, /privatePage/)
   assert.deepEqual(env.objects.get('rag/' + env.versions.get(id).objectKey), original)
   assert.equal((await env.preview('A', id)).pages, 300)
   assert.equal((await env.preview('A', id, 12)).text, 'Example\nCodeCaptureWord')
@@ -641,25 +643,52 @@ test('主动选云端时不启动浏览器 PDF 解析，纯文字原件仅提交
   assert.equal((await env.preview('A', id)).text, '云端一\n云端二')
 })
 
-function sharedResourcesPdf(attachment) {
+// 包括残留的不可达对象。直接搜索压缩字节检查不到内容流、图片或附件里的标记。
+async function decodedPdf(bytes) {
+  const { default: createQpdf } = await import('@neslinesli93/qpdf-wasm')
+  const qpdf = await createQpdf({ locateFile: (name, prefix) => prefix + name })
+  qpdf.FS.writeFile('/sent.pdf', bytes)
+  const previous = process.exitCode
+  try {
+    assert.equal(qpdf.callMain(['/sent.pdf', '--preserve-unreferenced', '--stream-data=uncompress', '/plain.pdf']), 0)
+    return Buffer.from(qpdf.FS.readFile('/plain.pdf')).toString('latin1')
+  } finally {
+    process.exitCode = previous
+  }
+}
+
+function sharedResourcesPdf(attachment, shared = '') {
   const stream = (data, params = '') => `<< /Length ${data.length} ${params} >>\nstream\n${data}\nendstream`
-  const image = (data) =>
+  const image = (data, mask = '') =>
     stream(
       data,
-      `/Type /XObject /Subtype /Image /Width ${data.length} /Height 1 /ColorSpace /DeviceGray /BitsPerComponent 8`
+      `/Type /XObject /Subtype /Image /Width ${data.length} /Height 1 /ColorSpace /DeviceGray /BitsPerComponent 8 ${mask}`
     )
+  const watermark = 'BT /F1 14 Tf 36 700 Td (PrivateWatermark) Tj ET'
+  const resources = shared === 'pattern' ? '/Pattern << /P1 13 0 R >>' : shared ? '/ExtGState << /GS1 14 0 R >>' : ''
+  const drawing = shared === 'pattern' ? '/Pattern cs /P1 scn' : shared ? '/GS1 gs' : ''
   return pdfFromObjects([
     '<< /Type /Catalog /Pages 2 0 R /Names << /EmbeddedFiles << /Names [(private.txt) 10 0 R] >> >> >>',
-    '<< /Type /Pages /Kids [3 0 R 4 0 R] /Count 2 /MediaBox [0 0 612 792] /Resources << /Font << /F1 7 0 R >> /XObject << /Used 8 0 R /Unused 9 0 R >> >> >>',
+    `<< /Type /Pages /Kids [3 0 R 4 0 R] /Count 2 /MediaBox [0 0 612 792] /Resources << /Font << /F1 7 0 R >> /XObject << /Used 8 0 R /Unused 9 0 R >> ${resources} >> >>`,
     '<< /Type /Page /Parent 2 0 R /Contents 5 0 R >>',
     `<< /Type /Page /Parent 2 0 R /Contents 6 0 R ${attachment} >>`,
-    stream('BT /F1 14 Tf 36 745 Td (PrivatePage) Tj ET /Unused Do'),
+    stream(`q ${drawing} 0 0 612 792 re f Q BT /F1 14 Tf 36 745 Td (PrivatePage) Tj ET /Unused Do`),
     stream('q 400 0 0 400 10 10 cm /Used Do Q BT /F1 14 Tf 36 745 Td (OnlyThisPage) Tj ET'),
     '<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>',
-    image('UsedImage'),
+    image('UsedImage', '/SMask 12 0 R'),
     image('PrivateImage'),
     '<< /Type /Filespec /F (private.txt) /EF << /F 11 0 R >> >>',
-    stream('PrivateAttachment', '/Type /EmbeddedFile')
+    stream('PrivateAttachment', '/Type /EmbeddedFile'),
+    image('AlphaMask'),
+    stream(
+      watermark,
+      '/Type /Pattern /PatternType 1 /PaintType 1 /TilingType 1 /BBox [0 0 612 792] /XStep 612 /YStep 792 /Resources << /Font << /F1 7 0 R >> >>'
+    ),
+    '<< /Type /ExtGState /SMask << /S /Alpha /G 15 0 R >> >>',
+    stream(
+      watermark,
+      '/Type /XObject /Subtype /Form /BBox [0 0 612 792] /Group << /S /Transparency /CS /DeviceGray >> /Resources << /Font << /F1 7 0 R >> >>'
+    )
   ])
 }
 
@@ -689,6 +718,14 @@ test('选页包含关联文件或附件批注时停止，不能把附件发送�
   }
 })
 
+test('抽页后仍关联其他页面的图案或图形软遮罩，停止发送且不回退到整份原件', async () => {
+  for (const shared of ['pattern', 'mask']) {
+    const { env, uploads } = captureCloud([])
+    await assert.rejects(sendSecondPage(env, sharedResourcesPdf('', shared)), /无法安全抽取/)
+    assert.equal(uploads.length, 0)
+  }
+})
+
 test('指定页保留所需字体、文字和图像，排除文档附件和其余页面使用的共享图像', async () => {
   const original = sharedResourcesPdf('')
   const { env, uploads } = captureCloud(['占位'])
@@ -697,10 +734,14 @@ test('指定页保留所需字体、文字和图像，排除文档附件和其�
   assert.deepEqual(await pageImages(uploads[0], 1, [1]), await pageImages(original, 2, [2]))
   const { readSample } = await import('./file-samples.mjs')
   assert.deepEqual(await readSample('抽取.pdf', uploads[0]), [{ page: 1, text: 'OnlyThisPage' }])
-  const output = Buffer.from(uploads[0]).toString('latin1')
+  const output = await decodedPdf(uploads[0])
   assert.match(output, /\/BaseFont \/Helvetica/)
-  assert.match(output, /\/Used /)
-  assert.doesNotMatch(output, /\/Unused |PrivateImage|PrivatePage|PrivateAttachment|\/EmbeddedFile|\/Filespec/)
+  assert.match(output, /UsedImage/)
+  assert.match(output, /AlphaMask/)
+  assert.doesNotMatch(
+    output,
+    /\/Unused |PrivateImage|PrivatePage|PrivateAttachment|PrivateWatermark|\/EmbeddedFile|\/Filespec/
+  )
 })
 
 test('自动 PDF 仅送识别的页面返回空串，保留本地正文和空页，合并整份都为空时终止替换', async (t) => {

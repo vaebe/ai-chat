@@ -112,29 +112,41 @@ async function extractPdf(bytes: Uint8Array, pages: number[]) {
   const fs = qpdf.FS as typeof qpdf.FS & { writeFile(path: string, data: Uint8Array): void }
   fs.writeFile('/original.pdf', bytes)
   // Emscripten 的 CLI 会改写 Node 进程退出码。
-  const previous = process.exitCode
-  try {
-    const status = qpdf.callMain([
-      '--empty',
-      '--remove-unreferenced-resources=yes',
-      '--remove-metadata',
-      '--object-streams=disable',
-      '--pages',
-      '/original.pdf',
-      pages.join(','),
-      '--',
-      '/selected.pdf'
-    ])
-    if (status !== 0) throw new Error()
-  } finally {
-    process.exitCode = previous
+  function run(args: string[]) {
+    const previous = process.exitCode
+    try {
+      if (qpdf.callMain(args) !== 0) throw new Error()
+    } finally {
+      process.exitCode = previous
+    }
   }
+  run([
+    '--empty',
+    '--remove-unreferenced-resources=yes',
+    '--remove-metadata',
+    '--object-streams=disable',
+    '--pages',
+    '/original.pdf',
+    pages.join(','),
+    '--',
+    '/selected.pdf'
+  ])
   const output = fs.readFile('/selected.pdf')
   if (!output.length || output.length > pdfBytes || (await countPdfPages(output)) !== pages.length) throw new Error()
   // qpdf 将字典写成明文且统一名称和空白。目标页关联的文件或附件批注仍可能被复制。
   const data = Buffer.from(output.buffer, output.byteOffset, output.length)
   if (['/EmbeddedFile', '/FileAttachment', '/EF ', '/AF '].some((key) => data.includes(key)))
     throw new HttpError(400, '指定页可能含有附件，已停止发送，请移除附件后重新导入')
+  // qpdf 清理未引用的字体和图片后，共享图案或图形软遮罩仍可能携带其他页的内容流。
+  // 仅在命中时读取对象字典，不展开二进制流。已选图像自身的透明通道可以保留。
+  if (data.includes('/Pattern ') || data.includes('/SMask ')) {
+    run(['/selected.pdf', '--json-output', '--json-stream-data=none', '/objects.json'])
+    JSON.parse(new TextDecoder().decode(fs.readFile('/objects.json')), (_, value) => {
+      if (value?.['/Pattern'] || (value?.['/SMask'] && value['/SMask'] !== '/None' && value['/Subtype'] !== '/Image'))
+        throw new HttpError(400, '无法安全抽取含共享图案或图形软遮罩的 PDF 指定页，已停止发送，请重新导出')
+      return value
+    })
+  }
   return output
 }
 
