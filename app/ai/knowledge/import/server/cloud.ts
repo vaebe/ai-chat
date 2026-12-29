@@ -109,7 +109,7 @@ async function countPdfPages(bytes: Uint8Array) {
 async function extractPdf(bytes: Uint8Array, pages: number[]) {
   const { default: createQpdf } = await import('@neslinesli93/qpdf-wasm')
   const qpdf = await createQpdf({
-    locateFile: () => createRequire(import.meta.url).resolve('@neslinesli93/qpdf-wasm/dist/qpdf.wasm')
+    locateFile: () => dirname(createRequire(import.meta.url).resolve('@neslinesli93/qpdf-wasm')) + '/qpdf.wasm'
   })
   const fs = qpdf.FS as typeof qpdf.FS & { writeFile(path: string, data: Uint8Array): void }
   fs.writeFile('/original.pdf', bytes)
