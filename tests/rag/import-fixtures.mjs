@@ -97,7 +97,13 @@ export function fixture(options = {}) {
             doc = docs.get(v?.documentId)
           if (!v || v.userId !== userId || v.deleted || doc.deleted || !bases.get(userId)?.includes(doc.baseId))
             missing()
-          return structuredClone(v)
+          const row = structuredClone(v)
+          // PostgreSQL 的 jsonb 读回时可能改变对象的键序，页码数组仍按原序返回。
+          if (row.pdfSelection) {
+            const { pages, pageCount } = row.pdfSelection
+            row.pdfSelection = { pages, pageCount }
+          }
+          return row
         },
         async discardPending(documentId, versionId) {
           const doc = docs.get(documentId)
