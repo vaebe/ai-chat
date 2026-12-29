@@ -1,7 +1,7 @@
 import { getFileHash, uploadFile } from '@/lib/browser-upload'
 import { pluginFor, validateUpload, type ParseMode } from './formats.ts'
 import { makePlan, type Section } from './split.ts'
-import { pdfPageSequence, type PdfPage } from './pdf.ts'
+import { pdfPageSequence, type PdfInspection, type PdfPage } from './pdf.ts'
 import { browserResultBytes, planBytes } from './limits.ts'
 import type { ImportResult, UploadTicket, VersionProgress } from '../types.ts'
 import { resultOf } from '@/lib/http'
@@ -33,6 +33,18 @@ async function recognize(url: string, request: typeof fetch, notify: (stage: str
     }
     await new Promise((resolve) => setTimeout(resolve, 5000))
   }
+}
+
+function recognitionDetails(pages: PdfInspection['needsRecognition']) {
+  const ranges: { start: number; end: number; reason: string }[] = []
+  for (const { page, reason } of pages) {
+    const last = ranges.at(-1)
+    if (last && last.reason === reason && last.end + 1 === page) last.end = page
+    else ranges.push({ start: page, end: page, reason })
+  }
+  return ranges
+    .map(({ start, end, reason }) => `第 ${start === end ? start : start + '–' + end} 页（${reason}）`)
+    .join('、')
 }
 
 export async function importFile(
@@ -72,8 +84,7 @@ export async function importFile(
     pdfSelection
   }).catch((error) => {
     if (!inspection || !(error instanceof Error) || !error.message.includes('云端解析未启用')) throw error
-    const details = inspection.needsRecognition.map(({ page, reason }) => `第 ${page} 页（${reason}）`)
-    throw new Error('云端解析未启用，以下页面需要识别。' + details.join('、'))
+    throw new Error('云端解析未启用，以下页面需要识别。' + recognitionDetails(inspection.needsRecognition))
   })
   if (!ticket.url) {
     if (ticket.status === 'ready') return ticket

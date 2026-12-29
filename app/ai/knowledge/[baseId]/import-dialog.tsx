@@ -2,7 +2,7 @@ import { useState } from 'react'
 import { FileUp } from 'lucide-react'
 import { nanoid } from 'nanoid'
 import { toast } from 'sonner'
-import { validateUpload, acceptedFiles, plugins, findPlugin, type ParseMode } from '@/app/ai/knowledge/import/formats'
+import { validateUpload, acceptedFiles, plugins, findPlugin } from '@/app/ai/knowledge/import/formats'
 import type { KnowledgeDocument } from '@/app/ai/knowledge/types'
 import { Button } from '@/components/ui/button'
 import {
@@ -28,7 +28,7 @@ interface ImportDialogProps {
 export function ImportDialog({ baseId, documents, pdfCloud, target, onClose }: ImportDialogProps) {
   const [paste, setPaste] = useState(false)
   const [file, setFile] = useState<File>()
-  const [parseMode, setParseMode] = useState<ParseMode>('browser')
+  const [cloudSelected, setCloudSelected] = useState(false)
   const [text, setText] = useState('')
   const [title, setTitle] = useState(target?.name ?? '')
   const [choice, setChoice] = useState('')
@@ -36,12 +36,14 @@ export function ImportDialog({ baseId, documents, pdfCloud, target, onClose }: I
   const name = paste && inputName && !/\.(md|txt)$/i.test(inputName) ? inputName + '.txt' : inputName
   const duplicates = !target ? documents.filter((doc) => doc.name === name) : []
   const plugin = findPlugin(name)
+  const isPdf = plugin?.extension === '.pdf'
+  const parseMode = cloudSelected && pdfCloud && plugin?.cloud ? 'cloud' : isPdf ? 'auto' : 'browser'
   function busy(doc: KnowledgeDocument) {
     return !!doc.pending && (!doc.pending.canReplace || currentProgress().has(doc.pending.id))
   }
   function changed() {
     setChoice('')
-    setParseMode('browser')
+    setCloudSelected(false)
   }
 
   function submit() {
@@ -73,8 +75,8 @@ export function ImportDialog({ baseId, documents, pdfCloud, target, onClose }: I
           <DialogTitle>{target ? '替换文档' : '导入文档'}</DialogTitle>
           <DialogDescription className="wrap-anywhere">
             {target && `「${target.name}」将在新版本可用后更新。`}
-            文档文本会发送给在线向量模型，用于检索。请确认你可以分享这些资料。
-            提交后可继续聊天或切换知识库，完成后会通知你。请保持此标签页打开。
+            原件会上传至知识库私有存储，正文分批发送给在线向量模型用于检索，可能产生费用。请确认可以分享这些资料。
+            提交后可继续聊天或切换知识库，请保持标签页打开直至收到通知。
           </DialogDescription>
         </DialogHeader>
         <form
@@ -154,35 +156,40 @@ export function ImportDialog({ baseId, documents, pdfCloud, target, onClose }: I
             {!paste && plugin?.cloud && (
               <fieldset className="grid gap-2 text-sm">
                 <legend className="mb-2 font-medium">解析方式</legend>
-                {(
-                  [
-                    ['browser', '浏览器提取文字'],
-                    ['auto', '自动选择（任一页缺少文字时整份交给云端）'],
-                    ['cloud', '云端 AI 识别']
-                  ] as const
-                ).map(
-                  ([value, label]) =>
-                    (value !== 'auto' || plugin.output === 'pages') && (
-                      <label key={value} className="flex items-center gap-2 has-disabled:opacity-50">
-                        <input
-                          type="radio"
-                          name="parser"
-                          disabled={!pdfCloud && value !== 'browser'}
-                          checked={parseMode === value}
-                          onChange={() => setParseMode(value)}
-                        />
-                        {label}
-                      </label>
-                    )
-                )}
-                {parseMode !== 'browser' && pdfCloud ? (
-                  <p className="text-xs text-gold">云端解析会将整份原件发送至 {pdfCloud.label}，服务商可能收费。</p>
-                ) : (
+                <div className="flex gap-6">
+                  <label className="flex items-center gap-2">
+                    <input
+                      type="radio"
+                      name="parser"
+                      checked={parseMode !== 'cloud'}
+                      onChange={() => setCloudSelected(false)}
+                    />
+                    {isPdf ? '自动' : '浏览器提取文字'}
+                  </label>
+                  <label className="flex items-center gap-2 has-disabled:opacity-50">
+                    <input
+                      type="radio"
+                      name="parser"
+                      disabled={!pdfCloud}
+                      checked={parseMode === 'cloud'}
+                      onChange={() => setCloudSelected(true)}
+                    />
+                    {isPdf ? '云端' : '云端 AI 识别'}
+                  </label>
+                </div>
+                {!pdfCloud ? (
                   <p className="text-xs text-muted-foreground">
-                    {plugin.output === 'pages' && '浏览器只读取文字层，扫描件需要云端识别。'}
-                    {!pdfCloud && '当前站点未启用云端识别。'}
+                    当前站点未启用云端识别。
+                    {isPdf && '自动模式仍可在浏览器中解析，遇到需要识别的页面会停止并提示页码。'}
                   </p>
-                )}
+                ) : isPdf ? (
+                  <p className="text-xs leading-relaxed text-gold">
+                    「自动」只发送浏览器读不全的页面，可能是部分或全部页面。「云端」直接发送整份原件。第三方解析服务{' '}
+                    {pdfCloud.label} 可能收费。
+                  </p>
+                ) : parseMode === 'cloud' ? (
+                  <p className="text-xs text-gold">云端解析会将整份原件发送至 {pdfCloud.label}，服务商可能收费。</p>
+                ) : null}
               </fieldset>
             )}
             {duplicates.length > 0 && (

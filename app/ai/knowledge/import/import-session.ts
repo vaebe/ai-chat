@@ -46,7 +46,11 @@ export function startImport(input: ImportInput) {
   function fail(message: string) {
     if (!active.has(id)) return
     finish()
-    toast.error(label + '导入失败', { id, description: message })
+    toast.error(label + '导入失败', {
+      id,
+      description: message,
+      classNames: { description: 'max-h-60 overflow-y-auto' }
+    })
   }
   worker.onerror = () => fail('解析进程异常，请重新导入')
   worker.onmessageerror = () => fail('无法读取解析结果')

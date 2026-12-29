@@ -430,6 +430,17 @@ test('自动 PDF 遇到尚不能识别的部分页面，提示原页码和原因
   assert.equal(env.calls.length, 0)
 })
 
+test('未启用云端时，连续扫描页合并提示原页码范围，保留独立的图文页及原因', async (t) => {
+  useNodePdf(t)
+  const env = fixture()
+  const file = new File(
+    [pdfSample(['first', '', '', '', {}, { text: 'title', drawing: '40 420 310 120 re f' }, 'last'])],
+    '讲义.pdf'
+  )
+  await assert.rejects(run(env, file, 'auto'), /第 2–4 页.*未提取到文字.*第 6 页.*未提取的图文/)
+  assert.equal(env.objects.size, 0)
+})
+
 function captureCloud(texts) {
   const uploads = []
   const cloud = llamaParse('offline', async (url, init) => {
