@@ -1,10 +1,10 @@
 import { getFileHash, uploadFile } from '@/lib/browser-upload'
-import { pluginFor, validateUpload, type ParseMode } from './formats.ts'
+import { pdfCloudDisabled, pluginFor, validateUpload, type ParseMode } from './formats.ts'
 import { makePlan, type Section } from './split.ts'
 import { pdfPageSequence, type PdfInspection, type PdfPage } from './pdf.ts'
 import { browserResultBytes, planBytes, PlanError } from './limits.ts'
 import type { ImportResult, UploadTicket, VersionProgress } from '../types.ts'
-import { resultOf } from '@/lib/http'
+import { HttpError, resultOf } from '@/lib/http'
 
 export type ImportInput = {
   file: File
@@ -19,6 +19,7 @@ async function postKnowledge<T>(url: string, init: RequestInit, request: typeof 
   const payload = await response.json().catch(() => {
     throw new Error('导入服务暂时不可用，请稍后重试')
   })
+  if (payload?.code === pdfCloudDisabled) throw new HttpError(pdfCloudDisabled, payload.msg)
   return resultOf<T>(payload)
 }
 
@@ -83,7 +84,7 @@ export async function importFile(
     preparation: local ? 'worker' : 'worker-cloud',
     pdfSelection
   }).catch((error) => {
-    if (!inspection || !(error instanceof Error) || !error.message.includes('云端解析未启用')) throw error
+    if (!inspection || !(error instanceof HttpError) || error.status !== pdfCloudDisabled) throw error
     throw new Error('云端解析未启用，以下页面需要识别。' + recognitionDetails(inspection.needsRecognition))
   })
   if (!ticket.url) {
@@ -110,7 +111,7 @@ export async function importFile(
       plan = split(merged)
     } catch (error) {
       // 分片还会过滤页脚等内容。根据实际分片结果结束失败版本，避免替换被上传授权锁住。
-      if (plugin.extension !== '.pdf' || !(error instanceof PlanError)) throw error
+      if (!plugin.supportsPdfSelection || !(error instanceof PlanError)) throw error
       await post(url + '/complete', { digest, planFailure: error.reason })
       throw error
     }

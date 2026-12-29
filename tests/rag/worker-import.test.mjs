@@ -180,22 +180,7 @@ test('解析结果不可越过页边界，不接受错版本、越界切点、�
 })
 
 test('DOCX 云端解析使用真实 MIME 和文件扩展名，只提交一次，任务号不发给浏览器', async () => {
-  let posts = 0
-  const cloud = llamaParse('test-key', async (url, init) => {
-    if (init.method === 'POST') {
-      posts++
-      const file = init.body.get('file')
-      assert.equal(file.name, 'document.docx')
-      assert.equal(file.type, pluginFor('d.docx').mime)
-      assert.equal(JSON.parse(init.body.get('configuration')).page_ranges, undefined)
-      return Response.json({ id: 'job' })
-    }
-    return Response.json({
-      job: { id: 'job', status: 'COMPLETED' },
-      markdown: { pages: [{ page_number: 1, success: true, markdown: '标题和正文' }] }
-    })
-  })
-  const env = fixture({ cloud })
+  const { env, requests, uploads } = captureCloud(['标题和正文'])
   const bytes = docxSample()
   const name = '云端.docx',
     digest = hash('sha256', bytes)
@@ -211,7 +196,15 @@ test('DOCX 云端解析使用真实 MIME 和文件扩展名，只提交一次，
   await assert.rejects(env.api.recognize('B', id), { status: 404 })
   assert.deepEqual(await env.api.recognize('A', id), { status: 'pending' })
   const result = await env.api.recognize('A', id)
-  assert.equal(posts, 1)
+  assert.deepEqual(uploads, [bytes])
+  assert.deepEqual(
+    requests.map(({ method }) => method),
+    ['POST', 'GET']
+  )
+  const body = requests[0].body
+  assert.equal(body.get('file').name, 'document.docx')
+  assert.equal(body.get('file').type, pluginFor(name).mime)
+  assert.equal(JSON.parse(body.get('configuration')).page_ranges, undefined)
   assert.equal(result.pages[0].text, '标题和正文')
   await env.api.complete('A', id, makePlan(name, result.pages, digest))
   await finish(env, id)
@@ -234,7 +227,7 @@ test('DOCX 替换时云端只返回空白，服务端立即结束失败版本，
   })
   env.objects.set(new URL(ticket.url).pathname.slice(1), bytes)
   assert.deepEqual(await env.api.recognize('A', ticket.versionId), { status: 'pending' })
-  await assert.rejects(env.api.recognize('A', ticket.versionId), /没有可提取的文字/)
+  await assert.rejects(env.api.recognize('A', ticket.versionId), /云端未识别到可建立索引的正文/)
   const status = await env.api.status('A', ticket.versionId)
   assert.equal(status.status, 'failed')
   assert.equal(status.canReplace, true)
@@ -408,24 +401,13 @@ test('自动 PDF 全为空白插页时明确提示无可索引内容，不上传
 test('全扫描 PDF 先保留所有待识别页，自动导入只提交一次原件并取得逐页结果', async (t) => {
   useNodePdf(t)
   const bytes = pdfSample(['', '', ''])
-  const requests = []
-  const cloud = llamaParse('offline', async (url, init) => {
-    requests.push(init.method)
-    if (init.method === 'POST' && url.endsWith('/parse/upload')) {
-      assert.deepEqual(new Uint8Array(await init.body.get('file').arrayBuffer()), bytes)
-      return Response.json({ id: 'scan' })
-    }
-    assert.equal(url, 'https://api.cloud.llamaindex.ai/api/v2/parse/scan?expand=markdown')
-    return Response.json({
-      job: { id: 'scan', status: 'COMPLETED' },
-      markdown: {
-        pages: [1, 2, 3].map((page_number) => ({ page_number, markdown: '正文' + page_number, success: true }))
-      }
-    })
-  })
-  const env = fixture({ cloud })
+  const { env, requests, uploads } = captureCloud(['正文1', '正文2', '正文3'])
   const { versionId: id } = await run(env, new File([bytes], '扫描.pdf'), 'auto')
-  assert.deepEqual(requests, ['POST', 'GET'])
+  assert.deepEqual(uploads, [bytes])
+  assert.deepEqual(
+    requests.map(({ method }) => method),
+    ['POST', 'GET']
+  )
   assert.equal((await env.preview('A', id)).text, '正文1\n正文2\n正文3')
 })
 
@@ -470,9 +452,25 @@ test('未启用云端时，连续扫描页合并提示原页码范围，保留�
   assert.equal(env.objects.size, 0)
 })
 
+test('自动识别仅在服务未启用时列出受影响页码，服务端文案变化不影响判断', async (t) => {
+  useNodePdf(t)
+  const file = new File([pdfSample(['first', ''])], '讲义.pdf')
+  const input = { file, mode: 'auto', target: { name: file.name, requestId: 'unavailable', baseId: 'manuals' } }
+  const attempt = (code, msg) =>
+    importFile(
+      input,
+      () => {},
+      async () => Response.json({ code, msg }, { status: code })
+    )
+  await assert.rejects(attempt(424, '缺少解析服务配置'), /第 2 页.*未提取到文字/)
+  await assert.rejects(attempt(400, '申请无效'), { message: '申请无效' })
+})
+
 function captureCloud(texts) {
   const uploads = []
+  const requests = []
   const cloud = llamaParse('offline', async (url, init) => {
+    requests.push(init)
     if (init.method === 'POST' && url.endsWith('/parse/upload')) {
       uploads.push(new Uint8Array(await init.body.get('file').arrayBuffer()))
       return Response.json({ id: 'server-job' })
@@ -484,7 +482,7 @@ function captureCloud(texts) {
       markdown: { pages: texts.map((markdown, i) => ({ page_number: i + 1, success: true, markdown })) }
     })
   })
-  return { env: fixture({ cloud }), uploads }
+  return { env: fixture({ cloud }), uploads, requests }
 }
 
 async function pageImages(bytes, expectedCount, numbers) {

@@ -167,7 +167,7 @@ export async function processCloudPdf(
   if (state && !state.jobId) return { status: 'submitted' as const }
   if (state && now() - +state.submittedAt > 24 * 60 * 60_000) throw new HttpError(400, '云端解析任务超时，请重新导入')
 
-  const isPdf = /\.pdf$/i.test(version.name)
+  const isPdf = pluginFor(version.name).supportsPdfSelection
   async function submit() {
     let bytes = await readBytes()
     // DOCX 的分页取决于服务端排版，提交前没有可靠的页数。
@@ -204,6 +204,8 @@ export async function processCloudPdf(
     : await submit()
   if (result.status === 'pending') return { ...result, pageCount: isPdf ? pageCount : undefined }
   // 只有 PDF 需要等浏览器合并本地页后再判断全文是否为空。
-  const pages = isPdf ? pdfPageSequence(result.pages, pageCount) : pdfPages(result.pages)
+  const pages = isPdf
+    ? pdfPageSequence(result.pages, pageCount)
+    : pdfPages(result.pages, undefined, '云端未识别到可建立索引的正文')
   return { status: 'ready' as const, pages }
 }

@@ -36,7 +36,7 @@ export function ImportDialog({ baseId, documents, pdfCloud, target, onClose }: I
   const name = paste && inputName && !/\.(md|txt)$/i.test(inputName) ? inputName + '.txt' : inputName
   const duplicates = !target ? documents.filter((doc) => doc.name === name) : []
   const plugin = findPlugin(name)
-  const isPdf = plugin?.extension === '.pdf'
+  const isPdf = plugin?.supportsPdfSelection
   const parseMode = cloudSelected && pdfCloud && plugin?.cloud ? 'cloud' : isPdf ? 'auto' : 'browser'
   function busy(doc: KnowledgeDocument) {
     return !!doc.pending && (!doc.pending.canReplace || currentProgress().has(doc.pending.id))

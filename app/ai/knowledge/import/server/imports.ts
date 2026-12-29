@@ -6,7 +6,7 @@ import { HttpError, missing } from '@/lib/http'
 import type { ImportResult, UploadTicket } from '@/app/ai/knowledge/types'
 import { sourceText } from '@/app/ai/knowledge/import/split'
 import { planBytes, fileBytes, PlanError } from '@/app/ai/knowledge/import/limits'
-import { pluginFor, validateUpload } from '@/app/ai/knowledge/import/formats'
+import { pdfCloudDisabled, pluginFor, validateUpload } from '@/app/ai/knowledge/import/formats'
 import { validatePlan } from './validate-plan.ts'
 import { dimensions, indexProfile } from '@/app/ai/knowledge/search/profile'
 import {
@@ -162,9 +162,12 @@ export function createImports({ store, files, embed, cloud, clock = Date.now }: 
   async function authorize(userId: string, input: unknown): Promise<UploadTicket> {
     const info = ticket.parse(input)
     const { maxBytes } = validateUpload(info.name, info.size)
-    if (info.pdfSelection && (info.preparation !== 'worker-cloud' || !/\.pdf$/i.test(info.name)))
+    const plugin = pluginFor(info.name)
+    if (info.pdfSelection && (info.preparation !== 'worker-cloud' || !plugin.supportsPdfSelection))
       throw new HttpError(400, '仅云端识别 PDF 时可指定页码')
-    if (info.preparation === 'worker-cloud' && (!cloud || !pluginFor(info.name).cloud))
+    if (info.preparation === 'worker-cloud' && !cloud && plugin.supportsPdfSelection)
+      throw new HttpError(pdfCloudDisabled, '云端解析未启用')
+    if (info.preparation === 'worker-cloud' && (!cloud || !plugin.cloud))
       throw new HttpError(400, '云端解析未启用或格式不支持')
     const { v, unchanged } = await store.atomic(userId, async (tx) => {
       const reservation = await reserve(tx, userId, info)
@@ -275,7 +278,7 @@ export function createImports({ store, files, embed, cloud, clock = Date.now }: 
     const { v } = reserved
     if (!reserved.claimed) return result(v, true)
     try {
-      if (v.preparation === 'worker-cloud' && /\.pdf$/i.test(v.name)) {
+      if (v.preparation === 'worker-cloud' && pluginFor(v.name).supportsPdfSelection) {
         const failure = failedPlan.safeParse(payload).data
         if (failure?.digest === v.digest) throw new PlanError(failure.planFailure)
       }

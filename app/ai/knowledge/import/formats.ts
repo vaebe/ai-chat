@@ -4,6 +4,8 @@ import type { PdfInspection } from './pdf.ts'
 import { fileBytes, pdfBytes, textBytes } from './limits.ts'
 
 export type ParseMode = 'browser' | 'cloud' | 'auto'
+// 上传申请依赖的 PDF 识别服务未配置，Worker 据此补充原页码。
+export const pdfCloudDisabled = 424
 export type DocumentPlugin = {
   extension: string
   hint: string
@@ -12,6 +14,7 @@ export type DocumentPlugin = {
   signature?: string
   output: 'text' | 'paragraphs' | 'pages'
   cloud?: boolean
+  supportsPdfSelection?: boolean
   // null 表示整份交给云端。自动选页保留本地正文和缺少的原页码。
   read: (file: File, mode: ParseMode) => Promise<string | Section[] | PdfInspection | null>
 }
@@ -38,6 +41,7 @@ const pdf: DocumentPlugin = {
   signature: '255044462d',
   output: 'pages',
   cloud: true,
+  supportsPdfSelection: true,
   async read(file, mode) {
     const { preparePdf } = await import('./browser-pdf.ts')
     const result = await preparePdf(file, mode)

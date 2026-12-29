@@ -69,7 +69,7 @@ test('浏览器提交已绑定原件的分片，发布后从分页缓存读取',
 })
 test('拒绝未启用云端、错误摘要和替换云端识别正文', async () => {
   const env = fixture()
-  await assert.rejects(authorize(env), { status: 400 })
+  await assert.rejects(authorize(env), { status: 424 })
   const id = await authorize(env, 'worker')
   await assert.rejects(env.api.complete('A', id, makePlan(input.name, pages, 'bad')), { status: 400 })
   const cloud = fixture({ cloud: { id: 'test', parse: async () => ({ status: 'ready', pages }) } })
