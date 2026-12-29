@@ -85,7 +85,7 @@ cp .env.example .env
 
 已有知识库本次升级也要重新执行 `prisma/knowledge.sql`，给 `document_version` 添加 `cloudSource`、`cloudKeyHash`，给 `document_pdf` 添加 `credits`。新库和已有库都要接着执行 [llamaparse.sql](prisma/llamaparse.sql) 创建个人配置表。
 
-站点默认 Key 使用服务端变量 `LLAMA_CLOUD_API_KEY`。如需让用户保存自己的项目 Key，请用 `openssl rand -base64 32` 生成独立的 `LLAMA_KEY_ENCRYPTION_KEY`。所有连接同一数据库的实例都要使用同一份加密密钥。请单独备份，直接更换会导致已保存的 Key 无法读取。
+站点默认 Key 使用服务端变量 `LLAMA_CLOUD_API_KEY`。用户也可以在「个人配置」中填写自己的 LlamaCloud 项目 Key。
 
 ### 启动应用
 

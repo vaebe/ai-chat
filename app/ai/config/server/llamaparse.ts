@@ -1,32 +1,20 @@
 import 'server-only'
-import { createCipheriv, createDecipheriv, randomBytes } from 'node:crypto'
 import { z } from 'zod'
 import { sql } from '@/lib/db'
 import { HttpError } from '@/lib/http'
 
 export type LlamaSettings = { source: 'site' | 'personal'; last4: string | null }
-type PersonalKey = { key: string; projectId: string; organizationId: string }
+const personalKey = z.object({
+  key: z.string().regex(/^[!-~]{5,512}$/),
+  projectId: z.string().min(1),
+  organizationId: z.string().min(1)
+})
+type PersonalKey = z.infer<typeof personalKey>
 const defaults: LlamaSettings = { source: 'site', last4: null }
 
 export async function getLlamaSettings(userId: string): Promise<LlamaSettings> {
   const [row] = await sql<LlamaSettings>('SELECT source, last4 FROM llamaparse_settings WHERE "userId" = $1', [userId])
   return row ?? defaults
-}
-
-function encryptionKey() {
-  const value = process.env.LLAMA_KEY_ENCRYPTION_KEY?.trim()
-  const key = Buffer.from(value ?? '', 'base64')
-  if (key.length !== 32 || key.toString('base64') !== value) throw new HttpError(503, '站点尚未配置个人 Key 加密密钥')
-  return key
-}
-
-// 每次保存使用新的随机数，并把密文绑定到登录账号。存储顺序为 IV、认证标签、密文。
-function encrypt(userId: string, secret: Buffer, value: PersonalKey) {
-  const iv = randomBytes(12)
-  const cipher = createCipheriv('aes-256-gcm', secret, iv)
-  cipher.setAAD(Buffer.from(userId))
-  const encrypted = Buffer.concat([cipher.update(JSON.stringify(value)), cipher.final()])
-  return Buffer.concat([iv, cipher.getAuthTag(), encrypted]).toString('base64')
 }
 
 // 只供服务端复测、查额度和解析使用，不能把返回值传给客户端。
@@ -35,15 +23,10 @@ export async function getPersonalKey(userId: string): Promise<PersonalKey> {
     userId
   ])
   if (!row) throw new HttpError(404, '尚未保存个人 Key')
-  const bytes = Buffer.from(row.credential, 'base64')
-  const key = encryptionKey()
   try {
-    const decipher = createDecipheriv('aes-256-gcm', key, bytes.subarray(0, 12))
-    decipher.setAAD(Buffer.from(userId))
-    decipher.setAuthTag(bytes.subarray(12, 28))
-    return JSON.parse(Buffer.concat([decipher.update(bytes.subarray(28)), decipher.final()]).toString())
+    return personalKey.parse(JSON.parse(row.credential))
   } catch {
-    throw new HttpError(503, '无法读取已保存的个人 Key，请检查站点加密配置')
+    throw new HttpError(503, '无法读取个人 Key，请在个人配置中重新填写')
   }
 }
 
@@ -78,9 +61,8 @@ async function checkProject(key: string): Promise<PersonalKey> {
 
 export async function savePersonalKey(userId: string, input: string) {
   const key = typeof input === 'string' ? input.trim() : ''
-  if (!/^[!-~]{5,512}$/.test(key)) throw new HttpError(400, '请填写有效的 LlamaCloud 项目 Key')
-  const secret = encryptionKey()
-  const credential = encrypt(userId, secret, await checkProject(key))
+  if (!personalKey.shape.key.safeParse(key).success) throw new HttpError(400, '请填写有效的 LlamaCloud 项目 Key')
+  const credential = JSON.stringify(await checkProject(key))
   const [settings] = await sql<LlamaSettings>(
     `INSERT INTO llamaparse_settings ("userId", source, last4, credential)
      VALUES ($1, 'personal', $2, $3)

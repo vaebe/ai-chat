@@ -1,6 +1,5 @@
 import './offline.mjs'
 import assert from 'node:assert/strict'
-import { randomBytes } from 'node:crypto'
 import { readFile } from 'node:fs/promises'
 import { createRequire, registerHooks } from 'node:module'
 import { after, test } from 'node:test'
@@ -43,7 +42,6 @@ const migration = await readFile(new URL('../../prisma/llamaparse.sql', import.m
 await db.exec(migration)
 await db.exec(migration)
 const defaults = { source: 'site', last4: null }
-process.env.LLAMA_KEY_ENCRYPTION_KEY = randomBytes(32).toString('base64')
 const first = 'llx-test-project-3456'
 const personal = { source: 'personal', last4: '3456' }
 const projects = () => Response.json({ items: [{ id: 'p1', organization_id: 'org1' }] })
@@ -66,7 +64,7 @@ test('个人 Key 仅接受同源已登录的 JSON 提交，无效输入不会发
   assert.deepEqual((await settings.readLlamaSettings()).data, defaults)
 })
 
-test('首次保存和复测各发一次只读项目查询，同账号再次登录只能看到末四位', async (t) => {
+test('个人 Key 和项目标识以明文保存，保存、读取和复测只返回来源和末四位', async (t) => {
   session.userId = 'owner'
   const calls = []
   t.mock.method(globalThis, 'fetch', async (url, init) => {
@@ -79,6 +77,8 @@ test('首次保存和复测各发一次只读项目查询，同账号再次登�
     return projects()
   })
   assert.deepEqual((await save(first)).data, personal)
+  const { rows } = await db.query('SELECT credential FROM llamaparse_settings WHERE "userId" = $1', [session.userId])
+  assert.deepEqual(JSON.parse(rows[0].credential), { key: first, projectId: 'p1', organizationId: 'org1' })
   session.userId = null
   assert.equal((await settings.testLlamaKey()).code, 401)
   session.userId = 'owner'
@@ -127,7 +127,7 @@ test('同账号切回站点仍可复测和重新启用，移除后无法再复�
   assert.equal(api.mock.callCount(), 2)
 })
 
-test('两个账号的读取、复测、替换与删除互不影响，错误的加密密钥不能解出原凭据', async (t) => {
+test('两个账号的读取、复测、替换与删除互不影响', async (t) => {
   const ids = []
   t.mock.method(globalThis, 'fetch', async (_, init) => {
     ids.push(init.headers.Authorization === 'Bearer ' + first ? 'A' : 'B')
@@ -144,15 +144,6 @@ test('两个账号的读取、复测、替换与删除互不影响，错误的�
   assert.deepEqual((await settings.testLlamaKey('A')).data, { source: 'personal', last4: '6789' })
   await settings.removeLlamaKey('A')
   session.userId = 'A'
-  const original = process.env.LLAMA_KEY_ENCRYPTION_KEY
-  try {
-    process.env.LLAMA_KEY_ENCRYPTION_KEY = randomBytes(32).toString('base64')
-    assert.equal((await settings.testLlamaKey()).code, 503)
-    delete process.env.LLAMA_KEY_ENCRYPTION_KEY
-    assert.equal((await save('llx-not-saved-5678')).code, 503)
-  } finally {
-    process.env.LLAMA_KEY_ENCRYPTION_KEY = original
-  }
   assert.deepEqual((await settings.testLlamaKey()).data, personal)
   assert.deepEqual(ids, ['A', 'B', 'B', 'B', 'A'])
 })

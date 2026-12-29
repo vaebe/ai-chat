@@ -27,11 +27,11 @@ DOCX 默认选择「浏览器提取文字」，按段落引用。选择「云端
 
 ## 启用与部署
 
-1. 新库按[README 的知识库配置](../../../README.md#启用知识库)初始化。已有知识库也要在升级前应用 [knowledge.sql](../../../prisma/knowledge.sql) 和 [llamaparse.sql](../../../prisma/llamaparse.sql)。前者增加云端任务来源、密钥摘要和暂存点数，后者保存每个账号的加密配置。已有预览和引用无需重建。
+1. 新库按[README 的知识库配置](../../../README.md#启用知识库)初始化。已有知识库也要在升级前应用 [knowledge.sql](../../../prisma/knowledge.sql) 和 [llamaparse.sql](../../../prisma/llamaparse.sql)。前者增加云端任务来源、密钥摘要和暂存点数，后者保存每个账号的解析来源和个人 Key。已有预览和引用无需重建。
 2. 按 [.env.example](../../../.env.example) 配好数据库、存储和向量服务。确认私有桶允许浏览器签名直传和桶内复制。用 `pnpm dev` 或 `pnpm build` 生成浏览器 worker、字符映射和字体，见[准备脚本](../../../scripts/pdf-assets.mjs)。[Next.js 配置](../../../next.config.ts)给服务端校验和旧版预览打包服务端资源。
 3. 浏览器逐批调用 [处理接口](../../../app/api/knowledge/versions/%5Bid%5D/process/route.ts)，每批同步写入向量。无需配置队列或导入调度器。
 4. 需要清理过期文件、聊天附件和取消标记时，定时调用 `GET /api/knowledge/jobs`，携带 `Authorization: Bearer <CRON_SECRET>`。维护接口不会推进导入。
-5. 站点默认使用 `LLAMA_CLOUD_API_KEY`。用户可在「个人配置」里启用自己的项目 Key，无需站点提供 Key。保存个人 Key 前，按 [README](../../../README.md) 配好服务端加密密钥。如果两种来源都没启用，仍可在浏览器提取文字，需要识别时会提示页码。
+5. 站点默认使用 `LLAMA_CLOUD_API_KEY`。用户可在「个人配置」里启用自己的项目 Key，无需站点提供 Key。个人 Key 以明文存入数据库，配置页面只显示末四位。如果两种来源都没启用，仍可在浏览器提取文字，需要识别时会提示页码。
 
 ## 文件限制、费用和恢复
 

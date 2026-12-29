@@ -1,6 +1,6 @@
 import './offline.mjs'
 import assert from 'node:assert/strict'
-import { hash, randomBytes, randomUUID } from 'node:crypto'
+import { hash, randomUUID } from 'node:crypto'
 import { readFile } from 'node:fs/promises'
 import { createRequire, registerHooks } from 'node:module'
 import { after, test } from 'node:test'
@@ -45,7 +45,6 @@ for (const name of ['knowledge', 'llamaparse']) {
 }
 await db.exec(`INSERT INTO knowledge_base (id,"userId",name) VALUES ('manuals','A','手册')`)
 await db.exec('CREATE TABLE conversation_knowledge_base ("userId" text, "baseId" text)')
-process.env.LLAMA_KEY_ENCRYPTION_KEY = randomBytes(32).toString('base64')
 const personal = 'offline-personal'
 const site = 'offline-site'
 const bytes = pdfSample(['local', ''])
@@ -194,12 +193,10 @@ test('点数缺失仍可入库，停用 Key 后只续索引和复用已完成版
   service.mock.mockImplementationOnce(async () => Response.json({ items: [{ id: 'p', organization_id: 'org' }] }))
   await savePersonalKey('A', personal)
   service.mock.resetCalls()
-  const secret = process.env.LLAMA_KEY_ENCRYPTION_KEY
-  t.after(() => {
-    process.env.LLAMA_KEY_ENCRYPTION_KEY = secret
-  })
-  delete process.env.LLAMA_KEY_ENCRYPTION_KEY
-  await assert.rejects(authorize('personal'), { status: 503 })
+  process.env.LLAMA_CLOUD_API_KEY = site
+  await db.query('UPDATE llamaparse_settings SET credential = $1 WHERE "userId" = $2', ['{}', 'A'])
+  await assert.rejects(authorize('personal'), /重新填写/)
+  assert.equal((await getKnowledgeBase('manuals')).data.pdfCloud, 'personal')
   assert.equal((await authorize('personal', documentId)).status, 'pending')
   assert.equal((await api.processVersion('A', versionId, 0, true)).status, 'ready')
   const reused = await authorize('personal', documentId)
