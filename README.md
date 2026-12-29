@@ -58,6 +58,8 @@ cp .env.example .env
 
 知识库默认开启。使用支持 pgvector 的 PostgreSQL，在同一事务中依次执行 [knowledge.sql](prisma/knowledge.sql) 和 [rag-chat.sql](prisma/rag-chat.sql)。已有知识库升级 PDF 自动选页功能时，需重新应用 `prisma/knowledge.sql`。
 
+再执行 [llamaparse.sql](prisma/llamaparse.sql) 创建个人配置表。站点默认 Key 使用服务端变量 `LLAMA_CLOUD_API_KEY`。如需让用户保存自己的项目 Key，请用 `openssl rand -base64 32` 生成独立的 `LLAMA_KEY_ENCRYPTION_KEY`。所有连接同一数据库的实例都要使用同一份加密密钥。请单独备份，直接更换会导致已保存的 Key 无法读取。
+
 ### 启动应用
 
 ```bash
