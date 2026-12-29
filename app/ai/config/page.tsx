@@ -1,7 +1,7 @@
 'use client'
 
-import { useRef, useState } from 'react'
-import { ArrowUpRight, FileText } from 'lucide-react'
+import { useRef, useState, useTransition } from 'react'
+import { ArrowUpRight, FileText, RefreshCw } from 'lucide-react'
 import { toast } from 'sonner'
 import { ResourceStatus, useResource } from '@/app/ai/components/resource'
 import { Button } from '@/components/ui/button'
@@ -17,6 +17,7 @@ import { Input } from '@/components/ui/input'
 import type { ApiResponse } from '@/lib/http'
 import type { LlamaSettings } from './server/llamaparse'
 import { readLlamaSettings, removeLlamaKey, setLlamaSource, testLlamaKey } from './actions'
+import { quotaLabel, readQuota } from './quota'
 
 export default function ConfigPage() {
   const { data, error, refresh } = useResource(readLlamaSettings)
@@ -36,6 +37,33 @@ async function saveKey(key: string): Promise<ApiResponse<LlamaSettings>> {
     redirect: 'error'
   })
   return response.json()
+}
+
+function ProjectQuota({ disabled }: { disabled: boolean }) {
+  const { data, error, refresh } = useResource(readQuota)
+  const [refreshing, startTransition] = useTransition()
+  const loading = data === undefined && !error
+  return (
+    <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg bg-muted/50 px-3 py-2">
+      <div className="space-y-1 tabular-nums" role="status">
+        <p>{loading ? '正在查询项目额度…' : quotaLabel(data ?? null)}</p>
+        {data && (
+          <time className="text-xs text-muted-foreground" dateTime={data.updatedAt}>
+            更新于 {new Date(data.updatedAt).toLocaleString('zh-CN')}
+          </time>
+        )}
+      </div>
+      <Button
+        variant="ghost"
+        size="sm"
+        disabled={disabled || loading || refreshing}
+        onClick={() => startTransition(refresh)}
+      >
+        <RefreshCw className="size-4" />
+        {refreshing ? '刷新中…' : '刷新额度'}
+      </Button>
+    </div>
+  )
 }
 
 function LlamaCard({ initial }: { initial: LlamaSettings }) {
@@ -165,6 +193,8 @@ function LlamaCard({ initial }: { initial: LlamaSettings }) {
           </div>
         )
       )}
+
+      {personal && !editing && <ProjectQuota disabled={busy} />}
 
       <Dialog open={removing} onOpenChange={(open) => !busy && setRemoving(open)}>
         <DialogContent>
