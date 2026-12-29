@@ -219,6 +219,35 @@ test('DOCX 云端解析使用真实 MIME 和文件扩展名，只提交一次，
   await assert.rejects(env.api.recognize('A', id), { status: 409 })
 })
 
+test('DOCX 替换时云端只返回空白，服务端立即结束失败版本，保留旧版并允许重新导入', async () => {
+  const { env, uploads } = captureCloud(['', '  '])
+  const name = '手册.docx'
+  const original = await run(env, new File([docxSample(['OldContent'])], name))
+  const bytes = docxSample(['NewContent'])
+  const target = { name, baseId: 'manuals', documentId: original.documentId }
+  const ticket = await env.api.authorize('A', {
+    ...target,
+    requestId: 'empty',
+    preparation: 'worker-cloud',
+    digest: hash('sha256', bytes),
+    size: bytes.length
+  })
+  env.objects.set(new URL(ticket.url).pathname.slice(1), bytes)
+  assert.deepEqual(await env.api.recognize('A', ticket.versionId), { status: 'pending' })
+  await assert.rejects(env.api.recognize('A', ticket.versionId), /没有可提取的文字/)
+  const status = await env.api.status('A', ticket.versionId)
+  assert.equal(status.status, 'failed')
+  assert.equal(status.canReplace, true)
+  assert.equal((await searchImported(env, original.versionId, 'OldContent')).selected[0].text, 'OldContent')
+  const retry = await importFile(
+    { file: new File([bytes], name), mode: 'browser', target: { ...target, requestId: 'retry' } },
+    () => {},
+    mockRequests(env)
+  )
+  assert.equal((await env.preview('A', retry.versionId)).text, 'NewContent')
+  assert.equal(uploads.length, 1)
+})
+
 test('未配置服务时显式选择云端会失败，不自动改变导入方式', async () => {
   const env = fixture()
   await assert.rejects(run(env, new File([docxSample()], 'a.docx'), 'cloud'), /云端解析未启用/)

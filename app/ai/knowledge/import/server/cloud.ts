@@ -4,7 +4,7 @@ import { pluginFor } from '@/app/ai/knowledge/import/formats'
 import { HttpError } from '@/lib/http'
 import type { ImportStore } from '@/app/ai/knowledge/server/documents'
 import type { Version } from '@/app/ai/knowledge/server/versions'
-import { maxPages, pdfPageSequence, textOptions, type CloudPdfParser } from '@/app/ai/knowledge/import/pdf'
+import { maxPages, pdfPages, pdfPageSequence, textOptions, type CloudPdfParser } from '@/app/ai/knowledge/import/pdf'
 import { pdfBytes } from '@/app/ai/knowledge/import/limits'
 
 const submitted = z.object({ id: z.string().regex(/^[\w-]{1,128}$/) })
@@ -191,5 +191,7 @@ export async function processCloudPdf(
     ? { result: await parser.parse({ jobId: state.jobId }), pageCount: state.pageCount }
     : await submit()
   if (result.status === 'pending') return { ...result, pageCount: isPdf ? pageCount : undefined }
-  return { status: 'ready' as const, pages: pdfPageSequence(result.pages, isPdf ? pageCount : undefined) }
+  // 只有 PDF 需要等浏览器合并本地页后再判断全文是否为空。
+  const pages = isPdf ? pdfPageSequence(result.pages, pageCount) : pdfPages(result.pages)
+  return { status: 'ready' as const, pages }
 }
