@@ -1,6 +1,6 @@
 import Link from 'next/link'
 import { usePathname } from 'next/navigation'
-import { BookOpenText } from 'lucide-react'
+import { BookOpenText, Settings2 } from 'lucide-react'
 import { UserButton } from '@clerk/nextjs'
 import { Brand } from '@/components/brand'
 import { Separator } from '@/components/ui/separator'
@@ -13,7 +13,7 @@ import { cn } from '@/lib/utils'
 
 function LayoutSidebar({ pending = false }: { pending?: boolean }) {
   const compact = useUIStore((state) => !state.showSidebar)
-  const inLibrary = usePathname().startsWith('/ai/knowledge')
+  const pathname = usePathname()
   const navItem = cn(
     'flex shrink-0 items-center gap-3 rounded-lg border-0 text-sm font-medium text-sidebar-foreground transition-colors hover:bg-gold/7 dark:hover:bg-gold/10 aria-[current=page]:bg-sidebar-accent aria-[current=page]:text-gold',
     compact ? 'size-10 justify-center' : 'h-10 w-full justify-start px-2.5'
@@ -44,13 +44,23 @@ function LayoutSidebar({ pending = false }: { pending?: boolean }) {
         <NewChat compact={compact} className={navItem} />
         <Link
           href="/ai/knowledge"
-          aria-current={inLibrary ? 'page' : undefined}
+          aria-current={pathname.startsWith('/ai/knowledge') ? 'page' : undefined}
           aria-label="我的知识库"
           title={compact ? '我的知识库' : undefined}
           className={navItem}
         >
           <BookOpenText className="size-[1.125rem]" />
           {!compact && '我的知识库'}
+        </Link>
+        <Link
+          href="/ai/config"
+          aria-current={pathname === '/ai/config' ? 'page' : undefined}
+          aria-label="个人配置"
+          title={compact ? '个人配置' : undefined}
+          className={navItem}
+        >
+          <Settings2 className="size-[1.125rem]" />
+          {!compact && '个人配置'}
         </Link>
       </nav>
       <div className={cn('flex min-h-0 flex-1 flex-col', compact && 'hidden')}>
