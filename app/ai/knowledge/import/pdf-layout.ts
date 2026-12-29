@@ -89,7 +89,7 @@ export async function graphicsCovered(
   doc: PDFDocumentProxy,
   page: PDFPageProxy,
   content: TextContent,
-  operationsFilter: (index: number) => boolean
+  operationsFilter?: (index: number) => boolean
 ) {
   // 使用原页方向，把文字基线和扫描底图一起转换到同一张限长缩略图，包含裁切框偏移和 UserUnit。
   const natural = page.getViewport({ scale: 1, rotation: 0 })
@@ -109,14 +109,17 @@ export async function graphicsCovered(
   const height = Math.floor(viewport.height)
   const surface = factory.create(width, height)
   try {
-    // 不画已经提取的文字，避免让文字本身成为“扫描底图已覆盖”的证据。
+    // 有文字时不画已经提取的文字，避免让文字本身成为“扫描底图已覆盖”的证据。
     await page.render({
       canvas: null,
       canvasContext: surface.context as unknown as CanvasRenderingContext2D,
       viewport,
       operationsFilter
     }).promise
-    return matchesLayout(surface.context.getImageData(0, 0, width, height), boxes)
+    const image = surface.context.getImageData(0, 0, width, height)
+    // 未读到文字时完整渲染，只有白纸才能确认为空白插页。
+    if (!operationsFilter) return image.data.every((value) => value === 255)
+    return matchesLayout(image, boxes)
   } finally {
     factory.destroy(surface)
   }

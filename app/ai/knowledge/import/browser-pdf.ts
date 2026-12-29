@@ -91,7 +91,9 @@ export async function readPages(task: PDFDocumentLoadingTask, OPS: typeof import
           needsRecognition.push({ page: number, reason: '文字层含乱码' })
           text = ''
         } else if (!text.trim()) {
-          if (hasGraphics || fnArray.some((op) => textPaint.has(op)))
+          text = ''
+          const painted = hasGraphics || fnArray.some((op) => textPaint.has(op))
+          if (painted && !(await graphicsCovered(doc, page, content)))
             needsRecognition.push({ page: number, reason: '页面有绘制内容，未提取到文字' })
         } else if (
           hasGraphics &&

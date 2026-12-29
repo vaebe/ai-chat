@@ -467,6 +467,21 @@ async function pageImages(bytes, expectedCount, numbers) {
   }
 }
 
+test('仅填充白底、绘制空格或裁剪路径的插页在原位留空，零识别请求', async (t) => {
+  useNodePdf(t)
+  const original = pdfSample([
+    'First',
+    { drawing: 'q 1 g 0 0 612 792 re f Q' },
+    '   ',
+    { drawing: 'q 0 0 612 792 re W n Q' },
+    'Last'
+  ])
+  const { env, uploads } = captureCloud([])
+  const { versionId: id } = await run(env, new File([original], '白底.pdf'), 'auto')
+  assert.equal(uploads.length, 0)
+  assert.equal((await env.preview('A', id)).text, 'First\n\n\n\nLast')
+})
+
 test('两页同样只读到页码，自动 PDF 仅提交还有扫描正文的一页', async (t) => {
   useNodePdf(t)
   const { scanDrawing } = await import('./file-samples.mjs')
