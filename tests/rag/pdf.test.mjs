@@ -114,6 +114,9 @@ test('LlamaParse 只提交一次原件，运行中复用任务，完成后保存
   assert.deepEqual(await read(), { status: 'pending', pageCount: 2 })
   const result = await read()
   assert.equal(result.status, 'ready')
+  // 浏览器未收到成功响应，再次轮询应取回已暂存的结果，不能重发或泄露给其他账号。
+  await assert.rejects(env.api.recognize('B', id), { status: 404 })
+  assert.deepEqual(await read(), result)
   await env.api.complete('A', id, makePlan(input.name, result.pages, input.digest))
   assert.equal((await env.api.processVersion('A', id, 0)).status, 'ready')
   assert.equal((await env.preview('A', id)).text, '中文手册\n扫描识别')
@@ -124,6 +127,48 @@ test('LlamaParse 只提交一次原件，运行中复用任务，完成后保存
   assert.equal(env.chunks.get(id)[1].page, 2)
   assert.deepEqual(calls, ['POST', 'GET', 'GET'])
   assert.equal(env.reads.length, 2)
+})
+
+test('并发轮询中，迟到的运行中、不同正文和失败响应都不能覆盖已确认结果', async () => {
+  const completed = (markdown) =>
+    Response.json({
+      job: { id: 'paid', status: 'COMPLETED' },
+      markdown: { pages: [1, 2].map((page_number) => ({ page_number, success: true, markdown })) }
+    })
+  for (const delayed of [
+    Response.json({ job: { id: 'paid', status: 'RUNNING' } }),
+    completed('过时结果'),
+    Response.json({ job: { id: 'paid', status: 'FAILED' } })
+  ]) {
+    const started = Promise.withResolvers()
+    const release = Promise.withResolvers()
+    const calls = []
+    const cloud = llamaParse('offline', async (url, init) => {
+      calls.push(init.method)
+      if (init.method === 'POST') return Response.json({ id: 'paid' })
+      assert.ok(url.endsWith('/parse/paid?expand=markdown'))
+      if (calls.length === 2) {
+        started.resolve()
+        await release.promise
+        return delayed
+      }
+      return completed('确认正文')
+    })
+    const env = fixture({ cloud })
+    const id = await authorize(env)
+    const poll = () => env.api.recognize('A', id)
+    await poll()
+    const late = poll()
+    await started.promise
+    const ready = await poll()
+    release.resolve()
+    assert.deepEqual(await late, ready)
+    assert.deepEqual(await poll(), ready)
+    assert.deepEqual(calls, ['POST', 'GET', 'GET'])
+    await env.api.complete('A', id, makePlan(input.name, ready.pages, input.digest))
+    await env.api.processVersion('A', id, 0)
+    assert.equal((await env.preview('A', id)).text, '确认正文\n确认正文')
+  }
 })
 
 test('云端轮询遇到限流立即停止，不再次上传原件', async () => {
@@ -189,6 +234,51 @@ test('云端插件拒绝失败页、错误任务、失败和取消状态，服�
   ]) {
     const cloud = llamaParse('key', async () => Response.json(payload))
     await assert.rejects(cloud.parse({ jobId: 'x' }), (e) => e.status >= 400 && !e.message.includes('secret'))
+  }
+})
+
+test('识别协议错误或任务失败时终止替换，旧版仍可读取，错误不透传供应商正文', async () => {
+  const one = { page_number: 1, success: true, markdown: 'secret' }
+  const two = { ...one, page_number: 2 }
+  const completed = (...pages) => Response.json({ job: { id: 'x', status: 'COMPLETED' }, markdown: { pages } })
+  for (const response of [
+    new Response('secret'),
+    completed(one),
+    completed(one, one),
+    completed(two, one),
+    completed(one, { ...two, page_number: 3 }),
+    completed(one, { ...two, markdown: undefined }),
+    completed(one, { ...two, markdown: 42 }),
+    completed(one, { ...two, markdown: '\uD800' }),
+    completed(one, { ...two, markdown: 'secret\0' }),
+    completed(one, { ...two, success: undefined }),
+    completed(one, { ...two, success: false }),
+    Response.json({ job: { id: 'x', status: 'FAILED' } }),
+    new Response(null, { status: 402 })
+  ]) {
+    const calls = []
+    const cloud = llamaParse('offline', async (url, init) => {
+      calls.push(init.method)
+      if (init.method === 'POST') return Response.json({ id: 'x' })
+      assert.ok(url.endsWith('/parse/x?expand=markdown'))
+      return response
+    })
+    const env = fixture({ cloud })
+    const previous = await authorize(env, 'worker')
+    const { documentId } = await env.api.complete('A', previous, makePlan(input.name, pages, input.digest))
+    await env.api.processVersion('A', previous, 0)
+    const ticket = await env.api.authorize('A', { ...input, documentId, requestId: 'new', preparation: 'worker-cloud' })
+    env.objects.set(new URL(ticket.url).pathname.slice(1), bytes)
+    const id = ticket.versionId
+    await env.api.recognize('A', id)
+    await assert.rejects(env.api.recognize('A', id), /解析|PDF|额度/)
+    const status = await env.api.status('A', id)
+    assert.equal(status.status, 'failed')
+    assert.doesNotMatch(status.error, /secret/)
+    await assert.rejects(env.preview('A', id), { status: 404 })
+    assert.equal((await env.preview('A', previous, 1)).text, '中文手册')
+    assert.deepEqual(calls, ['POST', 'GET'])
+    assert.equal(env.calls.length, 1)
   }
 })
 

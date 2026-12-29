@@ -93,7 +93,13 @@ export async function importFile(
         inspection.pages[page - 1] = { page, text: recognized[index].text }
       })
     }
-    plan = split(inspection?.pages ?? recognized)
+    const merged = inspection?.pages ?? recognized
+    if (plugin.extension === '.pdf' && !merged.some(({ text }) => text.trim())) {
+      // 识别已创建待处理版本。通知服务端结束它，避免替换被上传授权锁住。
+      await post(url + '/complete', { digest, spans: [], labels: [] })
+      throw new Error('没有可建立索引的正文')
+    }
+    plan = split(merged)
   }
   notify('正在提交分片')
   let result: ImportResult

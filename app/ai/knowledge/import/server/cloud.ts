@@ -2,8 +2,6 @@ import 'server-only'
 import { z } from 'zod'
 import { pluginFor } from '@/app/ai/knowledge/import/formats'
 import { HttpError } from '@/lib/http'
-import { createRequire } from 'node:module'
-import { dirname } from 'node:path'
 import type { ImportStore } from '@/app/ai/knowledge/server/documents'
 import type { Version } from '@/app/ai/knowledge/server/versions'
 import { maxPages, pdfPageSequence, textOptions, type CloudPdfParser } from '@/app/ai/knowledge/import/pdf'
@@ -43,7 +41,9 @@ export function llamaParse(key: string, request = fetch): CloudPdfParser {
       if (response.status === 429) throw new HttpError(429, '云端解析限流，请稍后重试')
       throw new HttpError(response.status >= 500 ? 503 : 400, '云端解析请求失败，请检查文件及服务配置')
     }
-    return response.json()
+    return response.json().catch(() => {
+      throw new HttpError(503, '云端解析结果异常')
+    })
   }
   return {
     id: 'llamaparse',
@@ -87,12 +87,9 @@ export function cloudPdf() {
 // 仅在提交云端前核对 PDF 页数，正文由浏览器或云端提取。
 async function countPdfPages(bytes: Uint8Array) {
   const { getDocument, VerbosityLevel } = await import('pdfjs-dist/legacy/build/pdf.mjs')
-  const assets = dirname(createRequire(import.meta.url).resolve('pdfjs-dist/package.json'))
   const task = getDocument({
     ...textOptions,
     data: new Uint8Array(bytes),
-    cMapUrl: assets + '/cmaps/',
-    standardFontDataUrl: assets + '/standard_fonts/',
     useWorkerFetch: false,
     verbosity: VerbosityLevel.ERRORS
   })
@@ -109,7 +106,8 @@ async function countPdfPages(bytes: Uint8Array) {
 async function extractPdf(bytes: Uint8Array, pages: number[]) {
   const { default: createQpdf } = await import('@neslinesli93/qpdf-wasm')
   const qpdf = await createQpdf({
-    locateFile: () => createRequire(import.meta.url).resolve('@neslinesli93/qpdf-wasm/dist/qpdf.wasm')
+    // 使用 qpdf 自带的包目录。Turbopack 会把 require.resolve 的路径替换为数字模块 ID。
+    locateFile: (name = 'qpdf.wasm', prefix = '') => prefix + name
   })
   const fs = qpdf.FS as typeof qpdf.FS & { writeFile(path: string, data: Uint8Array): void }
   fs.writeFile('/original.pdf', bytes)
@@ -154,7 +152,7 @@ export async function processCloudPdf(
     return tx.pdf.state(id)
   })
   const uncertain = new HttpError(400, '云端提交结果未确认，为避免重复扣费已停止，请核对后重新导入')
-  if (state && !state.jobId) throw new HttpError(409, '云端识别已提交，请勿重复提交')
+  if (state && !state.jobId) return { status: 'submitted' as const }
   if (state && now() - +state.submittedAt > 24 * 60 * 60_000) throw new HttpError(400, '云端解析任务超时，请重新导入')
 
   const isPdf = /\.pdf$/i.test(version.name)
