@@ -17,7 +17,7 @@ import {
   MessageResponse
 } from '@/components/ai-elements/message'
 import { ChatStatus, getToolName, isFileUIPart, isToolUIPart, TextUIPart, UIMessage } from 'ai'
-import { Loader } from '@/components/ai-elements/loader'
+import { AssistantProgress, ReplyProgress } from './reply-progress'
 import { Actions, Action } from '@/components/ai-elements/actions'
 import { Loading } from '@/components/loading'
 import { Tool, ToolContent, ToolHeader, ToolInput, getStatusBadge } from '@/components/ai-elements/tool'
@@ -44,15 +44,9 @@ interface MessageListProps {
   stage?: KnowledgeStage
 }
 
-const stages = {
-  uploading: '正在上传附件…',
-  searching: '正在查找资料…',
-  answering: '正在回答…',
-  verifying: '正在核对引用…'
-}
-
 export const MessageList = ({ messages, status, loading = false, stage }: MessageListProps) => {
   const isDone = !['submitted', 'streaming'].includes(status)
+  const waiting = !isDone && !loading
   const replies = new Set(
     messages
       .filter((message) => message.role === 'assistant')
@@ -76,7 +70,16 @@ export const MessageList = ({ messages, status, loading = false, stage }: Messag
 
           {processedMessages.map(({ message, messageIndex, isLastMessage }) => (
             <div key={message.id}>
-              {message.role === 'assistant' && <Brand className="mb-3 text-xl text-gold" />}
+              {message.role === 'assistant' && (
+                <>
+                  <Brand className="mb-3 text-xl text-gold" />
+                  <AssistantProgress
+                    message={message}
+                    active={waiting && isLastMessage && stage !== 'verifying'}
+                    stage={stage}
+                  />
+                </>
+              )}
               <ToolsInfo message={message} />
               <IMessage message={message} messageIndex={messageIndex} isDone={isDone} isLastMessage={isLastMessage} />
               {(message.metadata as ChatMetadata | undefined)?.turnStatus === 'local' && (
@@ -89,11 +92,8 @@ export const MessageList = ({ messages, status, loading = false, stage }: Messag
             </div>
           ))}
 
-          {!isDone && !loading && (
-            <div className="flex items-center gap-2 text-sm text-secondary-foreground" role="status">
-              <Loader className="text-gold" />
-              {stage ? stages[stage] : '正在生成回复…'}
-            </div>
+          {waiting && (messages.at(-1)?.role !== 'assistant' || stage === 'verifying') && (
+            <ReplyProgress stage={stage} />
           )}
         </div>
       </ConversationContent>

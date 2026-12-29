@@ -1,0 +1,14 @@
+@media (prefers-reduced-motion: no-preference) and (forced-colors: none) {
+  .shimmer {
+    background: linear-gradient(105deg, var(--gold) 35%, var(--champagne) 49%, var(--gold) 63%) 150% center / 300% 100%;
+    background-clip: text;
+    color: transparent;
+    animation: shimmer 2.5s linear infinite;
+  }
+}
+
+@keyframes shimmer {
+  to {
+    background-position: -50% center;
+  }
+}
