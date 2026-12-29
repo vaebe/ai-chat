@@ -237,6 +237,51 @@ test('云端插件拒绝失败页、错误任务、失败和取消状态，服�
   }
 })
 
+test('识别协议错误或任务失败时终止替换，旧版仍可读取，错误不透传供应商正文', async () => {
+  const one = { page_number: 1, success: true, markdown: 'secret' }
+  const two = { ...one, page_number: 2 }
+  const completed = (...pages) => Response.json({ job: { id: 'x', status: 'COMPLETED' }, markdown: { pages } })
+  for (const response of [
+    new Response('secret'),
+    completed(one),
+    completed(one, one),
+    completed(two, one),
+    completed(one, { ...two, page_number: 3 }),
+    completed(one, { ...two, markdown: undefined }),
+    completed(one, { ...two, markdown: 42 }),
+    completed(one, { ...two, markdown: '\uD800' }),
+    completed(one, { ...two, markdown: 'secret\0' }),
+    completed(one, { ...two, success: undefined }),
+    completed(one, { ...two, success: false }),
+    Response.json({ job: { id: 'x', status: 'FAILED' } }),
+    new Response(null, { status: 402 })
+  ]) {
+    const calls = []
+    const cloud = llamaParse('offline', async (url, init) => {
+      calls.push(init.method)
+      if (init.method === 'POST') return Response.json({ id: 'x' })
+      assert.ok(url.endsWith('/parse/x?expand=markdown'))
+      return response
+    })
+    const env = fixture({ cloud })
+    const previous = await authorize(env, 'worker')
+    const { documentId } = await env.api.complete('A', previous, makePlan(input.name, pages, input.digest))
+    await env.api.processVersion('A', previous, 0)
+    const ticket = await env.api.authorize('A', { ...input, documentId, requestId: 'new', preparation: 'worker-cloud' })
+    env.objects.set(new URL(ticket.url).pathname.slice(1), bytes)
+    const id = ticket.versionId
+    await env.api.recognize('A', id)
+    await assert.rejects(env.api.recognize('A', id), /解析|PDF|额度/)
+    const status = await env.api.status('A', id)
+    assert.equal(status.status, 'failed')
+    assert.doesNotMatch(status.error, /secret/)
+    await assert.rejects(env.preview('A', id), { status: 404 })
+    assert.equal((await env.preview('A', previous, 1)).text, '中文手册')
+    assert.deepEqual(calls, ['POST', 'GET'])
+    assert.equal(env.calls.length, 1)
+  }
+})
+
 test('PDF 合并统计多页文字，扩展汉字按一个字计入 200 万上限', () => {
   const pages = [
     { page: 1, text: '字'.repeat(1_999_999) },

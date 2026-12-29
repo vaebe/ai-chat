@@ -41,7 +41,9 @@ export function llamaParse(key: string, request = fetch): CloudPdfParser {
       if (response.status === 429) throw new HttpError(429, '云端解析限流，请稍后重试')
       throw new HttpError(response.status >= 500 ? 503 : 400, '云端解析请求失败，请检查文件及服务配置')
     }
-    return response.json()
+    return response.json().catch(() => {
+      throw new HttpError(503, '云端解析结果异常')
+    })
   }
   return {
     id: 'llamaparse',
