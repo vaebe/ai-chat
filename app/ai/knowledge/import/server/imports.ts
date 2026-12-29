@@ -1,5 +1,6 @@
 import 'server-only'
 import { randomUUID, hash } from 'node:crypto'
+import { isDeepStrictEqual } from 'node:util'
 import { z } from 'zod'
 import { HttpError, missing } from '@/lib/http'
 import type { ImportResult, UploadTicket } from '@/app/ai/knowledge/types'
@@ -106,7 +107,7 @@ export function createImports({ store, files, embed, cloud, clock = Date.now }: 
         v &&
         !(v === pending && v.uploaded && canReplace(v, clock())) &&
         v.preparation === info.preparation &&
-        JSON.stringify(v.pdfSelection) === JSON.stringify(info.pdfSelection ?? null) &&
+        isDeepStrictEqual(v.pdfSelection, info.pdfSelection ?? null) &&
         v.status !== 'failed' &&
         v.digest === digest &&
         v.indexProfile === indexProfile &&
