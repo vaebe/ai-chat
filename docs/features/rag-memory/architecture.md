@@ -80,7 +80,7 @@ flowchart TB
   U -->|"凭短期签名直传原件"| F
   S <-->|"固定版本、读取原件"| F
   S <-->|"保存或查询"| D
-  S <-->|"选用云端识别时传整份 PDF 或 DOCX"| O
+  S <-->|"需要识别时传指定页 PDF、整份 PDF 或整份 DOCX"| O
   S <-->|"建索引或提问"| E
   S <-->|"生成回答"| L
   S <-->|"只传确认过的公开词"| W
@@ -92,7 +92,9 @@ flowchart TB
 
 《代码整洁之道》那份扫描版有 404 页。此前用 PDF.js 读到 **0 个字**，因为它能读取 PDF 中现成的文字层，图片里的字需要先做 OCR，也就是把图片识别成文字。无论把同一个 PDF.js 放在浏览器还是服务器，都不能靠移动代码补出文字层。
 
-当前 Web 应用可选择 LlamaParse 云端识别。配置 `LLAMA_CLOUD_API_KEY` 后可以选择「云端 AI 识别」，原件会发送给第三方。之前离线试验有 396 页返回文字，所用引擎只接在测试里。见 [PDF 验证记录](./pdf.md)。要定位扫描件问题，先看能否预览到原文，再看检索和回答。
+PDF 默认选「自动」。浏览器逐页判断，只把读不全的页交给 LlamaParse。如果整本都是需要识别的扫描页，就会发送整份原件。也可以选择「云端」直接发送整份原件。未配置 `LLAMA_CLOUD_API_KEY` 时，浏览器能读全的 PDF 仍可导入，需要识别时会提示具体页码并停止。
+
+之前的离线试验有 396 页返回文字，所用引擎只接在测试里。见 [PDF 验证记录](./pdf.md)。要定位扫描件问题，先看能否预览到原文，再看检索和回答。
 
 ### 第五分钟　处理一本书时，还能继续聊天吗？
 
@@ -120,22 +122,32 @@ flowchart TB
 [导入弹窗](../../../app/ai/knowledge/%5BbaseId%5D/import-dialog.tsx) 只收集选项。[工作区导入管理](../../../app/ai/knowledge/import/import-session.ts) 创建 [专用 Worker](../../../app/ai/knowledge/import/import.worker.ts)，执行 [importFile](../../../app/ai/knowledge/import/import-file.ts)。服务端从 [createImports](../../../app/ai/knowledge/import/server/imports.ts) 接手。
 
 1. Worker 按扩展名选插件。文字和本地可解析的文件先读内容、计算摘要、切段。粘贴的文字也包装为 TXT 或 MD 文件，共用同一条路径。
-2. `POST /api/knowledge/uploads` 检查用户、知识库、类型和大小。需要上传时，浏览器用短期签名直接 PUT 原件到私有桶。
-3. 若选择云端识别，Worker 调用 `POST /api/knowledge/uploads/{id}/recognize`。服务端校验原件，保存第三方任务号，只向 Worker 返回等待状态或逐页文字。拿到结果后仍由 Worker 切段。
+2. `POST /api/knowledge/uploads` 检查用户、知识库、类型和大小，将识别范围绑定到文档版本。需要上传时，浏览器用短期签名直接 PUT 完整原件到私有桶。
+3. 若需要识别，Worker 调用 `POST /api/knowledge/uploads/{id}/recognize`。服务端校验原件，按绑定范围提交文件并保存第三方任务号。Worker 收到等待状态时继续查询同一任务，拿到逐页文字后按原页码合并、切段。
 4. [分片数据](../../../app/ai/knowledge/import/split.ts) 含原件摘要、切点、页或段落位置和复用的标题等信息。TXT、MD 无需再上传正文。提交的数据超过 1,500,000 字节时，另申请 `POST /api/knowledge/uploads/{id}/plan` 签名地址，直传分片文件，最大 32 MiB。分片留在浏览器执行。
 5. `POST /api/knowledge/uploads/{id}/complete` 固定原件副本，校验摘要、[分片边界和单段输入长度](../../../app/ai/knowledge/import/server/validate-plan.ts)。服务端按切点取原文，保存片段和关键词，返回总段数。它不会重新计算文档的切点。浏览器提取的版面文字由客户端提供，不能保证逐字与原件一致。
 6. Worker 调用 [POST /api/knowledge/versions/{id}/process](../../../app/api/knowledge/versions/%5Bid%5D/process/route.ts)，提交已经写入的片段数 `offset`。服务端按账号和版本取下一批，返回实际完成数量。Worker 等到最后一批返回 `ready` 再通知用户。
 
-| 插件     | 默认解析                                    | 可选路径与边界                                                            |
-| -------- | ------------------------------------------- | ------------------------------------------------------------------------- |
-| TXT      | Worker 解码 UTF-8                           | 含粘贴文本，文件最多 8,000,003 字节                                       |
-| Markdown | Worker 解码和识别标题、表格、代码块         | 支持粘贴，文件大小同 TXT                                                  |
-| PDF      | Worker 调用 PDF.js 读取文字层               | 200 MiB、2,000 页。可选择云端，或选自动模式，任一空页都会触发整份原件外发 |
-| DOCX     | Worker 解压并读取正文 XML，保留标题与段落号 | 10 MiB。可显式选择 LlamaParse，此时按云端返回的页码定位                   |
+| 插件     | 默认解析                                    | 可选路径与边界                                                    |
+| -------- | ------------------------------------------- | ----------------------------------------------------------------- |
+| TXT      | Worker 解码 UTF-8                           | 含粘贴文本，文件最多 8,000,003 字节                               |
+| Markdown | Worker 解码和识别标题、表格、代码块         | 支持粘贴，文件大小同 TXT                                          |
+| PDF      | 自动逐页检查文字层和可见图文                | 200 MiB、2,000 页。保留空白页，按需识别。选「云端」会发送整份原件 |
+| DOCX     | Worker 解压并读取正文 XML，保留标题与段落号 | 10 MiB。可显式选择 LlamaParse，此时按云端返回的页码定位           |
 
 正文统一最多 200 万个 Unicode 码点，每份最多 12,000 个片段。片段过多时先尝试按长度重切。粘贴文本与文件统一通过 Worker 生成分片计划。
 
-详见 [上传策略](../../../app/ai/knowledge/import/formats.ts)、[解析插件](../../../app/ai/knowledge/import/formats.ts)、[切段](../../../app/ai/knowledge/import/split.ts) 和 [云端服务](../../../app/ai/knowledge/import/server/cloud.ts)。
+详见[格式插件与上传限制](../../../app/ai/knowledge/import/formats.ts)和[切段规则](../../../app/ai/knowledge/import/split.ts)。
+
+#### 一份 PDF 如何只识别其中两页
+
+以 300 页的书为例，只有第 12 页的代码截图和第 203 页的扫描表格需要识别。
+
+1. [PDF.js 插件](../../../app/ai/knowledge/import/browser-pdf.ts)保留全部 300 页的文字和页序，包括空白页。遇到图文混排或 OCR 底图时，[版面检查](../../../app/ai/knowledge/import/pdf-layout.ts)会对照可见内容和文字框，寻找未覆盖的区域。它无法判断 OCR 是否逐字准确。
+2. 上传申请携带 `pdfSelection: { pageCount: 300, pages: [12, 203] }`。页码从 1 开始，必须严格递增。原因留在浏览器。相同请求编号改变范围会返回 409。用新编号替换同一文件时，只有实际识别范围也一致才可能复用原版本。
+3. [云端服务](../../../app/ai/knowledge/import/server/cloud.ts)核对原件摘要和页数，用 qpdf 按顺序抽出这两页，合成一份独立 PDF。抽页失败就停止。提交结果不确定时提示核对，避免重复扣费。任务号只在服务端保存。
+4. 云端结果的第 1、2 页分别替换原第 12、203 页。每页只用一份结果，成功返回的空字符串也保留。任务失败、缺页、页序不符或文本无效时停止。合并后才检查整份文档是否有可索引的文字。
+5. Worker 按完整页序切段。服务端逐页核对已暂存的云端结果和分片边界，拒绝移行或跨页。原第 203 页的表格若被识别并命中检索，引用仍指向第 203 页。
 
 ### 2. 索引是怎么做出来的
 
@@ -191,15 +203,15 @@ flowchart TB
   → knowledge_document、knowledge_base 校验文档归属和可见性
 ```
 
-| 想查什么               | 存储位置                                            | 关键行为                                             |
-| ---------------------- | --------------------------------------------------- | ---------------------------------------------------- |
-| 谁的库、里面有哪些文档 | `knowledge_base`、`knowledge_document`              | 每份文档分别指向生效版本和待处理版本                 |
-| 上传是否重复、当前进度 | `document_import`、`document_version`               | 保存请求标识、摘要、对象路径、状态和段数             |
-| PDF 预览与云端解析     | `document_pdf`                                      | 保存解析正文、每页起点，云端识别期间保存任务号       |
-| 检索和回查             | `document_chunk`                                    | 原文、页或段位置、标题、关键词和向量                 |
-| 这个对话能查哪些资料   | `conversation_scope`、`conversation_knowledge_base` | 记录模式、范围版本和所选知识库                       |
-| 聊天与历史             | `ai_message`、`conversation_summary`                | 保存消息、检索报告中的标识与分数、引用关系和话题摘要 |
-| 取消与用量             | `pending_turn_cancel`、`usage_reservation`          | 处理取消和保存的先后顺序，登记导入、查询、回答消耗   |
+| 想查什么               | 存储位置                                            | 关键行为                                               |
+| ---------------------- | --------------------------------------------------- | ------------------------------------------------------ |
+| 谁的库、里面有哪些文档 | `knowledge_base`、`knowledge_document`              | 每份文档分别指向生效版本和待处理版本                   |
+| 上传是否重复、当前进度 | `document_import`、`document_version`               | 保存请求标识、摘要、识别范围、对象路径、状态和段数     |
+| PDF 预览与云端解析     | `document_pdf`                                      | 暂存任务号和返回的页文本，核对后保存完整正文和每页起点 |
+| 检索和回查             | `document_chunk`                                    | 原文、页或段位置、标题、关键词和向量                   |
+| 这个对话能查哪些资料   | `conversation_scope`、`conversation_knowledge_base` | 记录模式、范围版本和所选知识库                         |
+| 聊天与历史             | `ai_message`、`conversation_summary`                | 保存消息、检索报告中的标识与分数、引用关系和话题摘要   |
+| 取消与用量             | `pending_turn_cancel`、`usage_reservation`          | 处理取消和保存的先后顺序，登记导入、查询、回答消耗     |
 
 [会话历史](../../../app/ai/server/history.ts)通过知识库核对[生效版本](../../../app/ai/knowledge/server/versions.ts)和已引用的标题，用于追问和摘要。已开始的回答在换版后仍可引用保留期内的旧资料。新问题只使用当前版本。[引用回查](../../../app/ai/knowledge/server/citations.ts)会重新核实账号和消息关联。换版后，仍在保留期内的引用会显示「引用旧版」。文档删除或旧版失效后，原回答文字可以保留，来源会变为不可用。不能拿新版文字冒充当时引用的内容。
 
@@ -234,7 +246,7 @@ sequenceDiagram
 
 **请求顺序。** 浏览器收到上一批成功响应后才发送下一批。重发已写入的起点只返回进度，跳过未处理的片段会收到 409。服务端用有时限的占用标记，防止两个请求同时计算同一批，写入前再次检查版本与标记。任何一批失败，当前导入停止。服务商可能已经对发出的请求计费。
 
-**关页以后。** 没有文档队列、定时导入或断点续传。没有下一次请求，服务端就不会处理下一批。选择云端解析时，浏览器在解析阶段会向本站查询第三方识别结果，已交给服务商的识别可能继续。
+**关页以后。** 没有文档队列、定时导入或断点续传。没有下一次请求，服务端就不会处理下一批。需要云端解析时，浏览器在解析阶段会向本站查询第三方识别结果，已交给服务商的识别可能继续。
 
 **维护接口。** [GET 或 POST /api/knowledge/jobs](../../../app/api/knowledge/jobs/route.ts) 使用 `Authorization: Bearer <CRON_SECRET>`。它清理过期版本、临时文件、聊天附件和取消标记。它不会调用向量模型或推进导入。未完成的新版本在最后一次保存 24 小时后可由维护接口清理。详见[维护代码](../../../app/ai/knowledge/server/jobs.ts)。
 

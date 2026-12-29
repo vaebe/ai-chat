@@ -19,7 +19,9 @@ ai-chat 是一款面向桌面浏览器的 AI 聊天应用。你可以在对话�
 
 ### 知识库问答
 
-把 Markdown、TXT、带文字层的 PDF 或 DOCX 导入知识库，也可以直接粘贴文本。每轮最多选择 3 个知识库，适合查阅手册、连续追问或比较不同版本的资料。
+把 Markdown、TXT、PDF 或 DOCX 导入知识库，也可以直接粘贴文本。每轮最多选择 3 个知识库，适合查阅手册、连续追问或比较不同版本的资料。
+
+[PDF 导入](docs/features/rag-memory/pdf.md)默认由浏览器逐页检查。启用 LlamaParse 后，「自动」只发送需要识别的页面，可能是部分或全部页面。「云端」直接发送整份原件。第三方识别服务可能收费。
 
 例如，导入新旧两版产品手册后，可以让 AI 列出新版调整的导出限制。点击回答中的引用，就能查看原文片段及对应的 PDF 页码或 DOCX 段落。
 
@@ -54,7 +56,7 @@ cp .env.example .env
 
 ### 启用知识库
 
-知识库默认开启。使用支持 pgvector 的 PostgreSQL，在同一事务中依次执行 [knowledge.sql](prisma/knowledge.sql) 和 [rag-chat.sql](prisma/rag-chat.sql)。
+知识库默认开启。使用支持 pgvector 的 PostgreSQL，在同一事务中依次执行 [knowledge.sql](prisma/knowledge.sql) 和 [rag-chat.sql](prisma/rag-chat.sql)。已有知识库升级 PDF 自动选页功能时，需重新应用 `prisma/knowledge.sql`。
 
 ### 启动应用
 
