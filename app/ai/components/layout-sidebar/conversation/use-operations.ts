@@ -1,10 +1,11 @@
 import { useRouter, useParams } from 'next/navigation'
-import { useConversationStore } from '../../../store/conversation-store'
-import { removeAiConversation, updateAiConversation } from '@/app/actions'
-import { UseConversationOperationsReturn, AiConversation } from '@/types/ai'
+import { useConversationStore } from '@/app/ai/store/conversation-store'
+import { useInputStore } from '@/app/ai/store/input-store'
+import { removeAiConversation, updateAiConversation } from '@/app/ai/actions'
+import type { AiConversation } from '@/app/ai/conversation'
 import { toast } from 'sonner'
 
-export function useOperations(): UseConversationOperationsReturn {
+export function useOperations() {
   const router = useRouter()
   const { id } = useParams()
   const removeFromStore = useConversationStore((state) => state.removeConversation)
@@ -16,6 +17,7 @@ export function useOperations(): UseConversationOperationsReturn {
 
       if (res.code === 0) {
         removeFromStore(conversation.id)
+        useInputStore.getState().setInputText(conversation.id, '')
         // 如果删除的是当前对话，跳转到首页
         if (conversation.id === id) {
           router.push('/ai')

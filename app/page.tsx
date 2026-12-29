@@ -69,7 +69,7 @@ function PreviewSection() {
       </p>
       <article
         aria-label="示例对话"
-        className="mx-auto max-w-[780px] rounded-xl border border-gold/25 bg-card px-[min(8%,62px)] py-6 text-left text-[15px] leading-[1.9] shadow-soft [background-image:var(--ground)]"
+        className="mx-auto max-w-195 rounded-xl border border-gold/25 bg-card px-[min(8%,62px)] py-6 text-left text-[15px] leading-[1.9] shadow-soft [background-image:var(--ground)]"
       >
         <p className="mb-6 ml-auto w-fit max-w-[88%] rounded-xl rounded-br-[3px] border bg-card px-4 py-2.5">
           想为一家临河的书店写一段序言，名字叫「慢读」。希望读起来安静一点。
@@ -88,7 +88,7 @@ function PreviewSection() {
             'mt-6 h-12 w-full justify-between rounded-xl border border-border font-normal text-muted-foreground has-[>svg]:px-4'
           )}
         >
-          询问任何问题？ <ArrowUp className="size-[18px]" aria-hidden />
+          询问任何问题？ <ArrowUp className="size-4.5" aria-hidden />
         </Link>
       </article>
     </section>

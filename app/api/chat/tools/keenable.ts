@@ -29,12 +29,17 @@ const searchResponse = z.object({
   )
 })
 
+export async function searchPublic(query: string, signal?: AbortSignal) {
+  const body = { query, max_results: 6, snippet_max_length: 1000 }
+  const { results } = searchResponse.parse(await requestKeenable('search', body, signal))
+  return results.slice(0, 6)
+}
+
 export const webSearch = tool({
   description: '按关键词搜索公开网页，返回标题、网址、摘要和可用的日期。需要阅读原文时再调用 web_fetch。',
   inputSchema: z.object({ query: z.string().trim().min(1) }),
   execute: async ({ query }, { abortSignal }) => {
-    const body = { query, max_results: 6, snippet_max_length: 1000 }
-    return searchResponse.parse(await requestKeenable('search', body, abortSignal))
+    return { results: await searchPublic(query, abortSignal) }
   }
 })
 

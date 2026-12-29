@@ -1,278 +1,117 @@
 # ai-chat
 
-![Next.js](https://img.shields.io/badge/Next.js-16-black?style=flat-square&logo=next.js)
-![TypeScript](https://img.shields.io/badge/TypeScript-7.1-blue?style=flat-square&logo=typescript)
-![React](https://img.shields.io/badge/React-19.3-blue?style=flat-square&logo=react)
-![License](https://img.shields.io/badge/license-MIT-green?style=flat-square)
+ai-chat 是一款面向桌面浏览器的 AI 聊天应用。你可以在对话中发附件、查网页，也可以把常用资料整理成知识库，跨会话提问并核对原文。
 
-**ai-chat** 使用 Next.js 16、React 19、TypeScript 7 和 AI SDK 7 构建，支持流式对话、网络搜索、网页抓取和 GitHub 集成。
+## 主要功能
 
-## ✨ 主要特性
+### 日常对话 · 让 AI 帮忙排时间表
 
-### 🤖 AI 聊天体验
+假设你要办一场春日换书会，24 位读者，每人带两本书，活动只有 40 分钟。把这些条件告诉 AI，就能得到一份时间表。表格可以直接复制、下载或全屏查看。
 
-- **实时流式响应** - 基于 Vercel AI SDK 的流式传输，提供流畅的对话体验
-- **对话历史管理** - 完整的对话持久化和历史记录管理
-- **智能标题生成** - 自动为对话生成有意义的标题
+![Qwen 根据人数、书本数量和时长生成换书会时间表与开场白](public/img/guide/chat.png)
 
-### 🛠️ 高级工具集成
+回复会逐步显示。模型提供公开思考摘要时，摘要会自动展开，正文开始后收起，点击可以回看。没有摘要时只显示当前状态。
 
-- **联网工具** - 打开联网开关后，模型可以调用 Keenable 搜索公开网页或读取指定链接，回答中可查看来源
-- **GitHub 集成** - 通过 MCP (Model Context Protocol) 实现 GitHub 仓库搜索和代码分析
-- **动态工具系统** - 灵活的工具管理系统，支持自动工具选择和使用
+你也可以发送图片、PDF 等附件，从侧栏继续之前的对话，或重命名、删除会话。
 
-### 👤 用户认证与管理
+### 导入知识库 · 只把读不全的页面交给云端
 
-- **Clerk 认证** - 安全的用户认证和会话管理
-- **受保护路由** - API 路由的访问控制
-- **用户会话** - 完整的用户会话生命周期管理
+在「我的知识库」中新建一个库，点击「导入文档」。支持 Markdown、TXT、PDF、DOCX，也可以直接粘贴文本。
 
-### 🎨 现代化 UI/UX
+以《春日换书会手册》为例，这份 PDF 有 3 页。第 1、3 页有文字层，第 2 页的场次安排是一张图片。选择「自动」后，浏览器提取了两页文字，只将第 2 页交给 LlamaParse 识别。
 
-- **桌面端布局** - 使用 Tailwind CSS 构建，支持侧栏展开和收起
-- **主题切换** - 支持深色/浅色主题切换
-- **实时消息渲染** - 流畅的消息展示和更新
-- **shadcn/ui 组件** - 使用高质量的可复用 UI 组件
+| 正在识别图片页                                                                          | 已可检索                                                                        |
+| --------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------- |
+| ![导入进度显示浏览器已提取两页，云端正在识别一页](public/img/guide/import-progress.png) | ![导入完成，站点消耗三点，共建立六段索引](public/img/guide/import-complete.png) |
 
-### ⚡ 性能与安全
+导入时可以拖动浮窗，或将它收成胶囊，点击再展开。保持标签页打开，就可以继续聊天。本次云端解析使用了 **3 点站点额度**，浮窗按文件显示服务返回的实际用量。
 
-- **请求优化** - 智能的 API 请求缓存和优化
-- **状态管理** - 使用 Zustand 进行高效的客户端状态管理
+#### PDF 解析选项和 LlamaParse 配置
 
-### 🔧 开发者友好
+「自动」逐页检查，浏览器能读全时无需云端解析。整份扫描件可能需要识别全部页面。「云端」直接提交整份原件。无论选择哪种方式，原件都会上传至知识库私有存储，正文会分批发送给在线向量模型建立索引。详见 [PDF 导入说明](docs/features/rag-memory/pdf.md)。
 
-- **TypeScript** - 完整的类型安全保障
-- **Prisma ORM** - 类型安全的数据库操作
-- **代码规范** - ESLint 和 Prettier 配置
-- **Git Hooks** - 自动化的代码质量检查
+![导入 PDF 时选择自动或云端，并确认使用的额度来源](public/img/guide/pdf-import.png)
 
-## � 界面预览
+云端解析默认使用站点额度。也可以从侧栏进入「个人配置」，填入自己的 LlamaCloud 项目 Key，点击「测试并保存」。连接测试只读取项目信息，不提交文档。启用个人 Key 后可查看项目共享额度，额度不足时不会自动切回站点。
 
-### 浅色主题
+![LlamaParse 个人配置中的站点默认、个人 Key 和测试并保存入口](public/img/guide/llamaparse.png)
 
-![浅色主题界面预览](public/img/chat-light.png)
+### 知识库问答 · 点击引用核对原文
 
-### 深色主题
+文档显示「可用」后，点击「开始提问」。也可以在聊天输入框选择「知识库」，每轮最多选 3 个库。
 
-![深色主题界面预览](public/img/chat-dark.png)
+> 我报名了春日换书会的下午场，几点到哪里签到？最多能带几本书？
 
-## �🚀 技术栈
+回答同时引用了两种来源。**〔1〕** 指向第 2 页图片里的场次安排，**〔2〕** 指向第 1 页的带书规则。展开「参考资料」可以查看所有引用的文档和页码。
 
-| 类别         | 技术                       |
-| ------------ | -------------------------- |
-| **前端框架** | Next.js 16 (App Router)    |
-| **UI 框架**  | React 19.3                 |
-| **编程语言** | TypeScript 7.1             |
-| **样式方案** | Tailwind CSS 4 + shadcn/ui |
-| **状态管理** | Zustand                    |
-| **AI SDK**   | Vercel AI SDK 7            |
-| **用户认证** | Clerk Next.js 7            |
-| **数据库**   | PostgreSQL + Prisma ORM 8  |
-| **部署平台** | Vercel                     |
+![知识库回答列出签到安排和带书规则，参考资料标出各段原文所在的页码](public/img/guide/knowledge-answer.png)
 
-## 📋 前置要求
+点击 **〔1〕** 就能核对这个容易混淆的细节。手册写明下午场 **14:20 开始**，凭报名码在二楼青禾厅门口签到，但没有写下午场几点开放签到。「提前十五分钟」只出现在上午场的说明里。
 
-在开始之前，请确保您的开发环境满足以下要求：
+![第 2 页下午场原文，显示活动时间和青禾厅门口的签到要求](public/img/guide/citation.png)
 
-- **Node.js** 22.22.1 以上的 22.x、24.11 以上的 24.x 或 26 及以上
-- **pnpm** 12（本次验证使用 12.31.0）
-- **PostgreSQL** 数据库实例，项目按 PostgreSQL 15 的能力生成 Prisma 契约
-- 以下服务的账户：
-  - [Clerk](https://clerk.com/) - 用户认证
-  - [Vercel](https://vercel.com/) - 部署
-  - [GitHub](https://github.com/) - MCP 集成
-  - [Keenable](https://docs.keenable.ai/api-reference/search) - 启用联网工具时需要
+### 联网工具
 
-## 🎯 快速开始
+开启联网后，可以搜索公开网页、读取指定链接并查看网页来源。结合知识库提问时，你可以逐轮确认要公开搜索的关键词，也可以跳过联网，只查所选资料。
 
-### 1. 克隆项目
+普通对话还支持搜索 GitHub 仓库和代码，查看提交记录、Issue 和 Pull Request。
+
+## 技术栈
+
+- **应用**　Next.js 16、React 19、TypeScript 7、Vercel AI SDK 7
+- **界面**　Tailwind CSS、shadcn/ui、Zustand
+- **用户与数据**　Clerk、PostgreSQL、Prisma ORM、pgvector、Neon Object Storage
+
+## 本地运行
+
+准备符合 [package.json](package.json) 版本要求的 Node.js 和 pnpm 12，然后安装依赖并复制[环境变量模板](.env.example)。
 
 ```bash
 git clone https://github.com/vaebe/ai-chat.git
 cd ai-chat
-```
-
-### 2. 安装依赖
-
-```bash
 pnpm install --frozen-lockfile
-```
-
-### 3. 环境配置
-
-复制环境变量模板并填写必要的信息：
-
-```bash
 cp .env.example .env
 ```
 
-需要配置的环境变量：
+在 `.env` 中配置站点地址、Clerk、数据库和模型服务。联网搜索使用 Keenable，聊天附件和知识库文件使用 [Neon 对象存储](neon.ts)。
 
-```env
-# 站点配置 - dev 模式下设置
-NEXT_PUBLIC_SITE_URL=""
+### 📦 数据库管理
 
-# 数据库配置
-DATABASE_URL="postgresql://user:password@host:port/database"
+会话和消息保存在 PostgreSQL 中。首次运行前，按 [Prisma 数据模型](prisma/schema.prisma) 准备数据库。已有数据库请先备份并核对迁移基线。
 
-# GitHub MCP 配置
-GITHUB_TOKEN="your_github_personal_access_token"
+### 启用知识库
 
-# Vercel AI Gateway 配置
-AI_GATEWAY_API_KEY="your_ai_gateway_api_key"
+知识库默认开启。使用支持 pgvector 的 PostgreSQL，在同一事务中依次执行 [knowledge.sql](prisma/knowledge.sql) 和 [rag-chat.sql](prisma/rag-chat.sql)。
 
-# DeepSeek AI 配置
-DEEPSEEK_API_KEY="your_deepseek_api_key"
+已有知识库本次升级也要重新执行 `prisma/knowledge.sql`，给 `document_version` 添加 `cloudSource`、`cloudKeyHash`，给 `document_pdf` 添加 `credits`。新库和已有库都要接着执行 [llamaparse.sql](prisma/llamaparse.sql) 创建个人配置表。
 
-# Keenable 联网搜索和网页抓取，仅在服务端读取
-KEENABLE_API_KEY=""
+站点默认 Key 使用服务端变量 `LLAMA_CLOUD_API_KEY`。如需让用户保存自己的项目 Key，请用 `openssl rand -base64 32` 生成独立的 `LLAMA_KEY_ENCRYPTION_KEY`。所有连接同一数据库的实例都要使用同一份加密密钥。请单独备份，直接更换会导致已保存的 Key 无法读取。
 
-# Clerk 用户认证服务
-NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY="your_clerk_publishable_key"
-CLERK_SECRET_KEY="your_clerk_secret_key"
-NEXT_PUBLIC_CLERK_SIGN_UP_URL=""
-NEXT_PUBLIC_CLERK_SIGN_IN_URL=""
-NEXT_PUBLIC_CLERK_SIGN_UP_FALLBACK_REDIRECT_URL=""
-NEXT_PUBLIC_CLERK_SIGN_IN_FALLBACK_REDIRECT_URL=""
-```
-
-### 4. 准备数据库
-
-项目包含 Prisma 8 生成的契约。修改 `prisma/schema.prisma` 后运行以下命令，更新 `prisma/contract.json` 和 `prisma/contract.d.ts`。这个步骤不连接数据库。
+### 启动应用
 
 ```bash
-pnpm db:generate
+pnpm dev
 ```
 
-首次部署请先按[数据库管理](#-数据库管理)区分已有数据库和空库。生成契约本身不会建表。
+打开 [localhost:3000](http://localhost:3000) 登录并开始对话。
 
-### 5. 启动开发服务器
+## 开发与测试
+
+想了解文档如何分片、检索和引用，可以从[知识库架构](docs/features/rag-memory/architecture.md)开始。扩展文件格式时可以参考[解析方案对比](docs/features/rag-memory/file-parsing-comparison.md)。
+
+以下命令可在本地运行，无需调用在线模型。
 
 ```bash
-pnpm run dev
+pnpm test:rag
+node --test tests/*.test.mjs
+pnpm typecheck
+pnpm lint
 ```
 
-访问 [http://localhost:3000](http://localhost:3000) 查看应用。
+## 部署到 Vercel
 
-## 📦 数据库管理
+将仓库导入 Vercel，配置生产环境变量。需要定期清理过期文件和聊天附件时，需设置 `CRON_SECRET` 并定时调用 [维护接口](app/api/knowledge/jobs/route.ts)。
 
-**已有 Prisma 7 数据库**请先核对目标库和备份。按 [Prisma 官方迁移指南](https://www.prisma.io/docs/guides/upgrade-prisma-orm/postgresql)确认后，运行 `pnpm exec prisma db sign` 校验表结构并写入签名，再运行 `pnpm exec prisma migration plan --name init` 生成基线。对结构一致的旧库，预期只有基线，没有额外表变更。若出现差异，先检查计划。
+## 许可证
 
-**全新空库**使用已审核的 Prisma 8 基线运行 `pnpm exec prisma db migrate`。若项目还没有基线，先在本地运行 `pnpm exec prisma migration plan --name init` 并审核建表计划。Prisma 8 使用根目录的 `migrations/`。旧目录 `prisma/migrations/` 仅保留历史。
-
-签名和执行迁移都会写数据库。安装、构建和测试脚本不会自动运行这些命令。
-
-## 联网工具
-
-在 `.env` 填入 `KEENABLE_API_KEY` 并重启服务。新对话和已有对话使用同一个联网开关。关闭时不会向模型提供以下两个工具。
-
-- [`web_search`](https://docs.keenable.ai/api-reference/search) 接收 `query`，最多返回 6 条结果，每条摘要最多 1000 个字符。
-- [`web_fetch`](https://docs.keenable.ai/api-reference/fetch-post) 接收 `urls`，一次读取 1 至 20 个公开网页，每页最多返回 8000 个字符。部分失败时仍保留成功页面。
-
-运行 `pnpm test:keenable` 使用模拟响应检查请求和异常处理，无需密钥。更多细节见[依赖升级记录](docs/features/dependency-upgrade/development.md)。
-
-## 🎨 UI 组件管理
-
-添加新的 shadcn/ui 组件：
-
-```bash
-npx shadcn@latest add button
-```
-
-## 🔧 开发工具
-
-### 测试 MCP 集成
-
-```bash
-npx @modelcontextprotocol/inspector node mcp/githubSearch.mjs
-```
-
-### 生成网站图标
-
-使用 [RealFaviconGenerator](https://realfavicongenerator.net/) 生成完整的网站图标包。
-
-## 📁 项目结构
-
-```ts
-ai-chat/
-├── app/                      # Next.js App Router
-│   ├── ai/                   # AI 聊天界面
-│   │   ├── components/       # AI 相关组件
-│   │   ├── hooks/            # 自定义 Hooks
-│   │   └── store/            # Zustand 状态管理
-│   ├── api/                  # API 路由
-│   │   └── chat/             # 聊天 API
-│   ├── sign-in/              # 登录页面
-│   └── sign-up/              # 注册页面
-├── components/               # 共享组件
-│   ├── ai-elements/          # AI 元素组件
-│   └── ui/                   # shadcn/ui 组件
-├── lib/                      # 工具函数
-├── prisma/                   # Prisma 配置和迁移
-├── public/                   # 静态资源
-└── types/                    # TypeScript 类型定义
-```
-
-## 🔑 环境变量说明
-
-| 变量名                                            | 说明                         | 必需 |
-| ------------------------------------------------- | ---------------------------- | ---- |
-| `NEXT_PUBLIC_SITE_URL`                            | 站点 URL（开发模式配置）     | ✅   |
-| `DATABASE_URL`                                    | PostgreSQL 数据库连接字符串  | ✅   |
-| `GITHUB_TOKEN`                                    | GitHub Personal Access Token | ✅   |
-| `AI_GATEWAY_API_KEY`                              | Vercel AI Gateway API 密钥   | ✅   |
-| `DEEPSEEK_API_KEY`                                | DeepSeek AI API 密钥         | ✅   |
-| `KEENABLE_API_KEY`                                | Keenable 搜索和抓取密钥      | 联网时 |
-| `NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY`               | Clerk 前端密钥               | ✅   |
-| `CLERK_SECRET_KEY`                                | Clerk 后端密钥               | ✅   |
-| `NEXT_PUBLIC_CLERK_SIGN_UP_URL`                   | Clerk 注册页面 URL           | ✅   |
-| `NEXT_PUBLIC_CLERK_SIGN_IN_URL`                   | Clerk 登录页面 URL           | ✅   |
-| `NEXT_PUBLIC_CLERK_SIGN_UP_FALLBACK_REDIRECT_URL` | Clerk 注册失败重定向 URL     | ✅   |
-| `NEXT_PUBLIC_CLERK_SIGN_IN_FALLBACK_REDIRECT_URL` | Clerk 登录失败重定向 URL     | ✅   |
-
-## 🚢 生产部署
-
-### 构建生产版本
-
-```bash
-pnpm run build
-```
-
-### 部署到 Vercel
-
-1. 将代码推送到 GitHub
-2. 在 Vercel 中导入项目
-3. 配置环境变量
-4. 部署
-
-## 🤝 贡献指南
-
-欢迎贡献！请遵循以下步骤：
-
-1. Fork 本仓库
-2. 创建特性分支 (`git checkout -b feature/AmazingFeature`)
-3. 提交更改 (`git commit -m 'Add some AmazingFeature'`)
-4. 推送到分支 (`git push origin feature/AmazingFeature`)
-5. 开启 Pull Request
-
-## 📄 许可证
-
-本项目采用 MIT 许可证 - 详见 [LICENSE](LICENSE) 文件。
-
-## 📞 联系方式
-
-如有问题或建议，请通过以下方式联系：
-
-- 提交 [Issue](https://github.com/vaebe/ai-chat/issues)
-- 发起 [Pull Request](https://github.com/vaebe/ai-chat/pulls)
-
-## 🙏 致谢
-
-感谢以下开源项目和服务：
-
-- [Next.js](https://nextjs.org/)
-- [Vercel AI SDK](https://sdk.vercel.ai/)
-- [shadcn/ui](https://ui.shadcn.com/)
-- [Clerk](https://clerk.com/)
-- [Prisma](https://www.prisma.io/)
-- [DeepSeek](https://www.deepseek.com/)
+[MIT](LICENSE)

@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { getReasoningEfforts, reasoningEffortSchema } from '../lib/ai-reasoning.ts'
+import { getReasoningEfforts, reasoningEffortSchema } from '../app/ai/reasoning.ts'
 import { selectReasoningEffort, useInputStore } from '../app/ai/store/input-store.ts'
 
 test('默认模型的离线选项与服务端一致，未选择时沿用模型默认值', () => {

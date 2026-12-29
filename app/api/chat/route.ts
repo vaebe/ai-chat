@@ -1,156 +1,146 @@
+import { auth } from '@clerk/nextjs/server'
 import {
-  convertToModelMessages,
-  createIdGenerator,
+  consumeStream,
   createUIMessageStream,
   createUIMessageStreamResponse,
-  streamText,
-  smoothStream,
-  isStepCount,
-  toUIMessageStream,
-  wrapLanguageModel,
-  extractReasoningMiddleware,
-  consumeStream
+  type UIMessage,
+  type UIMessageStreamWriterWithOutcome
 } from 'ai'
-import { auth } from '@clerk/nextjs/server'
-import type { NextRequest } from 'next/server'
 import { ZodError } from 'zod'
-import { createAiMessage } from '@/lib/ai-message'
-import { getReasoningEfforts } from '@/lib/ai-reasoning'
-import { createTools } from './tools/tool-manager'
-import { ChatRequestSchema, loadChatHistory, createErrorStreamResponse } from './utils'
-import { gateway } from '@ai-sdk/gateway'
-import { createSystemPrompt } from './prompts'
+import { HttpError } from '@/lib/http'
+import { readConversation } from '@/app/ai/server/conversations'
+import { modelContextWindow } from '@/app/ai/server/model-catalog'
+import { modelMessage } from '@/app/ai/server/attachments'
+import { checkActive, claimTurn, completeTurn, failRecordedTurn, fingerprint, type Turn } from '@/app/ai/server/turns'
+import { ChatRequestSchema, validateQuestion } from './request.ts'
+import { estimateMessageTokens, inputBudget } from './context.ts'
+import { ordinaryChat } from './ordinary.ts'
+import { knowledgeChat } from './knowledge.ts'
 
 export const maxDuration = 300
 
-export async function POST(req: NextRequest) {
-  const { userId } = await auth()
-  if (!userId) {
-    return createErrorStreamResponse('401 无权限!')
+async function loadChatHistory(userId: string, id: string) {
+  const { conversation, scope } = await readConversation(userId, id).catch((error) => {
+    if (error instanceof HttpError) throw error
+    throw new HttpError(503, '加载聊天历史失败')
+  })
+  type HistoryPart = UIMessage['parts'][number]
+  const history = conversation.messages.map<UIMessage>((item) => ({
+    id: item.id,
+    role: item.role as UIMessage['role'],
+    metadata: JSON.parse(item.metadata ?? '{}'),
+    parts: (JSON.parse(item.parts) as HistoryPart[]).filter(
+      (part: HistoryPart) => part.type !== 'data-thinking-summary'
+    )
+  }))
+  return { history, scope }
+}
+
+// 浏览器断开时继续消费 SSE。只有服务端记录的主动停止、删除或超时才中止模型调用。
+function watchTurn(turn: Turn) {
+  const controller = new AbortController()
+  const { signal } = controller
+  const timeout = setTimeout(() => controller.abort(), 270000)
+  let pending = false
+  let versions: string[] = []
+  const timer = setInterval(async () => {
+    if (pending || signal.aborted) return
+    pending = true
+    try {
+      await checkActive(turn, versions)
+    } catch (error) {
+      controller.abort(error)
+    } finally {
+      pending = false
+    }
+  }, 2000)
+  return {
+    signal,
+    track(ids: string[]) {
+      versions = ids
+    },
+    close() {
+      clearInterval(timer)
+      clearTimeout(timeout)
+    }
   }
+}
 
-  let toolManager: Awaited<ReturnType<typeof createTools>> | null = null
-
+export async function POST(request: Request) {
+  const { userId } = await auth()
+  if (!userId) return new Response('请先登录', { status: 401 })
   try {
-    const body = await req.json()
-    const validatedData = ChatRequestSchema.parse(body)
-    const { message, id: chatId, userTools, timestamp, date, model: modelName, reasoningEffort } = validatedData
-
-    const chatHistoryRes = await loadChatHistory(chatId)
-    if (chatHistoryRes.code === 404) {
-      return new Response('对话不存在或已删除', { status: 404 })
-    }
-    if (chatHistoryRes.code !== 0) {
-      return createErrorStreamResponse(chatHistoryRes.msg || '加载聊天历史失败')
-    }
-
-    const saved = await createAiMessage({ message, chatId })
-    if (saved.code !== 0) {
-      return saved.code === 404
-        ? new Response('对话不存在或已删除', { status: 404 })
-        : new Response('消息未保存，请重试', { status: 500 })
-    }
-
-    const model = wrapLanguageModel({
-      model: gateway(modelName),
-      middleware: extractReasoningMiddleware({ tagName: 'think' })
-    })
-
-    toolManager = await createTools(userTools)
-
-    const systemPrompt = createSystemPrompt({
-      toolsDescription: toolManager.getDesc(),
-      enabledTools: toolManager.getNames(),
-      timestamp,
-      date
-    })
-
-    const messages = await convertToModelMessages([...chatHistoryRes.data, message])
-    const tools = toolManager.getAllTools()
-
-    const result = streamText({
+    const input = ChatRequestSchema.parse(await request.json())
+    const { id, message, model } = input
+    const { history, scope } = await loadChatHistory(userId, id)
+    const question = validateQuestion(input, scope)
+    const budget = inputBudget(model, message.parts, await modelContextWindow(model))
+    if (message.parts.some((part) => part.type === 'file') && estimateMessageTokens(message.parts) > budget)
+      throw new HttpError(400, '本轮内容超出模型上下文，请减少附件或缩小提问范围')
+    // 校验原件成功后才保存消息。包含字节的副本仅用于本次模型调用。
+    const current = await modelMessage(userId, id, message)
+    const turn = { id, userId, turnId: message.id, scope }
+    const digest = fingerprint({
+      message,
       model,
-      reasoning:
-        reasoningEffort && getReasoningEfforts(modelName).includes(reasoningEffort) ? reasoningEffort : undefined,
-      instructions: systemPrompt,
-      // 客户端和历史消息中的 system 文本只作为普通内容，系统指令由服务端提供。
-      messages: messages.map((item) => (item.role === 'system' ? { role: 'user', content: item.content } : item)),
-      experimental_transform: smoothStream(),
-      tools,
-      toolChoice: 'auto',
-      stopWhen: isStepCount(10),
-      onStepEnd: (step) => {
-        console.log('Step finished:', {
-          toolCalls: step.toolCalls?.length || 0,
-          toolResults: step.toolResults?.length || 0,
-          textLength: step.text?.length || 0,
-          finishReason: step.finishReason,
-          usage: step.usage
-        })
-      },
-      prepareStep: ({ messages }) => {
-        if (messages.length > 10) {
-          return {
-            messages: [messages[0], ...messages.slice(-5)]
-          }
-        }
-        return {}
-      },
-      onEnd: ({ finalStep, steps }) => {
-        console.log('Stream finished:', {
-          finishReason: finalStep.finishReason,
-          usage: finalStep.usage,
-          steps: steps.length
-        })
-      }
+      scopeRevision: scope.scopeRevision,
+      reasoningEffort: input.reasoningEffort,
+      publicQuery: input.publicQuery,
+      userTools: input.userTools
     })
+    const previous = await claimTurn(turn, message, digest)
+    if (previous) {
+      const states = {
+        completed: '本轮已完成',
+        processing: '本轮正在处理',
+        cancelled: '本轮已取消',
+        failed: '本轮已失败'
+      }
+      throw new HttpError(409, states[previous] + '，请刷新会话')
+    }
 
     const stream = createUIMessageStream({
-      execute({ writer }) {
-        const reply = toUIMessageStream({
-          stream: result.stream,
-          tools,
-          sendReasoning: true,
-          sendSources: true,
-          generateMessageId: createIdGenerator({ prefix: 'msg', size: 16 }),
-          messageMetadata: ({ part }) => {
-            if (part.type === 'start') {
-              return { createdAt: Date.now(), model: modelName, availableTools: toolManager?.getNames() || [] }
-            }
-            if (part.type === 'finish') {
-              return { ...part, endAt: Date.now() }
-            }
-          },
-          onEnd: async ({ responseMessage }) => {
-            try {
-              if (responseMessage.parts.every((part) => part.type === 'step-start')) return
-
-              const savedReply = await createAiMessage({ message: responseMessage, chatId })
-              // 正文已发到浏览器，保存失败时通过同一条流告知用户。
-              if (savedReply.code !== 0) {
-                writer.write({ type: 'error', errorText: '回复未保存，刷新后将丢失，请先复制需要的内容' })
-              }
-            } finally {
-              await toolManager?.close()
-            }
-          },
-          onError: (error) => {
-            console.error('Stream error:', error)
-            return '生成回复失败，请重试'
+      async execute({ writer }: { writer: UIMessageStreamWriterWithOutcome }) {
+        const monitor = watchTurn(turn)
+        try {
+          const chat = { writer, input, turn, history, budget, signal: monitor.signal }
+          const answer =
+            scope.knowledgeMode === 'off'
+              ? await ordinaryChat(chat, current)
+              : await knowledgeChat(chat, question, monitor.track)
+          monitor.signal.throwIfAborted()
+          const saved = await completeTurn(
+            { ...turn, dependencies: answer.dependencies },
+            answer.reply,
+            answer.metadata
+          ).catch(() => {
+            throw new HttpError(503, '回复未保存，刷新后将丢失，请先复制需要的内容')
+          })
+          if (!saved.written) {
+            if (saved.turnStatus === 'cancelled') throw new HttpError(409, '本轮已停止')
+            throw new HttpError(
+              409,
+              saved.turnStatus === 'failed' ? '资料已失效，回复未保存' : '本轮已结束，当前回复未保存'
+            )
           }
-        })
-        writer.merge(reply)
-      }
+          writer.write({ type: 'finish', finishReason: answer.finishReason, messageMetadata: answer.displayMetadata })
+        } catch (error) {
+          await failRecordedTurn(turn).catch(() => undefined)
+          writer.write({
+            type: 'error',
+            errorText: error instanceof HttpError ? error.message : '生成回复失败，未能确认保存，请重试'
+          })
+        } finally {
+          monitor.close()
+        }
+      },
+      onError: () => '处理消息失败，请重试'
     })
-
     return createUIMessageStreamResponse({ stream, consumeSseStream: consumeStream })
   } catch (error) {
-    await toolManager?.close()
-    if (error instanceof ZodError) {
-      console.error('请求参数验证失败:', error.issues)
-      return createErrorStreamResponse('请求 AI 对话参数错误!')
-    }
-    console.error('Chat processing error:', error)
-    return createErrorStreamResponse('处理 AI 对话请求时发生错误!')
+    if (error instanceof HttpError) return new Response(error.message, { status: error.status })
+    if (error instanceof ZodError || error instanceof SyntaxError)
+      return new Response('请检查问题、附件和模型设置', { status: 400 })
+    return new Response('处理聊天请求失败，请重试', { status: 500 })
   }
 }

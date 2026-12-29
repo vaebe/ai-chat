@@ -32,6 +32,8 @@ yarn-error.log*
 
 # env files (can opt-in for committing if needed)
 .env
+.env.local
+.neon
 
 # vercel
 .vercel
@@ -47,3 +49,4 @@ generated
 .shared
 .claude
 .github/prompts/ui-ux-pro-max.prompt.md
+/public/pdfjs/

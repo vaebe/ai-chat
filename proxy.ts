@@ -1,11 +1,13 @@
-import { clerkMiddleware, createRouteMatcher } from '@clerk/nextjs/server'
-
-const isPublicRoute = createRouteMatcher(['/sign-in(.*)', '/sign-up(.*)', '/'])
+import { clerkMiddleware } from '@clerk/nextjs/server'
 
 export default clerkMiddleware(async (auth, req) => {
-  if (!isPublicRoute(req)) {
-    await auth.protect()
-  }
+  const { pathname } = req.nextUrl
+  if (pathname === '/' || /^\/sign-(?:in|up)(?:\/|$)/.test(pathname)) return
+  // 任务入口由处理器独立校验服务凭据。
+  if (pathname === '/api/knowledge/jobs') return
+
+  // 提前引导未登录用户，受保护的接口和服务端操作仍需自行鉴权。
+  await auth.protect()
 })
 
 export const config = {

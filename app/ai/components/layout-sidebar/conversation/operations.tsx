@@ -1,6 +1,6 @@
 import { useRef, useState } from 'react'
 import { Ellipsis, PenLine, Trash2 } from 'lucide-react'
-import type { AiConversation } from '@/types/ai'
+import type { AiConversation } from '@/app/ai/conversation'
 import { useOperations } from './use-operations'
 import {
   DropdownMenu,
@@ -91,7 +91,7 @@ export function ConversationOperations({ className, conversation }: Conversation
       </DropdownMenu>
 
       <Dialog open={editing} onOpenChange={setEditing}>
-        <DialogContent className="max-w-[25rem]" initialFocus={inputRef} finalFocus={triggerRef}>
+        <DialogContent className="max-w-100" initialFocus={inputRef} finalFocus={triggerRef}>
           <DialogHeader>
             <DialogTitle>编辑对话名称</DialogTitle>
           </DialogHeader>
@@ -123,10 +123,12 @@ export function ConversationOperations({ className, conversation }: Conversation
       </Dialog>
 
       <Dialog open={confirming} onOpenChange={setConfirming}>
-        <DialogContent className="max-w-[25rem]" finalFocus={triggerRef}>
+        <DialogContent className="max-w-100" finalFocus={triggerRef}>
           <DialogHeader>
             <DialogTitle>删除聊天</DialogTitle>
-            <DialogDescription className="wrap-anywhere">这会删除「{conversation.name}」。</DialogDescription>
+            <DialogDescription className="wrap-anywhere">
+              这会删除「{conversation.name}」。知识库资料将保留。
+            </DialogDescription>
           </DialogHeader>
           <DialogFooter>
             <Button type="button" variant="secondary" onClick={() => setConfirming(false)}>

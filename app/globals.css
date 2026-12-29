@@ -66,6 +66,7 @@
   --accent-foreground: var(--foreground);
   --input: var(--border);
   --ring: var(--gold);
+  --scrollbar-thumb: color-mix(in srgb, var(--gold) 60%, transparent);
   --surface-shadow: 0 3px 14px color-mix(in srgb, var(--shadow-ink) 5%, transparent);
   --popup-shadow: 0 6px 24px color-mix(in srgb, var(--shadow-ink) 10%, transparent);
 }
@@ -132,8 +133,39 @@
 @layer base {
   * {
     @apply border-border outline-ring/50;
-    scrollbar-color: color-mix(in srgb, var(--gold) 35%, transparent) transparent;
-    scrollbar-width: thin;
+  }
+
+  /* 标准属性会覆盖 WebKit 的滑块样式，两种写法分开使用。 */
+  @supports not selector(::-webkit-scrollbar) {
+    * {
+      scrollbar-color: var(--scrollbar-thumb) transparent;
+      scrollbar-width: thin;
+    }
+  }
+
+  ::-webkit-scrollbar {
+    width: 10px;
+    height: 10px;
+  }
+
+  ::-webkit-scrollbar-track,
+  ::-webkit-scrollbar-corner {
+    background: transparent;
+  }
+
+  ::-webkit-scrollbar-thumb {
+    border: 2px solid transparent;
+    border-radius: 999px;
+    background-color: var(--scrollbar-thumb);
+    background-clip: padding-box;
+  }
+
+  ::-webkit-scrollbar-thumb:hover {
+    background-color: color-mix(in srgb, var(--gold) 80%, transparent);
+  }
+
+  ::-webkit-scrollbar-thumb:active {
+    background-color: var(--gold);
   }
 
   body {
@@ -229,6 +261,11 @@
 [data-slot='input'],
 [data-slot='command-input-wrapper'] > [data-slot='input-group'] {
   @apply min-h-11 border-input bg-background;
+}
+
+/* 分页跳转框使用 Input 默认高度，与相邻按钮对齐。 */
+[data-slot='pagination'] [data-slot='input'] {
+  @apply min-h-0;
 }
 
 [data-slot='command-input-wrapper'] > [data-slot='input-group']:focus-within,

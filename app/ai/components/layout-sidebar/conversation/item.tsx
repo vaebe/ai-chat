@@ -1,4 +1,4 @@
-import type { AiConversation } from '@/types/ai'
+import type { AiConversation } from '@/app/ai/conversation'
 import { cn } from '@/lib/utils'
 import { useOperations } from './use-operations'
 import { ConversationOperations } from './operations'
