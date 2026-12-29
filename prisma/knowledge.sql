@@ -45,6 +45,8 @@ CREATE TABLE IF NOT EXISTS document_version (
   UNIQUE ("documentId", version), UNIQUE ("userId","requestId"), UNIQUE ("userId",id),
   FOREIGN KEY ("userId","documentId") REFERENCES knowledge_document ("userId",id)
 );
+-- 指定页识别保存原页数与有序页码。旧版沿用 preparation 区分整份云端和本地。
+ALTER TABLE document_version ADD COLUMN IF NOT EXISTS "pdfSelection" jsonb;
 CREATE INDEX IF NOT EXISTS document_version_lease ON document_version ("userId","leaseUntil") WHERE "leaseId" IS NOT NULL;
 CREATE INDEX IF NOT EXISTS document_version_purge ON document_version ("purgeAt") WHERE "cleanedAt" IS NULL;
 CREATE UNIQUE INDEX IF NOT EXISTS document_one_active ON document_version ("documentId")
@@ -77,3 +79,5 @@ CREATE TABLE IF NOT EXISTS document_pdf (
   "jobId" text, "submittedAt" timestamptz,
   body text, "pageStarts" integer[]
 );
+-- 识别结果按子文档页序暂存。核对分片后只保留合并的完整预览。
+ALTER TABLE document_pdf ADD COLUMN IF NOT EXISTS recognized text[];

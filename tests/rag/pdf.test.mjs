@@ -109,9 +109,9 @@ test('LlamaParse 只提交一次原件，运行中复用任务，完成后保存
   const env = fixture({ cloud })
   const id = await authorize(env)
   const read = () => env.api.recognize('A', id)
-  assert.deepEqual(await read(), { status: 'pending' })
+  assert.deepEqual(await read(), { status: 'pending', pageCount: 2 })
   assert.equal(env.pdfRows.get(id).pageCount, 2)
-  assert.deepEqual(await read(), { status: 'pending' })
+  assert.deepEqual(await read(), { status: 'pending', pageCount: 2 })
   const result = await read()
   assert.equal(result.status, 'ready')
   await env.api.complete('A', id, makePlan(input.name, result.pages, input.digest))
@@ -245,7 +245,7 @@ async function upload(env, bytes, cloud = false) {
   env.objects.set(new URL(url).pathname.slice(1), bytes)
   let pages
   if (cloud) {
-    assert.deepEqual(await env.api.recognize('A', id), { status: 'pending' })
+    assert.deepEqual(await env.api.recognize('A', id), { status: 'pending', pageCount: 500 })
     pages = (await env.api.recognize('A', id)).pages
   } else pages = await readSample(name, bytes)
   const plan = makePlan(name, pages, digest)

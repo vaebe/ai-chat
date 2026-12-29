@@ -35,7 +35,9 @@ async function clean({ id, userId }: ExpiredVersion) {
         WHERE id=$1 AND "userId"=$2 AND "pendingVersionId"=$3`,
         [version.documentId, userId, id]
       )
-      await q('UPDATE document_pdf SET body=NULL,"pageStarts"=NULL,"jobId"=NULL WHERE "versionId"=$1', [id])
+      await q('UPDATE document_pdf SET body=NULL,"pageStarts"=NULL,"jobId"=NULL,recognized=NULL WHERE "versionId"=$1', [
+        id
+      ])
       await q('DELETE FROM document_chunk WHERE "versionId"=$1', [id])
     }
     return version

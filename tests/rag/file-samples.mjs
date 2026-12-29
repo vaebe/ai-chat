@@ -51,6 +51,10 @@ export function pdfSample(pages = ['First page', 'Second page'], image = '') {
       `<< /Length ${content.length} >>\nstream\n${content}\nendstream`
     )
   }
+  return pdfFromObjects(objects)
+}
+
+export function pdfFromObjects(objects) {
   let pdf = '%PDF-1.4\n'
   const xref = ['0000000000 65535 f ']
   objects.forEach((object, i) => {

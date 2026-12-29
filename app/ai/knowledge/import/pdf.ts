@@ -2,6 +2,12 @@ import { HttpError } from '@/lib/http'
 import { countDocumentChars } from './limits.ts'
 
 export type PdfPage = { page: number; text: string }
+export type PdfSelection = { pageCount: number; pages: number[] }
+export type PdfInspection = {
+  pageCount: number
+  pages: PdfPage[]
+  needsRecognition: { page: number; reason: string }[]
+}
 export type PdfResult = { status: 'ready'; pages: PdfPage[] } | { status: 'pending'; jobId: string }
 export type PdfInput = { bytes: Uint8Array; pageCount?: number; name?: string } | { jobId: string }
 export interface PdfParser {

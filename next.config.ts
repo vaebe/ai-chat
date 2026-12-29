@@ -8,11 +8,11 @@ const pdfAssets = [
 ]
 const nextConfig: NextConfig = {
   outputFileTracingIncludes: {
-    '/api/knowledge/uploads/*/recognize': pdfAssets,
+    '/api/knowledge/uploads/*/recognize': [...pdfAssets, 'node_modules/@neslinesli93/qpdf-wasm/dist/qpdf.wasm'],
     '/api/knowledge/versions/*/process': pdfAssets,
     '/ai/knowledge/*': pdfAssets
   },
-  serverExternalPackages: ['pdfjs-dist'],
+  serverExternalPackages: ['pdfjs-dist', '@neslinesli93/qpdf-wasm'],
   reactStrictMode: false,
   reactCompiler: true, // 启用 React Compiler 实现自动记忆化优化
   images: {

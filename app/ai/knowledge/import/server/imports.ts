@@ -19,7 +19,7 @@ import {
   checkClaim,
   type Version
 } from '@/app/ai/knowledge/server/versions'
-import type { CloudPdfParser } from '@/app/ai/knowledge/import/pdf'
+import { maxPages, type CloudPdfParser } from '@/app/ai/knowledge/import/pdf'
 import { documentStore, type ImportStore, type ImportTx } from '@/app/ai/knowledge/server/documents'
 import { embedDocuments } from '@/app/ai/knowledge/search/embedding'
 import { cloudPdf, processCloudPdf } from './cloud.ts'
@@ -32,6 +32,19 @@ const planFile = z.object({
 const ticket = metadata
   .extend({
     preparation,
+    pdfSelection: z
+      .strictObject({
+        pageCount: z.number().int().min(2).max(maxPages),
+        pages: z
+          .array(z.number().int().positive())
+          .min(1)
+          .max(maxPages - 1)
+      })
+      .refine(
+        ({ pages, pageCount }) =>
+          pages.length < pageCount && pages.every((p, i) => p <= pageCount && (!i || p > pages[i - 1]))
+      )
+      .optional(),
     size: z.number().int().positive(),
     digest: z.string().regex(/^[a-f0-9]{64}$/)
   })
@@ -76,7 +89,8 @@ function checkFile(v: Version, bytes: Uint8Array) {
 export function createImports({ store, files, embed, cloud, clock = Date.now }: Dependencies) {
   async function reserve(tx: ImportTx, userId: string, info: RequestInfo) {
     const { baseId, documentId, name, size, digest, requestId } = info
-    const identity = [baseId, documentId, name, size, digest, indexProfile, info.preparation]
+    const identity: unknown[] = [baseId, documentId, name, size, digest, indexProfile, info.preparation]
+    if (info.pdfSelection) identity.push(info.pdfSelection)
     const fingerprint = hash('sha256', JSON.stringify(identity))
     const replay = await tx.lookup(requestId)
     if (replay) {
@@ -91,6 +105,7 @@ export function createImports({ store, files, embed, cloud, clock = Date.now }: 
         v &&
         !(v === pending && v.uploaded && canReplace(v, clock())) &&
         v.preparation === info.preparation &&
+        JSON.stringify(v.pdfSelection) === JSON.stringify(info.pdfSelection ?? null) &&
         v.status !== 'failed' &&
         v.digest === digest &&
         v.indexProfile === indexProfile &&
@@ -119,6 +134,7 @@ export function createImports({ store, files, embed, cloud, clock = Date.now }: 
       indexProfile,
       objectKey: originalKey(doc.id, versionId),
       preparation: info.preparation,
+      pdfSelection: info.pdfSelection ?? null,
       uploadUntil: null,
       uploaded: false,
       status: 'uploading',
@@ -137,6 +153,8 @@ export function createImports({ store, files, embed, cloud, clock = Date.now }: 
   async function authorize(userId: string, input: unknown): Promise<UploadTicket> {
     const info = ticket.parse(input)
     const { maxBytes } = validateUpload(info.name, info.size)
+    if (info.pdfSelection && (info.preparation !== 'worker-cloud' || !/\.pdf$/i.test(info.name)))
+      throw new HttpError(400, '仅云端识别 PDF 时可指定页码')
     if (info.preparation === 'worker-cloud' && (!cloud || !pluginFor(info.name).cloud))
       throw new HttpError(400, '云端解析未启用或格式不支持')
     const { v, unchanged } = await store.atomic(userId, (tx) => reserve(tx, userId, info))
@@ -214,9 +232,16 @@ export function createImports({ store, files, embed, cloud, clock = Date.now }: 
     await store.atomic(userId, async (tx) => {
       pendingUpload(await tx.version(v.id))
       if (result.status === 'pending') await tx.pdf.pending(v.id, result.jobId)
-      else await tx.pdf.save(v.id, result.pages, sourceText(result.pages))
+      else
+        await tx.pdf.stage(
+          v.id,
+          result.pages.map(({ text }) => text)
+        )
     })
-    return result.status === 'pending' ? { status: 'pending' as const } : result
+    if (result.status === 'ready') return result
+    return result.pageCount
+      ? { status: 'pending' as const, pageCount: result.pageCount }
+      : { status: 'pending' as const }
   }
 
   async function complete(userId: string, versionId: string, payload: unknown) {
@@ -253,10 +278,17 @@ export function createImports({ store, files, embed, cloud, clock = Date.now }: 
         const current = await tx.version(v.id)
         checkClaim(current, v.leaseId, clock())
         if (pages && v.preparation === 'worker-cloud') {
-          const stored = await tx.pdf.text(v.id)
-          if (stored.pages !== pages.length || stored.text !== sourceText(pages))
+          const stored = await tx.pdf.recognized(v.id)
+          const selection = v.pdfSelection
+          if (
+            !stored ||
+            pages.length !== (selection?.pageCount ?? stored.length) ||
+            stored.length !== (selection?.pages.length ?? pages.length) ||
+            stored.some((text, i) => pages[selection ? selection.pages[i] - 1 : i].text !== text)
+          )
             throw new HttpError(400, '云端解析结果与分片不匹配')
-        } else if (pages) await tx.pdf.save(v.id, pages, sourceText(pages))
+        }
+        if (pages) await tx.pdf.save(v.id, pages, sourceText(pages))
         await tx.persistChunks(current, chunks)
         current.totalChunks = chunks.length
         // 只有通过校验且仍持有租约的副本才会被索引和预览。保留授权时间供清理任务使用。

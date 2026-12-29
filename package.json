@@ -29,6 +29,7 @@
     "@clerk/ui": "^1.48.0",
     "@neon/config": "^1.20.0",
     "@neon/env": "^2.2.1",
+    "@neslinesli93/qpdf-wasm": "0.3.1",
     "@prisma/orm-family-sql": "8.0.1",
     "@prisma/orm-framework": "8.0.1",
     "@prisma/orm-postgres": "8.0.1",

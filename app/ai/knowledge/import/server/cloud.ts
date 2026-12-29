@@ -6,7 +6,8 @@ import { createRequire } from 'node:module'
 import { dirname } from 'node:path'
 import type { ImportStore } from '@/app/ai/knowledge/server/documents'
 import type { Version } from '@/app/ai/knowledge/server/versions'
-import { maxPages, pdfPages, textOptions, type CloudPdfParser } from '@/app/ai/knowledge/import/pdf'
+import { maxPages, pdfPageSequence, textOptions, type CloudPdfParser } from '@/app/ai/knowledge/import/pdf'
+import { pdfBytes } from '@/app/ai/knowledge/import/limits'
 
 const submitted = z.object({ id: z.string().regex(/^[\w-]{1,128}$/) })
 const result = z.object({
@@ -72,7 +73,7 @@ export function llamaParse(key: string, request = fetch): CloudPdfParser {
       if (job.status !== 'COMPLETED' || !markdown || markdown.pages.some((page) => !page.success))
         throw new HttpError(400, '云端未能完整解析 PDF，请检查文件后重新导入')
       const pages = markdown.pages.map(({ page_number, markdown }) => ({ page: page_number, text: markdown }))
-      return { status: 'ready', pages: pdfPages(pages) }
+      return { status: 'ready', pages: pdfPageSequence(pages) }
     }
   }
 }
@@ -104,6 +105,41 @@ async function countPdfPages(bytes: Uint8Array) {
   }
 }
 
+// 每次使用独立的内存文件系统。从空文档开始，避免沿用原件的目录、附件和未使用的共享图片。
+async function extractPdf(bytes: Uint8Array, pages: number[]) {
+  const { default: createQpdf } = await import('@neslinesli93/qpdf-wasm')
+  const qpdf = await createQpdf({
+    locateFile: () => createRequire(import.meta.url).resolve('@neslinesli93/qpdf-wasm/dist/qpdf.wasm')
+  })
+  const fs = qpdf.FS as typeof qpdf.FS & { writeFile(path: string, data: Uint8Array): void }
+  fs.writeFile('/original.pdf', bytes)
+  // Emscripten 的 CLI 会改写 Node 进程退出码。
+  const previous = process.exitCode
+  try {
+    const status = qpdf.callMain([
+      '--empty',
+      '--remove-unreferenced-resources=yes',
+      '--remove-metadata',
+      '--object-streams=disable',
+      '--pages',
+      '/original.pdf',
+      pages.join(','),
+      '--',
+      '/selected.pdf'
+    ])
+    if (status !== 0) throw new Error()
+  } finally {
+    process.exitCode = previous
+  }
+  const output = fs.readFile('/selected.pdf')
+  if (!output.length || output.length > pdfBytes || (await countPdfPages(output)) !== pages.length) throw new Error()
+  // qpdf 将字典写成明文且统一名称和空白。目标页关联的文件或附件批注仍可能被复制。
+  const data = Buffer.from(output.buffer, output.byteOffset, output.length)
+  if (['/EmbeddedFile', '/FileAttachment', '/EF ', '/AF '].some((key) => data.includes(key)))
+    throw new HttpError(400, '指定页可能含有附件，已停止发送，请移除附件后重新导入')
+  return output
+}
+
 export async function processCloudPdf(
   parser: CloudPdfParser,
   store: ImportStore,
@@ -123,10 +159,19 @@ export async function processCloudPdf(
 
   const isPdf = /\.pdf$/i.test(version.name)
   async function submit() {
-    const bytes = await readBytes()
+    let bytes = await readBytes()
     // DOCX 的分页取决于服务端排版，提交前没有可靠的页数。
-    const pageCount = isPdf ? await countPdfPages(bytes) : maxPages
+    let pageCount = isPdf ? await countPdfPages(bytes) : maxPages
     if (pageCount < 1 || pageCount > maxPages) throw new HttpError(413, 'PDF 页数无效或超限，请拆分文档')
+    const selection = version.pdfSelection
+    if (selection) {
+      if (selection.pageCount !== pageCount) throw new HttpError(400, 'PDF 原件页数与选页信息不匹配')
+      bytes = await extractPdf(bytes, selection.pages).catch((error) => {
+        if (error instanceof HttpError) throw error
+        throw new HttpError(400, '无法安全抽取 PDF 指定页，请重新导出')
+      })
+      pageCount = selection.pages.length
+    }
     await store.atomic(userId, async (tx) => {
       validate(await tx.version(id))
       if (await tx.pdf.state(id)) throw new HttpError(409, '该文档已提交识别，请勿重复提交')
@@ -147,6 +192,6 @@ export async function processCloudPdf(
   const { result, pageCount } = state?.jobId
     ? { result: await parser.parse({ jobId: state.jobId }), pageCount: state.pageCount }
     : await submit()
-  if (result.status === 'pending') return result
-  return { status: 'ready' as const, pages: pdfPages(result.pages, isPdf ? pageCount : undefined) }
+  if (result.status === 'pending') return { ...result, pageCount: isPdf ? pageCount : undefined }
+  return { status: 'ready' as const, pages: pdfPageSequence(result.pages, isPdf ? pageCount : undefined) }
 }

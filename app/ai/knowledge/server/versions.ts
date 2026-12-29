@@ -3,6 +3,7 @@ import type { Query } from '@/lib/db'
 import { randomUUID } from 'node:crypto'
 import { z } from 'zod'
 import { HttpError } from '@/lib/http'
+import type { PdfSelection } from '@/app/ai/knowledge/import/pdf'
 import type { KnowledgeCitation, VersionProgress } from '@/app/ai/knowledge/types'
 
 export const id = z
@@ -35,6 +36,7 @@ export type Version = Pick<VersionProgress, 'id' | 'version' | 'status' | 'total
   objectKey: string
   uploaded: boolean
   preparation: z.infer<typeof preparation>
+  pdfSelection: PdfSelection | null
   leaseId: string | null
   leaseUntil: Date | null
   errorCode: string | null

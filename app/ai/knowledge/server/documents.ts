@@ -94,6 +94,8 @@ async function save(q: Query, v: Version) {
     ]
   )
   if (!changed.length) missing()
+  if (v.status === 'failed' && v.preparation === 'worker-cloud')
+    await q('UPDATE document_pdf SET recognized=NULL,"jobId"=NULL WHERE "versionId"=$1', [v.id])
   await q('UPDATE knowledge_base SET "updatedAt"=now() WHERE "userId"=$1 AND id=$2', [v.userId, doc.baseId])
 }
 
@@ -172,8 +174,8 @@ function importTx(userId: string, q: Query): ImportTx {
         )
       await q(
         `INSERT INTO document_version (id,"userId","documentId",version,name,"requestId","objectKey",digest,
-        size,"indexProfile",status,preparation,"purgeAt")
-        VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,'uploading',$11,now()+interval '24 hours')`,
+        size,"indexProfile",status,preparation,"pdfSelection","purgeAt")
+        VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,'uploading',$11,$12,now()+interval '24 hours')`,
         [
           v.id,
           userId,
@@ -185,7 +187,8 @@ function importTx(userId: string, q: Query): ImportTx {
           v.digest,
           v.size,
           v.indexProfile,
-          v.preparation
+          v.preparation,
+          v.pdfSelection
         ]
       )
       // 签发直传地址之前即让原来的删库确认失效，签发失败也不能漏掉本次替换。
@@ -272,13 +275,24 @@ function pdfStore(q: Query) {
     async pending(id: string, jobId: string) {
       await q('UPDATE document_pdf SET "jobId"=$2 WHERE "versionId"=$1', [id, jobId])
     },
+    async stage(id: string, texts: string[]) {
+      await q('UPDATE document_pdf SET recognized=$2,"jobId"=NULL WHERE "versionId"=$1', [id, texts])
+    },
+    async recognized(id: string) {
+      const [row] = await q<{ recognized: string[] | null }>(
+        'SELECT recognized FROM document_pdf WHERE "versionId"=$1',
+        [id]
+      )
+      return row?.recognized
+    },
     async save(id: string, pages: { text: string }[], text: string) {
       // PostgreSQL substring 按 Unicode 字符从 1 开始。每页之间有一个换行，末尾加哨兵。
       const starts = [1]
       for (const page of pages) starts.push(starts[starts.length - 1] + Array.from(page.text).length + 1)
       await q(
         `INSERT INTO document_pdf ("versionId","pageCount",body,"pageStarts") VALUES ($1,$2,$3,$4)
-        ON CONFLICT ("versionId") DO UPDATE SET "pageCount"=excluded."pageCount",body=excluded.body,"pageStarts"=excluded."pageStarts","jobId"=NULL`,
+        ON CONFLICT ("versionId") DO UPDATE SET "pageCount"=excluded."pageCount",body=excluded.body,
+        "pageStarts"=excluded."pageStarts","jobId"=NULL,recognized=NULL`,
         [id, pages.length, text, starts]
       )
     },
@@ -320,7 +334,7 @@ export async function previewDocument(
     plugin.output === 'text'
       ? decodeText(bytes)
       : await plugin.read(new File([new Uint8Array(bytes)], v.name), 'browser')
-  if (content === null) throw new HttpError(409, '原文不可用，请重新导入')
+  if (typeof content !== 'string' && !Array.isArray(content)) throw new HttpError(409, '原文不可用，请重新导入')
   const text = typeof content === 'string' ? content : sourceText(content)
   const current = await store.atomic(userId, (tx) => tx.version(v.id))
   if (current.status !== 'ready') return missing()

@@ -1,7 +1,7 @@
 import { getFileHash, uploadFile } from '@/lib/browser-upload'
 import { pluginFor, validateUpload, type ParseMode } from './formats.ts'
-import { makePlan } from './split.ts'
-import { pdfPages, type PdfPage } from './pdf.ts'
+import { makePlan, type Section } from './split.ts'
+import { pdfPageSequence, type PdfPage } from './pdf.ts'
 import { browserResultBytes, planBytes } from './limits.ts'
 import type { ImportResult, UploadTicket, VersionProgress } from '../types.ts'
 import { resultOf } from '@/lib/http'
@@ -22,11 +22,15 @@ async function postKnowledge<T>(url: string, init: RequestInit, request: typeof 
   return resultOf<T>(payload)
 }
 
-type CloudResponse = { status: 'pending' } | { status: 'ready'; pages: PdfPage[] }
-async function recognize(url: string, request: typeof fetch) {
+type CloudResponse = { status: 'pending'; pageCount?: number } | { status: 'ready'; pages: PdfPage[] }
+async function recognize(url: string, request: typeof fetch, notify: (stage: string) => void, expected?: number) {
   for (;;) {
     const result = await postKnowledge<CloudResponse>(url + '/recognize', {}, request)
-    if (result.status === 'ready') return pdfPages(result.pages)
+    if (result.status === 'ready') return pdfPageSequence(result.pages, expected)
+    if (result.pageCount && !expected) {
+      expected = result.pageCount
+      notify(`云端正在识别 ${expected} / ${expected} 页`)
+    }
     await new Promise((resolve) => setTimeout(resolve, 5000))
   }
 }
@@ -42,7 +46,7 @@ export async function importFile(
   const content = await plugin.read(file, mode)
   notify('正在准备原件')
   const digest = await getFileHash(file)
-  function split(source: NonNullable<typeof content>) {
+  function split(source: string | Section[]) {
     notify('正在分片')
     const plan = new File([JSON.stringify(makePlan(target.name, source, digest))], 'plan.json', {
       type: 'application/json'
@@ -51,14 +55,25 @@ export async function importFile(
     return plan
   }
   // 本地可完成的检查都在申请上传前做，避免空片段等错误留下待提交版本。
-  let plan = content === null ? null : split(content)
+  const local = typeof content === 'string' || Array.isArray(content)
+  let plan = local ? split(content) : null
+  const inspection = local ? null : content
+  const pdfSelection =
+    inspection && inspection.needsRecognition.length < inspection.pageCount
+      ? { pageCount: inspection.pageCount, pages: inspection.needsRecognition.map(({ page }) => page) }
+      : undefined
   const post = <T>(url: string, value: unknown) =>
     postKnowledge<T>(url, { headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(value) }, request)
   const ticket = await post<UploadTicket>('/api/knowledge/uploads', {
     ...target,
     size: file.size,
     digest,
-    preparation: content === null ? 'worker-cloud' : 'worker'
+    preparation: local ? 'worker' : 'worker-cloud',
+    pdfSelection
+  }).catch((error) => {
+    if (!inspection || !(error instanceof Error) || !error.message.includes('云端解析未启用')) throw error
+    const details = inspection.needsRecognition.map(({ page, reason }) => `第 ${page} 页（${reason}）`)
+    throw new Error('云端解析未启用，以下页面需要识别。' + details.join('、'))
   })
   if (!ticket.url) {
     if (ticket.status === 'ready') return ticket
@@ -68,8 +83,17 @@ export async function importFile(
   notify('正在上传原件')
   await uploadFile({ url: ticket.url, headers: ticket.headers }, file, request)
   if (plan === null) {
-    notify('云端正在识别')
-    plan = split(await recognize(url, request))
+    notify(
+      inspection ? `云端正在识别 ${inspection.needsRecognition.length} / ${inspection.pageCount} 页` : '云端正在识别'
+    )
+    const recognized = await recognize(url, request, notify, inspection?.needsRecognition.length)
+    // 云端返回的是子文档页码。整页替换，不把同一页的两个版本拼在一起。
+    if (inspection) {
+      inspection.needsRecognition.forEach(({ page }, index) => {
+        inspection.pages[page - 1] = { page, text: recognized[index].text }
+      })
+    }
+    plan = split(inspection?.pages ?? recognized)
   }
   notify('正在提交分片')
   let result: ImportResult

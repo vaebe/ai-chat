@@ -1,5 +1,6 @@
 import { HttpError } from '@/lib/http'
 import type { Section } from './split.ts'
+import type { PdfInspection } from './pdf.ts'
 import { fileBytes, pdfBytes, textBytes } from './limits.ts'
 
 export type ParseMode = 'browser' | 'cloud' | 'auto'
@@ -11,8 +12,8 @@ export type DocumentPlugin = {
   signature?: string
   output: 'text' | 'paragraphs' | 'pages'
   cloud?: boolean
-  // 返回空值表示本次选择将原件交给云端解析。
-  read: (file: File, mode: ParseMode) => Promise<string | Section[] | null>
+  // null 表示整份交给云端。自动选页保留本地正文和缺少的原页码。
+  read: (file: File, mode: ParseMode) => Promise<string | Section[] | PdfInspection | null>
 }
 
 const text: DocumentPlugin = {
@@ -41,11 +42,7 @@ const pdf: DocumentPlugin = {
     const { preparePdf } = await import('./browser-pdf.ts')
     const result = await preparePdf(file, mode)
     if (result.parser === 'cloud') return null
-    if (mode === 'auto' && result.needsRecognition.length) {
-      if (result.needsRecognition.length === result.pageCount) return null
-      const details = result.needsRecognition.map(({ page, reason }) => `第 ${page} 页（${reason}）`)
-      throw new HttpError(400, 'PDF 需要按页识别，已停止导入。' + details.join('、'))
-    }
+    if (mode === 'auto' && result.needsRecognition.length) return result
     return result.pages
   }
 }

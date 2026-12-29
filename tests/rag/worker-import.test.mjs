@@ -4,7 +4,7 @@ import { hash } from 'node:crypto'
 import { test } from 'node:test'
 import { useNodePdf } from './pdfjs-node.mjs'
 import { fixture } from './import-fixtures.mjs'
-import { docxSample, pdfSample } from './file-samples.mjs'
+import { docxSample, pdfFromObjects, pdfSample } from './file-samples.mjs'
 
 const { makePlan } = await import('@/app/ai/knowledge/import/split')
 const { validatePlan } = await import('@/app/ai/knowledge/import/server/validate-plan')
@@ -428,4 +428,143 @@ test('自动 PDF 遇到尚不能识别的部分页面，提示原页码和原因
   const file = new File([pdfSample(['first', '', {}, 'last'])], '混合.pdf')
   await assert.rejects(run(env, file, 'auto'), /第 2 页.*未提取到文字/)
   assert.equal(env.calls.length, 0)
+})
+
+function captureCloud(texts) {
+  const uploads = []
+  const cloud = llamaParse('offline', async (url, init) => {
+    if (init.method === 'POST' && url.endsWith('/parse/upload')) {
+      uploads.push(new Uint8Array(await init.body.get('file').arrayBuffer()))
+      return Response.json({ id: 'server-job' })
+    }
+    assert.equal(init.method, 'GET')
+    assert.equal(url, 'https://api.cloud.llamaindex.ai/api/v2/parse/server-job?expand=markdown')
+    return Response.json({
+      job: { id: 'server-job', status: 'COMPLETED' },
+      markdown: { pages: texts.map((markdown, i) => ({ page_number: i + 1, success: true, markdown })) }
+    })
+  })
+  return { env: fixture({ cloud }), uploads }
+}
+
+async function pageImages(bytes, expectedCount, numbers) {
+  const { getDocument } = await import('./pdfjs-node.mjs')
+  const task = getDocument({ data: bytes.slice(), disableFontFace: true, useSystemFonts: false })
+  try {
+    const doc = await task.promise
+    assert.equal(doc.numPages, expectedCount)
+    const images = []
+    for (const n of numbers) {
+      const page = await doc.getPage(n)
+      const viewport = page.getViewport({ scale: 0.5 })
+      const { canvas, context } = doc.canvasFactory.create(viewport.width, viewport.height)
+      await page.render({ canvasContext: context, viewport }).promise
+      images.push(hash('sha256', canvas.toBuffer('image/png')))
+    }
+    return images
+  } finally {
+    await task.destroy()
+  }
+}
+
+test('300 页 PDF 只发原第 12、203 页的扫描图，保留原件和空页，检索命中原第 203 页', async (t) => {
+  useNodePdf(t)
+  const { scanDrawing } = await import('./file-samples.mjs')
+  const sheets = Array.from({ length: 300 }, (_, i) => 'privatePage' + (i + 1))
+  sheets[11] = ''
+  sheets[46] = {}
+  sheets[202] = { drawing: scanDrawing.replace('40 460', '80 250') }
+  const original = pdfSample(sheets)
+  const { env, uploads } = captureCloud(['CodeCaptureWord', 'TableCaptureWord'])
+  const { versionId: id } = await run(env, new File([original], '扫描表格.pdf'), 'auto')
+  assert.equal(uploads.length, 1)
+  const expected = await pageImages(original, 300, [12, 203])
+  assert.notEqual(expected[0], expected[1])
+  assert.deepEqual(await pageImages(uploads[0], 2, [1, 2]), expected)
+  assert.doesNotMatch(Buffer.from(uploads[0]).toString('latin1'), /privatePage/)
+  assert.deepEqual(env.objects.get('rag/' + env.versions.get(id).objectKey), original)
+  assert.equal((await env.preview('A', id)).pages, 300)
+  assert.equal((await env.preview('A', id, 12)).text, 'CodeCaptureWord')
+  assert.equal((await env.preview('A', id, 47)).text, '')
+  assert.equal((await env.preview('A', id, 300)).text, 'privatePage300')
+  const result = await searchImported(env, id, 'TableCaptureWord')
+  assert.equal(result.selected[0].page, 203)
+  assert.equal(result.selected[0].text, 'TableCaptureWord')
+})
+
+test('主动选云端时不启动浏览器 PDF 解析，纯文字原件仅提交一次并按核实页数通知', async () => {
+  const original = pdfSample(['first', 'second'])
+  const { env, uploads } = captureCloud(['云端一', '云端二'])
+  const file = new File([original], '指定云端.pdf')
+  const stages = []
+  const { versionId: id } = await importFile(
+    { file, mode: 'cloud', target: { name: file.name, requestId: 'cloud', baseId: 'manuals' } },
+    (stage) => stages.push(stage),
+    mockRequests(env)
+  )
+  assert.deepEqual(uploads, [original])
+  assert.ok(stages.some((stage) => stage.includes('2 / 2 页')))
+  assert.equal((await env.preview('A', id)).text, '云端一\n云端二')
+})
+
+function sharedResourcesPdf(attachment) {
+  const stream = (data, params = '') => `<< /Length ${data.length} ${params} >>\nstream\n${data}\nendstream`
+  const image = (data) =>
+    stream(
+      data,
+      `/Type /XObject /Subtype /Image /Width ${data.length} /Height 1 /ColorSpace /DeviceGray /BitsPerComponent 8`
+    )
+  return pdfFromObjects([
+    '<< /Type /Catalog /Pages 2 0 R /Names << /EmbeddedFiles << /Names [(private.txt) 10 0 R] >> >> >>',
+    '<< /Type /Pages /Kids [3 0 R 4 0 R] /Count 2 /MediaBox [0 0 612 792] /Resources << /Font << /F1 7 0 R >> /XObject << /Used 8 0 R /Unused 9 0 R >> >> >>',
+    '<< /Type /Page /Parent 2 0 R /Contents 5 0 R >>',
+    `<< /Type /Page /Parent 2 0 R /Contents 6 0 R ${attachment} >>`,
+    stream('BT /F1 14 Tf 36 745 Td (PrivatePage) Tj ET /Unused Do'),
+    stream('q 400 0 0 400 10 10 cm /Used Do Q BT /F1 14 Tf 36 745 Td (OnlyThisPage) Tj ET'),
+    '<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>',
+    image('UsedImage'),
+    image('PrivateImage'),
+    '<< /Type /Filespec /F (private.txt) /EF << /F 11 0 R >> >>',
+    stream('PrivateAttachment', '/Type /EmbeddedFile')
+  ])
+}
+
+async function sendSecondPage(env, bytes) {
+  const input = {
+    name: '选页.pdf',
+    baseId: 'manuals',
+    requestId: 'selection',
+    digest: hash('sha256', bytes),
+    size: bytes.length,
+    preparation: 'worker-cloud',
+    pdfSelection: { pageCount: 2, pages: [2] }
+  }
+  const ticket = await env.api.authorize('A', input)
+  env.objects.set(new URL(ticket.url).pathname.slice(1), bytes)
+  return env.api.recognize('A', ticket.versionId)
+}
+
+test('选页包含关联文件或附件批注时停止，不能把附件发送给云端', async () => {
+  for (const attachment of [
+    '/AF [10 0 R]',
+    '/Annots [<< /Type /Annot /Subtype /FileAttachment /Rect [0 0 1 1] /FS 10 0 R >>]'
+  ]) {
+    const { env, uploads } = captureCloud([])
+    await assert.rejects(sendSecondPage(env, sharedResourcesPdf(attachment)), /附件/)
+    assert.equal(uploads.length, 0)
+  }
+})
+
+test('指定页保留所需字体、文字和图像，排除文档附件和其余页面使用的共享图像', async () => {
+  const original = sharedResourcesPdf('')
+  const { env, uploads } = captureCloud(['占位'])
+  assert.deepEqual(await sendSecondPage(env, original), { status: 'pending', pageCount: 1 })
+  assert.equal(uploads.length, 1)
+  assert.deepEqual(await pageImages(uploads[0], 1, [1]), await pageImages(original, 2, [2]))
+  const { readSample } = await import('./file-samples.mjs')
+  assert.deepEqual(await readSample('抽取.pdf', uploads[0]), [{ page: 1, text: 'OnlyThisPage' }])
+  const output = Buffer.from(uploads[0]).toString('latin1')
+  assert.match(output, /\/BaseFont \/Helvetica/)
+  assert.match(output, /\/Used /)
+  assert.doesNotMatch(output, /\/Unused |PrivateImage|PrivatePage|PrivateAttachment|\/EmbeddedFile|\/Filespec/)
 })

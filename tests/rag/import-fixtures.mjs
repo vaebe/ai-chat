@@ -62,8 +62,14 @@ export function fixture(options = {}) {
           async pending(id, jobId) {
             pdfRows.get(id).jobId = jobId
           },
+          async stage(id, texts) {
+            Object.assign(pdfRows.get(id), { recognized: texts, jobId: null })
+          },
+          async recognized(id) {
+            return pdfRows.get(id)?.recognized
+          },
           async save(id, pages, body) {
-            pdfRows.set(id, { ...pdfRows.get(id), pageCount: pages.length, pages, body, jobId: null })
+            pdfRows.set(id, { ...pdfRows.get(id), pageCount: pages.length, pages, body, jobId: null, recognized: null })
           },
           async text(id, page) {
             const row = pdfRows.get(id)
@@ -110,6 +116,8 @@ export function fixture(options = {}) {
         async save(v) {
           const doc = docs.get(v.documentId)
           assert.equal(doc.pendingVersionId, v.id)
+          if (v.status === 'failed' && pdfRows.has(v.id))
+            Object.assign(pdfRows.get(v.id), { recognized: null, jobId: null })
           if (v.status === 'ready') {
             assert.equal(chunks.get(v.id).filter((c) => c.embedding).length, v.totalChunks)
             if (doc.activeVersionId) versions.get(doc.activeVersionId).status = 'superseded'
