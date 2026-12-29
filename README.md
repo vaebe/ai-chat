@@ -2,15 +2,6 @@
 
 ai-chat 是一款面向桌面浏览器的 AI 聊天应用。你可以在对话中发附件、查网页，也可以把常用资料整理成知识库，跨会话提问并核对原文。
 
-<details>
-<summary>查看完整界面 · 浅色与深色主题</summary>
-
-![ai-chat 浅色主题](public/img/chat-light.png)
-
-![ai-chat 深色主题](public/img/chat-dark.png)
-
-</details>
-
 ## 主要功能
 
 ### 日常对话 · 让 AI 帮忙排时间表
@@ -106,6 +97,19 @@ pnpm dev
 ```
 
 打开 [localhost:3000](http://localhost:3000) 登录并开始对话。
+
+## 开发与测试
+
+想了解文档如何分片、检索和引用，可以从[知识库架构](docs/features/rag-memory/architecture.md)开始。扩展文件格式时可以参考[解析方案对比](docs/features/rag-memory/file-parsing-comparison.md)。
+
+以下命令可在本地运行，无需调用在线模型。
+
+```bash
+pnpm test:rag
+node --test tests/*.test.mjs
+pnpm typecheck
+pnpm lint
+```
 
 ## 部署到 Vercel
 
