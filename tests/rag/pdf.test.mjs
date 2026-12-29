@@ -80,6 +80,36 @@ test('拒绝未启用云端、错误摘要和替换云端识别正文', async ()
   assert.equal(cloud.chunks.size, 0)
 })
 
+test('云端上传中断并过期后，重新上传同一原件可以使用新来源或同来源的新 Key，已提交的任务不换源', async () => {
+  for (const source of ['personal', 'site']) {
+    const calls = []
+    const options = { cloud: llamaParse('offline-old', assert.fail) }
+    const { api, objects, tick } = fixture(options)
+    const original = { ...input, preparation: 'worker-cloud' }
+    const first = await api.authorize('A', original)
+    tick(31 * 60_000)
+    assert.equal((await api.status('A', first.versionId)).canReplace, true)
+    options.cloud = llamaParse(
+      'offline-new',
+      async (_, init) => {
+        calls.push(init.method)
+        return Response.json({ id: 'submitted' })
+      },
+      source
+    )
+    const retry = { ...original, documentId: first.documentId, requestId: 'retry', cloudSource: source }
+    const next = await api.authorize('A', retry)
+    assert.notEqual(next.versionId, first.versionId)
+    objects.set(new URL(next.url).pathname.slice(1), bytes)
+    assert.equal((await api.recognize('A', next.versionId)).status, 'pending')
+    tick(31 * 60_000)
+    const other = source === 'personal' ? 'site' : 'personal'
+    options.cloud = llamaParse('offline-other', assert.fail, other)
+    await assert.rejects(api.authorize('A', { ...retry, requestId: 'third', cloudSource: other }), { status: 409 })
+    assert.deepEqual(calls, ['POST'])
+  }
+})
+
 test('一次查询取回正文和实际点数，明确零与缺失或异常用量分开处理', async () => {
   for (const [usage, credits] of [
     [{ credits: 9 }, 9],

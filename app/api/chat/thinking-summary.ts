@@ -21,10 +21,16 @@ const geminiInteraction = z.object({
   })
 })
 
+export function summaryProvider(model: string) {
+  if (model.startsWith('openai/')) return 'openai'
+  if (model.startsWith('google/gemini-')) return 'google'
+}
+
 // 通用 reasoning-delta 也可能来自 <think> 或私有推理，只读原生协议中明确的公开摘要。
 export function summaryDelta(model: string, raw: unknown) {
-  if (model.startsWith('openai/')) return openaiSummary.safeParse(raw).data?.delta
-  if (model.startsWith('google/gemini-')) {
+  const provider = summaryProvider(model)
+  if (provider === 'openai') return openaiSummary.safeParse(raw).data?.delta
+  if (provider === 'google') {
     const parts = geminiSummary.safeParse(raw).data?.candidates[0]?.content.parts
     if (!parts) return geminiInteraction.safeParse(raw).data?.delta.content.text
     return parts

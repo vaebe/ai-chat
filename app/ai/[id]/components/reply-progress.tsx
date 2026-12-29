@@ -52,8 +52,9 @@ function Summary({
   const follow = useRef(true)
   useLayoutEffect(() => {
     const node = viewport.current
-    if (node && open && thinking && follow.current) node.scrollTop = node.scrollHeight
-  }, [text, open, thinking])
+    // 只在新增摘要时跟随。展开历史消息时保留原来的阅读位置。
+    if (node && !node.hidden && follow.current) node.scrollTop = node.scrollHeight
+  }, [text])
 
   const duration = metadata?.thinkingDurationMs
   return (

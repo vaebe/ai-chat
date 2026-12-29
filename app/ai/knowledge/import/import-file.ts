@@ -24,12 +24,13 @@ export type ImportEvent = ImportUpdate | { result: ImportResult } | { error: str
 export type WorkerInput = ImportInput | { resume: Checkpoint }
 type Notify = (update: ImportUpdate) => void
 
-async function postKnowledge<T>(url: string, init: RequestInit, request: typeof fetch) {
+async function postKnowledge<T>(url: string, init: RequestInit, request: typeof fetch, notify?: Notify) {
   const response = await request(url, { ...init, method: 'POST' })
   const payload = await response.json().catch(() => {
     throw new Error('导入服务暂时不可用，请稍后重试')
   })
   if (payload?.code === pdfCloudDisabled) throw new HttpError(pdfCloudDisabled, payload.msg)
+  if (payload?.code && payload.usage) notify?.({ stage: 'cloud', usage: payload.usage })
   return resultOf<T>(payload)
 }
 
@@ -37,7 +38,7 @@ type CloudResponse =
   { status: 'pending'; pageCount?: number } | { status: 'ready'; pages: PdfPage[]; usage: CloudUsage }
 async function recognize(url: string, request: typeof fetch, notify: Notify, expected?: number) {
   for (;;) {
-    const result = await postKnowledge<CloudResponse>(url + '/recognize', {}, request)
+    const result = await postKnowledge<CloudResponse>(url + '/recognize', {}, request, notify)
     if (result.status === 'ready') {
       notify({ stage: 'cloud', usage: result.usage })
       return pdfPageSequence(result.pages, expected)

@@ -13,7 +13,8 @@ import {
   pdfPageSequence,
   textOptions,
   type CloudPdfParser,
-  type CloudSource
+  type CloudSource,
+  type PdfPage
 } from '@/app/ai/knowledge/import/pdf'
 import { pdfBytes } from '@/app/ai/knowledge/import/limits'
 
@@ -36,6 +37,24 @@ const result = z.object({
     })
     .nullish()
 })
+
+// 云端已返回用量时，页序或正文校验失败也要把本次消耗带回浮窗。
+export class CloudParseError extends HttpError {
+  usage: { source: CloudSource; credits: number }
+  constructor(error: HttpError, source: CloudSource, credits: number) {
+    super(error.status, error.message)
+    this.usage = { source, credits }
+  }
+}
+
+function checkedPages(source: CloudSource, credits: number | null | undefined, read: () => PdfPage[]) {
+  try {
+    return read()
+  } catch (error) {
+    if (error instanceof HttpError && credits != null) throw new CloudParseError(error, source, credits)
+    throw error
+  }
+}
 
 export function llamaParse(key: string, request = fetch, source: CloudSource = 'site'): CloudPdfParser {
   const endpoint = 'https://api.cloud.llamaindex.ai/api/v2/parse'
@@ -94,10 +113,15 @@ export function llamaParse(key: string, request = fetch, source: CloudSource = '
       if (!data.success || data.data.job.id !== input.jobId) throw new HttpError(503, '云端解析结果异常')
       const { job, markdown } = data.data
       if (job.status === 'PENDING' || job.status === 'RUNNING') return { status: 'pending', jobId: job.id }
-      if (job.status !== 'COMPLETED' || !markdown || markdown.pages.some((page) => !page.success))
-        throw new HttpError(400, '云端未能完整解析 PDF，请检查文件后重新导入')
-      const pages = markdown.pages.map(({ page_number, markdown }) => ({ page: page_number, text: markdown }))
-      return { status: 'ready', pages: pdfPageSequence(pages), credits: job.usage?.credits ?? null }
+      const credits = job.usage?.credits ?? null
+      const pages = checkedPages(source, credits, () => {
+        if (job.status !== 'COMPLETED' || !markdown || markdown.pages.some((page) => !page.success))
+          throw new HttpError(400, '云端未能完整解析 PDF，请检查文件后重新导入')
+        return pdfPageSequence(
+          markdown.pages.map(({ page_number, markdown }) => ({ page: page_number, text: markdown }))
+        )
+      })
+      return { status: 'ready', pages, credits }
     }
   }
 }
@@ -246,8 +270,8 @@ export async function processCloudPdf(
     : await submit(parser)
   if (result.status === 'pending') return { ...result, pageCount: isPdf ? pageCount : undefined }
   // 只有 PDF 需要等浏览器合并本地页后再判断全文是否为空。
-  const pages = isPdf
-    ? pdfPageSequence(result.pages, pageCount)
-    : pdfPages(result.pages, undefined, '云端未识别到可建立索引的正文')
+  const pages = checkedPages(source, result.credits, () =>
+    isPdf ? pdfPageSequence(result.pages, pageCount) : pdfPages(result.pages, undefined, '云端未识别到可建立索引的正文')
+  )
   return { status: 'ready' as const, pages, credits: result.credits ?? null }
 }

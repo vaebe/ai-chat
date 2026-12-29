@@ -16,7 +16,7 @@ import {
   MessageContent,
   MessageResponse
 } from '@/components/ai-elements/message'
-import { ChatStatus, getToolName, isFileUIPart, isToolUIPart, TextUIPart, UIMessage } from 'ai'
+import { ChatStatus, getToolName, isFileUIPart, isToolUIPart, UIMessage } from 'ai'
 import { AssistantProgress, ReplyProgress } from './reply-progress'
 import { Actions, Action } from '@/components/ai-elements/actions'
 import { Loading } from '@/components/loading'
@@ -24,17 +24,15 @@ import { Tool, ToolContent, ToolHeader, ToolInput, getStatusBadge } from '@/comp
 import { Source, Sources, SourcesContent, SourcesTrigger } from '@/components/ai-elements/sources'
 import { toast } from 'sonner'
 
-function handleCopy(part: TextUIPart) {
-  if (part && part.type === 'text' && 'text' in part) {
-    navigator.clipboard
-      .writeText(part.text)
-      .then(() => {
-        toast.success('复制成功!')
-      })
-      .catch(() => {
-        toast.warning('复制失败!')
-      })
-  }
+function handleCopy(text: string) {
+  navigator.clipboard
+    .writeText(text)
+    .then(() => {
+      toast.success('复制成功!')
+    })
+    .catch(() => {
+      toast.warning('复制失败!')
+    })
 }
 
 interface MessageListProps {
@@ -130,10 +128,15 @@ const IMessage = ({ message, isDone, isLastMessage, messageIndex }: IMessageProp
   const web = completed && info?.answerStatus === 'answered' ? webSourcesForTurn(info.webSources) : []
   const scopedAnswer = info?.knowledgeMode === 'strict' || info?.knowledgeMode === 'mixed'
   const files = message.parts.filter(isFileUIPart)
-  const part = message.parts.findLast((item) => item.type === 'text')
+  // 同一步可能拆成多个文本块。展示和复制都只取最后一次工具调用后的完整正文。
+  let text = ''
+  for (const part of message.parts) {
+    if (part.type === 'step-start' || isToolUIPart(part)) text = ''
+    else if (part.type === 'text') text += part.text
+  }
   // 仅发送附件时，新旧消息都可能带有发送端补上的占位文本。
-  const isPlaceholder = message.role === 'user' && files.length > 0 && part?.text === 'Sent with attachments'
-  const showText = part !== undefined && part.text.trim() !== '' && !isPlaceholder
+  const isPlaceholder = message.role === 'user' && files.length > 0 && text === 'Sent with attachments'
+  const showText = text.trim() !== '' && !isPlaceholder
   if (!showText && !files.length && !info?.answerStatus) return null
 
   const showCopyAction = showText && (isLastMessage ? isDone : message.role === 'assistant')
@@ -188,7 +191,7 @@ const IMessage = ({ message, isDone, isLastMessage, messageIndex }: IMessageProp
                   : undefined
               }
             >
-              {linkCitations(part.text, citations, web)}
+              {linkCitations(text, citations, web)}
             </MessageResponse>
           </MessageContent>
         )}
@@ -207,7 +210,7 @@ const IMessage = ({ message, isDone, isLastMessage, messageIndex }: IMessageProp
       {(showCopyAction || showReport) && (
         <Actions className={message.role === 'user' ? 'mt-1 justify-end' : 'mt-1'}>
           {showCopyAction && (
-            <Action className="h-8 w-auto gap-1.5 text-xs font-normal" onClick={() => handleCopy(part)}>
+            <Action className="h-8 w-auto gap-1.5 text-xs font-normal" onClick={() => handleCopy(text)}>
               <CopyIcon className="size-4" />
               复制
             </Action>

@@ -194,6 +194,71 @@ test('聊天流不发送通用推理、think 标签内容或模型私有元数�
   assert.doesNotMatch(response, /禁止发送|reasoning-|data-thinking-summary/)
 })
 
+test('普通和选库回答跨文本块隐藏推理，跨块拆分标签也只返回公开摘要与正文', async (t) => {
+  state.history = []
+  t.after(() => delete state.history)
+  const blocks = ['开头<think>内部一', '内部二</think>中间<thi', 'nk>内部三</th', 'ink>结尾[K1] 1 < 2 <']
+  mockGateway(t, [
+    { type: 'raw', rawValue: { type: 'response.reasoning_summary_text.delta', delta: '公开摘要' } },
+    ...blocks.flatMap((delta, i) => [
+      { type: 'text-start', id: String(i) },
+      { type: 'text-delta', id: String(i), delta },
+      { type: 'text-end', id: String(i) }
+    ])
+  ])
+  for (const mode of ['off', 'strict']) {
+    if (mode === 'strict') state.scope = { ...emptyScope(), knowledgeMode: mode, baseIds: ['kb'] }
+    const response = await (await send('blocks-' + mode, 0, undefined, undefined, 'openai/gpt-5.4')).text()
+    const { data } = await getAiMessages('chat')
+    const replay = JSON.parse(data.messages.at(-1).parts)
+    const events = response
+      .split('\n')
+      .filter((line) => line.startsWith('data: {'))
+      .map((line) => JSON.parse(line.slice(6)))
+    const visible = mode === 'strict' ? '开头中间结尾〔1〕 1 < 2 <' : '开头中间结尾[K1] 1 < 2 <'
+    assert.doesNotMatch(response + JSON.stringify(data), /内部|<thi|think>/)
+    assert.match(response, /公开摘要/)
+    assert.equal(
+      events
+        .filter((e) => e.type === 'text-delta')
+        .map((e) => e.delta)
+        .join(''),
+      visible
+    )
+    assert.equal(
+      replay
+        .filter((p) => p.type === 'text')
+        .map((p) => p.text)
+        .join(''),
+      visible
+    )
+  }
+})
+
+test('实时流和历史都保留正文引用与来源，移除引用来源中的供应商签名', async (t) => {
+  state.history = []
+  t.after(() => delete state.history)
+  const source = {
+    type: 'source',
+    sourceType: 'url',
+    id: '1',
+    url: 'https://offline.invalid/reference',
+    providerMetadata: { google: { thoughtSignature: '内部签名' } }
+  }
+  mockGateway(t, [
+    { type: 'text-start', id: 'a' },
+    { type: 'text-delta', id: 'a', delta: '公开正文' },
+    { type: 'text-end', id: 'a', citations: [{ source, citedText: '引文' }] }
+  ])
+  const response = await (await send('citation-signature')).text()
+  const { data } = await getAiMessages('chat')
+  for (const output of [response, data.messages.at(-1).parts]) {
+    assert.match(output, /引文/)
+    assert.match(output, /offline.invalid\/reference/)
+    assert.doesNotMatch(output, /内部签名|providerMetadata/)
+  }
+})
+
 test('历史消息接口过滤旧推理、私有元数据和推理附件，保留正文和工具结果', async (t) => {
   state.history = [
     {
@@ -211,9 +276,12 @@ test('历史消息接口过滤旧推理、私有元数据和推理附件，保�
         { type: 'custom', kind: 'private.reasoning', providerMetadata: { reasoning: '内部数据' } },
         {
           type: 'text',
-          text: '<think>内部思考</think>公开正文',
+          text: '<think>内部思考',
           providerMetadata: { google: { thoughtSignature: '内部签名' } }
         },
+        { type: 'text', text: '内部续段</think>公开正文<thi' },
+        { type: 'text', text: 'nk>内部二</thi' },
+        { type: 'text', text: 'nk>结尾<' },
         {
           type: 'dynamic-tool',
           toolName: 'web_search',
@@ -226,6 +294,7 @@ test('历史消息接口过滤旧推理、私有元数据和推理附件，保�
   t.after(() => delete state.history)
   const { data } = await getAiMessages('chat')
   assert.match(data.messages[0].parts, /公开正文/)
+  assert.match(data.messages[0].parts, /结尾</)
   assert.equal(JSON.parse(data.messages[0].metadata).notice, '已完成')
   assert.match(data.messages[0].parts, /公开结果/)
   assert.doesNotMatch(JSON.stringify(data), /内部/)
@@ -546,6 +615,46 @@ async function scanNumbers(file) {
     await task.destroy()
   }
 }
+
+test('云端部分页面识别失败时 Worker 仍报告实际消耗，保留失败提示且不重传', async (t) => {
+  state.user = 'A'
+  t.after(() => delete state.onCloudRequest)
+  const calls = []
+  state.onCloudRequest = async (_, init) => {
+    calls.push(init.method)
+    if (init.method === 'POST') return Response.json({ id: 'partial' })
+    return Response.json({
+      job: { id: 'partial', status: 'COMPLETED', usage: { credits: 9 } },
+      markdown: {
+        pages: [
+          { page_number: 1, success: true, markdown: '正文' },
+          { page_number: 2, success: false }
+        ]
+      }
+    })
+  }
+  const file = new File([pdfSample(['one', 'two'])], '失败.pdf')
+  const target = { name: file.name, baseId: 'manuals', requestId: 'partial-pages' }
+  const request = async (url, init) => {
+    if (url === '/api/knowledge/uploads') return applyForUpload(init.body)
+    if (init.method === 'PUT') {
+      uploads.objects.set(new URL(url).pathname.slice(1), new Uint8Array(await init.body.arrayBuffer()))
+      return new Response()
+    }
+    assert.ok(url.endsWith('/recognize'))
+    return recognize(new Request('https://app.invalid'), { params: Promise.resolve({ id: url.split('/').at(-2) }) })
+  }
+  const updates = []
+  await assert.rejects(
+    importFile({ file, target, mode: 'cloud', cloudSource: 'site' }, (update) => updates.push(update), request),
+    /未能完整解析/
+  )
+  assert.deepEqual(
+    updates.filter((u) => u.usage),
+    [{ stage: 'cloud', usage: { source: 'site', credits: 9 } }]
+  )
+  assert.deepEqual(calls, ['POST', 'GET'])
+})
 
 test('自动导入 2,000 页 PDF，通过上传路由分别只发奇数页和第 2 至 2,000 页，合并后按原页预览', async (t) => {
   useNodePdf(t)

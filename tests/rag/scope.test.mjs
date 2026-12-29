@@ -9,6 +9,7 @@ const { checkRevision } = await import('@/app/ai/knowledge/server/scope')
 const fake =
   'data:text/javascript,' +
   encodeURIComponent(`
+  export * from '${import.meta.resolve('ai')}'
   export const state = { userId: 'owner' }
   export const auth = async () => ({ userId: state.userId })
   export const db = { orm: { public: { AiConversation: {
@@ -88,7 +89,7 @@ test('默认读取实际范围，刚选库的会话拒绝过期版本，清空�
   assert.throws(() => checkRevision(selected, 0), { status: 409 })
   assert.equal((await updateConversationKnowledge({ ...clear, expectedRevision: 0 })).code, 409)
   assert.equal((await updateConversationKnowledge(clear)).data.scopeRevision, 2)
-  state.messages = [{ metadata: JSON.stringify({ knowledgeMode: 'strict' }) }]
+  state.messages = [{ parts: '[]', metadata: JSON.stringify({ knowledgeMode: 'strict' }) }]
   const cleared = (await getAiMessages('chat')).data
   assert.equal(cleared.knowledgeMode, 'off')
   assert.doesNotThrow(() => checkRevision(cleared, 2))
@@ -266,7 +267,11 @@ test('会话回放按登录用户授权，失效引用的文字仍然可读', as
   t.after(() => {
     state.userId = 'owner'
   })
-  state.messages = round(1).map((row) => ({ ...row, metadata: JSON.stringify(row.metadata) }))
+  state.messages = round(1).map((row) => ({
+    ...row,
+    parts: JSON.stringify(row.parts),
+    metadata: JSON.stringify(row.metadata)
+  }))
   state.query = () => []
   state.userId = null
   assert.equal((await getAiMessages('chat')).code, 401)
@@ -274,7 +279,7 @@ test('会话回放按登录用户授权，失效引用的文字仍然可读', as
   assert.equal((await getAiMessages('chat')).code, 404)
   state.userId = 'owner'
   const { data } = await getAiMessages('chat')
-  assert.equal(data.messages[1].parts[0].text, '旧回答')
+  assert.equal(JSON.parse(data.messages[1].parts)[0].text, '旧回答')
   const meta = JSON.parse(data.messages[1].metadata)
   assert.equal(meta.citations[0].name, '来源不可用')
   assert.equal(meta.retrieval.items[0].name, '来源不可用')

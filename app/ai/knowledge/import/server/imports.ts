@@ -96,7 +96,7 @@ function checkFile(v: Version, bytes: Uint8Array) {
 }
 
 export function createImports({ store, files, embed, cloud, clock = Date.now }: Dependencies) {
-  async function reserve(tx: ImportTx, userId: string, info: RequestInfo, parser?: CloudPdfParser) {
+  async function reserve(tx: ImportTx, userId: string, info: RequestInfo, parser?: CloudPdfParser | HttpError) {
     const { baseId, documentId, name, size, digest, requestId } = info
     const identity: unknown[] = [baseId, documentId, name, size, digest, indexProfile, info.preparation]
     if (info.pdfSelection) identity.push(info.pdfSelection)
@@ -109,6 +109,7 @@ export function createImports({ store, files, embed, cloud, clock = Date.now }: 
     const doc = await tx.document(info)
     const pending = doc.pendingVersionId ? await tx.version(doc.pendingVersionId) : null
     const active = doc.activeVersionId ? await tx.version(doc.activeVersionId) : null
+    const replaceable = pending && canReplace(pending, clock())
     for (const v of [pending, active]) {
       if (
         v &&
@@ -121,15 +122,25 @@ export function createImports({ store, files, embed, cloud, clock = Date.now }: 
         v.size === size &&
         (v.uploaded || v.name === name)
       ) {
+        // 授权过期且从未提交云端，用户重新上传时按新配置创建版本。已提交的任务仍绑定原凭据。
+        if (
+          v === pending &&
+          replaceable &&
+          !v.uploaded &&
+          v.preparation === 'worker-cloud' &&
+          !(await tx.pdf.state(v.id))
+        )
+          continue
         // 重新选回正式版时先撤下可替换的旧任务，避免其下一批处理完后覆盖正式版。
         if (pending && v === active) await tx.discardPending(doc.id, pending.id)
         await tx.remember(requestId, { fingerprint, versionId: v.id })
         return { v, unchanged: true }
       }
       // 新请求即使与当前正式版相同，也不能在另一个更新仍有效时误报替换成功。
-      if (pending && v === pending && !canReplace(pending, clock())) throw new HttpError(409, '当前文档仍在处理中')
+      if (pending && v === pending && !replaceable) throw new HttpError(409, '当前文档仍在处理中')
     }
     // 续索引或复用正式版本不再调用云端，只有新识别才需要可用凭据。
+    if (parser instanceof HttpError) throw parser
     if (info.preparation === 'worker-cloud') {
       const plugin = pluginFor(name)
       if (!parser && plugin.supportsPdfSelection) throw new HttpError(pdfCloudDisabled, '云端解析未启用')
@@ -180,7 +191,14 @@ export function createImports({ store, files, embed, cloud, clock = Date.now }: 
     const plugin = pluginFor(info.name)
     if (info.pdfSelection && (info.preparation !== 'worker-cloud' || !plugin.supportsPdfSelection))
       throw new HttpError(400, '仅云端识别 PDF 时可指定页码')
-    const parser = info.preparation === 'worker-cloud' ? await cloud(userId) : undefined
+    // 在导入事务外读取配置，避免占用事务连接等待另一条连接。复用已有版本时忽略凭据错误。
+    let parser: CloudPdfParser | HttpError | undefined
+    if (info.preparation === 'worker-cloud') {
+      parser = await cloud(userId).catch((error: unknown) => {
+        if (error instanceof HttpError) return error
+        throw error
+      })
+    }
     const { v, unchanged } = await store.atomic(userId, async (tx) => {
       const reservation = await reserve(tx, userId, info, parser)
       if (

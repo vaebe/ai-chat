@@ -190,9 +190,20 @@ test('点数缺失仍可入库，停用 Key 后只续索引和复用已完成版
   assert.equal(resume.status, 'pending')
   assert.equal(resume.url, undefined)
   assert.equal(resume.usage, undefined)
+  assert.equal(service.mock.callCount(), 2)
+  service.mock.mockImplementationOnce(async () => Response.json({ items: [{ id: 'p', organization_id: 'org' }] }))
+  await savePersonalKey('A', personal)
+  service.mock.resetCalls()
+  const secret = process.env.LLAMA_KEY_ENCRYPTION_KEY
+  t.after(() => {
+    process.env.LLAMA_KEY_ENCRYPTION_KEY = secret
+  })
+  delete process.env.LLAMA_KEY_ENCRYPTION_KEY
+  await assert.rejects(authorize('personal'), { status: 503 })
+  assert.equal((await authorize('personal', documentId)).status, 'pending')
   assert.equal((await api.processVersion('A', versionId, 0, true)).status, 'ready')
-  const reused = await authorize(null, documentId)
+  const reused = await authorize('personal', documentId)
   assert.equal(reused.status, 'ready')
   assert.equal(reused.usage, undefined)
-  assert.equal(service.mock.callCount(), 2)
+  assert.equal(service.mock.callCount(), 0)
 })
