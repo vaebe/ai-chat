@@ -1,10 +1,11 @@
 'use client'
 
 import { useRef, useState, useTransition } from 'react'
-import { ArrowUpRight, FileText, RefreshCw } from 'lucide-react'
+import { ArrowUpRight, ChevronDown, CircleCheck, FileText, RefreshCw } from 'lucide-react'
 import { toast } from 'sonner'
 import { ResourceStatus, useResource } from '@/app/ai/components/resource'
 import { Button } from '@/components/ui/button'
+import { Collapsible, CollapsibleContent, CollapsibleTrigger } from '@/components/ui/collapsible'
 import {
   Dialog,
   DialogContent,
@@ -22,7 +23,7 @@ import { quotaLabel, readQuota } from './quota'
 export default function ConfigPage() {
   const { data, error, refresh } = useResource(readLlamaSettings)
   return (
-    <div className="min-h-0 flex-1 overflow-y-auto p-6 xl:px-8">
+    <div className="min-h-0 flex-1 overflow-y-auto px-3 py-6 sm:px-6 xl:px-8">
       <h1 className="mb-6 text-2xl">个人配置</h1>
       {data ? <LlamaCard initial={data} /> : <ResourceStatus error={error} refresh={refresh} />}
     </div>
@@ -44,7 +45,7 @@ function ProjectQuota({ disabled }: { disabled: boolean }) {
   const [refreshing, startTransition] = useTransition()
   const loading = data === undefined && !error
   return (
-    <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg bg-muted/50 px-3 py-2">
+    <div className="flex flex-wrap items-center gap-2 border-t pt-4">
       <div className="space-y-1 tabular-nums" role="status">
         <p>{loading ? '正在查询项目额度…' : quotaLabel(data ?? null)}</p>
         {data && (
@@ -54,8 +55,9 @@ function ProjectQuota({ disabled }: { disabled: boolean }) {
         )}
       </div>
       <Button
-        variant="ghost"
+        variant="link"
         size="sm"
+        className="ml-auto gap-1.5 px-0 text-gold"
         disabled={disabled || loading || refreshing}
         onClick={() => startTransition(refresh)}
       >
@@ -108,93 +110,136 @@ function LlamaCard({ initial }: { initial: LlamaSettings }) {
   }
 
   return (
-    <section className="max-w-2xl space-y-5 rounded-xl border bg-card p-6 text-sm shadow-soft">
+    <section className="w-full space-y-5 rounded-xl border bg-card p-3 text-sm shadow-soft sm:p-4 lg:p-5">
       <header>
         <div className="flex flex-wrap items-center justify-between gap-2">
           <h2 className="flex items-center gap-2 text-xl">
             <FileText className="size-5 text-gold" />
             LlamaParse
           </h2>
-          <span className="text-xs text-gold" role="status">
+          <span className="ml-auto inline-flex items-center gap-2 text-xs text-gold" role="status">
+            <span className="size-1.5 rounded-full bg-current" />
             当前使用 · {personal ? '个人 Key' : '站点默认'}
           </span>
         </div>
-        <p className="mt-2 text-muted-foreground">选择知识库文档云端解析时使用的额度。</p>
+        <p className="mt-1.5 text-muted-foreground">选择知识库文档在云端解析时使用的额度。</p>
       </header>
 
-      <fieldset disabled={busy} className="flex flex-wrap gap-x-6 gap-y-2">
-        <legend className="mb-2 font-medium">使用来源</legend>
-        <label className="flex items-center gap-2">
-          <input type="radio" name="source" checked={!personal && !editing} onChange={() => choose('site')} />
-          站点默认
-        </label>
-        <label className="flex items-center gap-2">
-          <input type="radio" name="source" checked={personal || editing} onChange={() => choose('personal')} />
-          个人 Key
-        </label>
-      </fieldset>
-      {!personal && !editing && <p className="text-muted-foreground">由站点提供，无需配置。</p>}
-
-      {editing ? (
-        <div className="space-y-3 border-t pt-4">
-          <label className="grid gap-2 font-medium">
-            {last4 ? '更换项目 Key' : 'LlamaCloud 项目 Key'}
-            <Input
-              ref={input}
-              type="password"
-              autoComplete="off"
-              maxLength={512}
-              disabled={busy}
-              placeholder="粘贴项目 Key"
-              onKeyDown={(event) => {
-                if (event.key === 'Enter' && !event.nativeEvent.isComposing) save()
-              }}
+      <div className="grid grid-cols-[clamp(8.5rem,26%,16.875rem)_minmax(0,1fr)] border-t pt-5">
+        <fieldset disabled={busy} className="min-w-0 space-y-3 pr-3">
+          <legend className="mb-3 font-medium">使用来源</legend>
+          <label className="flex cursor-pointer items-start gap-2">
+            <input
+              className="mt-0.5 size-3.5 shrink-0 accent-gold"
+              type="radio"
+              name="source"
+              checked={!personal && !editing}
+              onChange={() => choose('site')}
             />
-          </label>
-          <div className="flex items-center gap-2">
-            <Button disabled={busy} onClick={save}>
-              {busy ? '测试中…' : '测试并保存'}
-            </Button>
-            <Button disabled={busy} variant="outline" onClick={() => setEditing(false)}>
-              取消
-            </Button>
-          </div>
-          <p className="text-xs text-muted-foreground">测试只读取项目信息。通过后启用新 Key，失败时保留原配置。</p>
-          <div className="space-y-2 pt-1">
-            <a
-              className="inline-flex items-center gap-1 text-gold hover:underline"
-              href="https://cloud.llamaindex.ai/"
-              target="_blank"
-              rel="noopener noreferrer"
-            >
-              注册或获取 Key <ArrowUpRight className="size-4" />
-            </a>
-            <ol className="list-decimal space-y-1 pl-5 text-muted-foreground">
-              <li>注册或登录 LlamaCloud，在项目的 API Key 页面选择「Generate New Key」。</li>
-              <li>创建后立即复制项目 Key，回到这里粘贴并点击「测试并保存」。</li>
-            </ol>
-          </div>
-        </div>
-      ) : (
-        last4 && (
-          <div className="flex flex-wrap items-center gap-2 border-t pt-4">
-            <span className="mr-auto">
-              已保存个人 Key · <code>•••• {last4}</code>
+            <span>
+              站点默认
+              <small className="mt-0.5 block text-xs text-muted-foreground">由站点提供额度</small>
             </span>
-            <Button variant="outline" disabled={busy} onClick={() => run(testLlamaKey, '已连接')}>
-              测试连接
-            </Button>
-            <Button variant="outline" disabled={busy} onClick={() => setEditing(true)}>
-              更换
-            </Button>
-            <Button variant="ghost" className="text-destructive" disabled={busy} onClick={() => setRemoving(true)}>
-              移除
-            </Button>
-          </div>
-        )
-      )}
+          </label>
+          <label className="flex cursor-pointer items-start gap-2">
+            <input
+              className="mt-0.5 size-3.5 shrink-0 accent-gold"
+              type="radio"
+              name="source"
+              checked={personal || editing}
+              onChange={() => choose('personal')}
+            />
+            <span>
+              个人 Key
+              <small className="mt-0.5 block text-xs text-muted-foreground">使用个人项目额度</small>
+            </span>
+          </label>
+        </fieldset>
 
-      {personal && !editing && <ProjectQuota disabled={busy} />}
+        <div className="min-w-0 space-y-4 border-l pl-3 wrap-anywhere sm:pl-4 lg:pl-5">
+          {!personal && !editing && (
+            <p className="flex items-start gap-2 text-muted-foreground">
+              <CircleCheck className="mt-0.5 size-4 shrink-0 text-success" />
+              由站点提供云端解析额度，无需配置。
+            </p>
+          )}
+          {editing ? (
+            <Collapsible className="space-y-3">
+              <div className="flex flex-wrap items-center gap-2">
+                <label htmlFor="llamaparse-key" className="font-medium">
+                  {last4 ? '更换项目 Key' : 'LlamaCloud 项目 Key'}
+                </label>
+                <CollapsibleTrigger className="group ml-auto inline-flex items-center gap-1 text-sm text-gold hover:underline">
+                  如何获取 Key
+                  <ChevronDown className="size-4 transition-transform group-aria-expanded:rotate-180" />
+                </CollapsibleTrigger>
+              </div>
+              <Input
+                id="llamaparse-key"
+                ref={input}
+                type="password"
+                autoComplete="off"
+                maxLength={512}
+                disabled={busy}
+                placeholder="粘贴项目 Key"
+                onKeyDown={(event) => {
+                  if (event.key === 'Enter' && !event.nativeEvent.isComposing) save()
+                }}
+              />
+              <p className="text-xs leading-relaxed text-muted-foreground">
+                测试只读取项目信息。通过后启用新 Key，失败时保留原配置。
+              </p>
+              <CollapsibleContent className="space-y-2 rounded-lg bg-muted p-3 text-muted-foreground sm:px-4">
+                <ol className="list-decimal space-y-1 pl-5">
+                  <li>注册或登录 LlamaCloud，在项目的 API Key 页面选择「Generate New Key」。</li>
+                  <li>创建后立即复制项目 Key，回到这里粘贴并点击「测试并保存」。</li>
+                </ol>
+                <a
+                  className="ml-auto flex w-fit max-w-full items-center gap-1 text-gold hover:underline"
+                  href="https://cloud.llamaindex.ai/"
+                  target="_blank"
+                  rel="noopener noreferrer"
+                >
+                  前往 LlamaCloud <ArrowUpRight className="size-4 shrink-0" />
+                </a>
+              </CollapsibleContent>
+              <div className="flex flex-wrap justify-end gap-2 pt-1">
+                <Button size="lg" disabled={busy} variant="outline" onClick={() => setEditing(false)}>
+                  取消
+                </Button>
+                <Button size="lg" disabled={busy} onClick={save}>
+                  {busy ? '测试中…' : '测试并保存'}
+                </Button>
+              </div>
+            </Collapsible>
+          ) : (
+            last4 && (
+              <div className="flex flex-wrap items-center gap-3">
+                <span className="font-medium">
+                  已保存个人 Key <code className="ml-2 text-muted-foreground">•••• {last4}</code>
+                </span>
+                <div className="ml-auto flex flex-wrap justify-end gap-2">
+                  <Button
+                    variant="ghost"
+                    className="text-destructive"
+                    disabled={busy}
+                    onClick={() => setRemoving(true)}
+                  >
+                    移除
+                  </Button>
+                  <Button variant="outline" disabled={busy} onClick={() => setEditing(true)}>
+                    更换
+                  </Button>
+                  <Button variant="outline" disabled={busy} onClick={() => run(testLlamaKey, '已连接')}>
+                    测试连接
+                  </Button>
+                </div>
+              </div>
+            )
+          )}
+          {personal && !editing && <ProjectQuota disabled={busy} />}
+        </div>
+      </div>
 
       <Dialog open={removing} onOpenChange={(open) => !busy && setRemoving(open)}>
         <DialogContent>
