@@ -264,6 +264,23 @@ test('上传申请按字节限制为 16 KiB，超过一个字节就拒绝，后�
   assert.equal((await processBatch(req, { params: Promise.resolve({ id: 'task' }) })).status, 413)
 })
 
+test('分批处理向浏览器传递限流和向上取整的等待秒数', async (t) => {
+  const { HttpError } = await import('@/lib/http')
+  state.user = 'A'
+  t.mock.method(imports, 'processVersion', async (...args) => {
+    assert.deepEqual(args, ['A', 'task', 16, true])
+    throw Object.assign(new HttpError(429, '向量服务繁忙'), { retryAfterMs: 1250 })
+  })
+  const req = new Request('https://app.invalid/api/knowledge/versions/task/process', {
+    method: 'POST',
+    body: JSON.stringify({ offset: 16, resume: true })
+  })
+  const response = await processBatch(req, { params: Promise.resolve({ id: 'task' }) })
+  assert.equal(response.status, 429)
+  assert.equal(response.headers.get('Retry-After'), '2')
+  assert.equal((await response.json()).code, 429)
+})
+
 test('上传申请拒绝非法选页和无关内容，原件页数不符时停止在外发前', async (t) => {
   state.user = 'A'
   state.onCloudRequest = t.mock.fn(assert.fail)
@@ -417,7 +434,7 @@ test('Worker 经签名直传、确认分片和批次路由完成索引，核对�
   state.user = 'A'
   t.mock.method(pluginFor(file.name), 'read', async (f) => readSample(f.name, new Uint8Array(await f.arrayBuffer())))
   const result = await importFile({ file, target, mode: 'browser' }, (label) => stages.push(label), request)
-  assert.ok(stages.includes('正在提交分片'))
+  assert.ok(stages.some(({ stage }) => stage === 'submit'))
   assert.equal(result.versionId, version)
   assert.equal(result.status, 'ready')
   await imports.processVersion('A', version, 0)

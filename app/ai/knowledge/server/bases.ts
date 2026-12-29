@@ -55,11 +55,12 @@ export async function baseDetails(userId: string, baseId: string, q: Query = sql
   if (!base) missing()
   // 一条查询读出文档和两个版本，避免发布恰好发生在两次读取之间，导致页面误判任务丢失。
   const rows = await q<
-    Version & { docId: string; docName: string; docUpdatedAt: Date; activeVersionId: string | null }
+    Version & { docId: string; docName: string; docUpdatedAt: Date; activeVersionId: string | null; pageCount?: number }
   >(
-    `SELECT d.id AS "docId",d.name AS "docName",d."updatedAt" AS "docUpdatedAt",d."activeVersionId",v.*
+    `SELECT d.id AS "docId",d.name AS "docName",d."updatedAt" AS "docUpdatedAt",d."activeVersionId",v.*,p."pageCount"
       FROM knowledge_document d LEFT JOIN document_version v ON d.id=v."documentId" AND d."userId"=v."userId"
       AND v.id IN (d."activeVersionId",d."pendingVersionId") AND v."deletedAt" IS NULL
+      LEFT JOIN document_pdf p ON p."versionId"=v.id AND v.id=d."pendingVersionId"
       WHERE d."userId"=$1 AND d."baseId"=$2 AND d."deletedAt" IS NULL ORDER BY d."updatedAt" DESC,d.id`,
     [userId, base.id]
   )

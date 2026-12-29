@@ -19,13 +19,14 @@ import { currentProgress, startImport } from '../import/import-session'
 
 interface ImportDialogProps {
   baseId: string
+  baseName: string
   documents: KnowledgeDocument[]
   pdfCloud: { id: string; label: string } | null
   target?: KnowledgeDocument
   onClose: () => void
 }
 
-export function ImportDialog({ baseId, documents, pdfCloud, target, onClose }: ImportDialogProps) {
+export function ImportDialog({ baseId, baseName, documents, pdfCloud, target, onClose }: ImportDialogProps) {
   const [paste, setPaste] = useState(false)
   const [file, setFile] = useState<File>()
   const [cloudSelected, setCloudSelected] = useState(false)
@@ -52,11 +53,14 @@ export function ImportDialog({ baseId, documents, pdfCloud, target, onClose }: I
       const original = paste ? new File([text], name, { type: 'text/plain; charset=utf-8' }) : file
       if (!original) throw new Error('请先选择文件')
       validateUpload(name, original.size)
-      startImport({
-        file: original,
-        mode: paste ? 'browser' : parseMode,
-        target: { baseId, requestId: nanoid(), name, ...(documentId ? { documentId } : {}) }
-      })
+      startImport(
+        {
+          file: original,
+          mode: paste ? 'browser' : parseMode,
+          target: { baseId, requestId: nanoid(), name, ...(documentId ? { documentId } : {}) }
+        },
+        baseName
+      )
       onClose()
     } catch (error) {
       toast.error(error instanceof Error ? error.message : '无法开始导入')
@@ -205,7 +209,8 @@ export function ImportDialog({ baseId, documents, pdfCloud, target, onClose }: I
                       checked={choice === doc.id}
                       onChange={() => setChoice(doc.id)}
                     />
-                    替换已有文档（{new Date(doc.updatedAt).toLocaleString('zh-CN')}）{busy(doc) && ' · 处理中'}
+                    {doc.pending?.resume ? '继续导入相同文件，内容变化时替换' : '替换已有文档'}（
+                    {new Date(doc.updatedAt).toLocaleString('zh-CN')}）{busy(doc) && ' · 处理中'}
                   </label>
                 ))}
                 <label className="flex items-center gap-2">

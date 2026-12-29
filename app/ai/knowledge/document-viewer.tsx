@@ -6,58 +6,13 @@ import { ArrowLeft, ArrowUpRight, LockKeyhole } from 'lucide-react'
 import { listKnowledgeChunks, previewKnowledgeDocument } from '@/app/ai/knowledge/actions'
 import { Button } from '@/components/ui/button'
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from '@/components/ui/dialog'
-import { Input } from '@/components/ui/input'
+import { PageControls } from '@/components/page-controls'
 import type { ListedChunk } from '@/app/ai/knowledge/server/bases'
 import { previewPageSize } from '@/app/ai/knowledge/import/limits'
 import { documentLocation } from './excerpts'
 import { ResourceStatus, useResource } from '@/app/ai/components/resource'
 
 const Markdown = dynamic(() => import('streamdown').then((module) => module.Streamdown))
-
-function PageControls({
-  page,
-  pages,
-  go,
-  label
-}: {
-  page: number
-  pages: number
-  go: (page: number) => void
-  label: string
-}) {
-  if (pages <= 1) return null
-  return (
-    <form
-      className="flex items-center justify-center gap-3 text-sm"
-      onSubmit={(event) => {
-        event.preventDefault()
-        const target = Number(new FormData(event.currentTarget).get('page'))
-        if (Number.isInteger(target) && target >= 1 && target <= pages) go(target)
-      }}
-    >
-      <Button type="button" variant="outline" disabled={page <= 1} onClick={() => go(page - 1)}>
-        上一页
-      </Button>
-      <Input
-        type="number"
-        name="page"
-        aria-label={label}
-        required
-        min={1}
-        max={pages}
-        defaultValue={page}
-        className="w-20"
-      />
-      <span>/ {pages} 页</span>
-      <Button type="submit" variant="ghost">
-        跳转
-      </Button>
-      <Button type="button" variant="outline" disabled={page >= pages} onClick={() => go(page + 1)}>
-        下一页
-      </Button>
-    </form>
-  )
-}
 
 type ViewerProps = { versionId: string; onClose: () => void }
 type SourceProps = ViewerProps & { chunk?: ListedChunk }

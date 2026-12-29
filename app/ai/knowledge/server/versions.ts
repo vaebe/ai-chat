@@ -5,6 +5,7 @@ import { z } from 'zod'
 import { HttpError } from '@/lib/http'
 import type { PdfSelection } from '@/app/ai/knowledge/import/pdf'
 import type { KnowledgeCitation, VersionProgress } from '@/app/ai/knowledge/types'
+import { indexProfile } from '@/app/ai/knowledge/search/profile'
 
 export const id = z
   .string()
@@ -55,9 +56,24 @@ export function canReplace(v: Version, now: number) {
   )
 }
 
-export function progress(v: Version, now = Date.now()): VersionProgress {
+export function canResume(v: Version) {
+  return (
+    v.uploaded &&
+    v.indexProfile === indexProfile &&
+    v.completedChunks < v.totalChunks &&
+    (v.status === 'pending' || v.status === 'indexing' || v.status === 'failed')
+  )
+}
+
+export function progress(v: Version & { pageCount?: number }, now = Date.now()): VersionProgress {
   const replaceable = canReplace(v, now)
   const interrupted = v.status === 'uploading' && replaceable
+  const pages = v.pageCount
+    ? {
+        total: v.pageCount,
+        cloud: v.pdfSelection?.pages.length ?? (v.preparation === 'worker-cloud' ? v.pageCount : 0)
+      }
+    : undefined
   return {
     id: v.id,
     version: v.version,
@@ -65,6 +81,7 @@ export function progress(v: Version, now = Date.now()): VersionProgress {
     completedChunks: v.completedChunks,
     totalChunks: v.totalChunks,
     canReplace: replaceable,
+    resume: canResume(v) ? { name: v.name, pages } : undefined,
     error: v.errorCode ?? (interrupted ? '上传中断，请重新上传原件' : null)
   }
 }

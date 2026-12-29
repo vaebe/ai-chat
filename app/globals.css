@@ -231,6 +231,11 @@
   @apply min-h-11 border-input bg-background;
 }
 
+/* 分页跳转框使用 Input 默认高度，与相邻按钮对齐。 */
+[data-slot='pagination'] [data-slot='input'] {
+  @apply min-h-0;
+}
+
 [data-slot='command-input-wrapper'] > [data-slot='input-group']:focus-within,
 [data-slot='input']:focus-visible:not([aria-invalid='true']) {
   @apply border-ring ring-2 ring-ring/25;

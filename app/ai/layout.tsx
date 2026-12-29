@@ -8,6 +8,7 @@ import { toast } from 'sonner'
 import { ChatHeader } from '@/app/ai/components/chat-header'
 import { LayoutSidebar } from '@/app/ai/components/layout-sidebar'
 import { stopImports } from '@/app/ai/knowledge/import/import-session'
+import { ImportProgress } from '@/app/ai/knowledge/import/import-progress'
 import KnowledgeLoading from '@/app/ai/knowledge/loading'
 import { useInputStore, type ChatModel } from '@/app/ai/store/input-store'
 import { useConversationStore } from '@/app/ai/store/conversation-store'
@@ -66,6 +67,7 @@ export default function AiLayout({ children }: { children: React.ReactNode }) {
         {!pending && <ChatHeader />}
         {pending ? <KnowledgeLoading /> : children}
       </main>
+      {!pending && <ImportProgress key={userId} />}
     </div>
   )
 }

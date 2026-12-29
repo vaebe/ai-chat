@@ -15,6 +15,7 @@ import {
   preparation,
   progress,
   canReplace,
+  canResume,
   release,
   claim,
   checkClaim,
@@ -72,7 +73,8 @@ function result(v: Version, unchanged: boolean): ImportResult {
     versionId: v.id,
     status: v.status,
     unchanged,
-    totalChunks: v.totalChunks
+    totalChunks: v.totalChunks,
+    completedChunks: v.completedChunks
   }
 }
 
@@ -108,10 +110,9 @@ export function createImports({ store, files, embed, cloud, clock = Date.now }: 
     for (const v of [pending, active]) {
       if (
         v &&
-        !(v === pending && v.uploaded && canReplace(v, clock())) &&
+        (v.status !== 'failed' || canResume(v)) &&
         v.preparation === info.preparation &&
         isDeepStrictEqual(v.pdfSelection, info.pdfSelection ?? null) &&
-        v.status !== 'failed' &&
         v.digest === digest &&
         v.indexProfile === indexProfile &&
         mime(v.name) === mime(name) &&
@@ -347,16 +348,25 @@ export function createImports({ store, files, embed, cloud, clock = Date.now }: 
   }
 
   // 每次请求只领取一批。文件和模型调用全部留在事务外。
-  async function processVersion(userId: string, versionId: string, offset: number) {
+  async function processVersion(userId: string, versionId: string, offset: number, resume = false) {
     const task = await store.atomic(userId, async (tx) => {
       const v = await tx.version(id.parse(versionId))
       if (offset > v.completedChunks) throw new HttpError(409, '分片顺序不一致，请重新导入')
       if (v.status === 'ready' || v.status === 'superseded') return { v }
       if (!v.uploaded || !v.totalChunks) throw new HttpError(409, '请重新上传原件')
       if (v.indexProfile !== indexProfile) throw new HttpError(409, '索引配置已变更，请重新导入')
-      if (v.status === 'failed' || offset < v.completedChunks) return { v }
+      // 只有用户主动续跑才能重启失败版本。迟到的旧批次只读取已提交进度。
+      if (offset < v.completedChunks || (v.status === 'failed' && !resume)) return { v }
+      if (!canResume(v)) throw new HttpError(409, '无法继续处理该版本')
       const now = clock()
-      if (v.leaseUntil && +v.leaseUntil > now) return { v }
+      if (v.leaseUntil && +v.leaseUntil > now) {
+        // 刷新前的请求可能仍在写入。等租约到期后再查原偏移，避免重复计算。
+        if (resume)
+          throw Object.assign(new HttpError(429, '当前批次仍在处理中，请稍后重试'), {
+            retryAfterMs: +v.leaseUntil - now
+          })
+        return { v }
+      }
       if ((await tx.running(new Date(now))) >= 2) throw new HttpError(429, '同时最多处理两份文档，请稍后重试')
       claim(v, now)
       v.status = 'indexing'
@@ -395,13 +405,17 @@ export function createImports({ store, files, embed, cloud, clock = Date.now }: 
       })
     } catch (error) {
       if (error instanceof HttpError && error.status === 404) throw error
-      return commit(async (_, current) => {
-        const cause = error as { statusCode?: number } | undefined
-        const limited = cause?.statusCode === 429 || (error instanceof HttpError && error.status === 429)
-        current.status = 'failed'
-        current.errorCode =
-          error instanceof HttpError ? error.message : limited ? '向量服务限流，请稍后重试' : '处理失败，请稍后重试'
+      const cause = error as { statusCode?: number; retryAfterMs?: number } | undefined
+      const limited = cause?.statusCode === 429 || (error instanceof HttpError && error.status === 429)
+      const message =
+        error instanceof HttpError ? error.message : limited ? '向量服务限流，请稍后重试' : '处理失败，请稍后重试'
+      // 限流时先提交租约释放和原偏移，再向浏览器返回 429。等待期间不占用并发名额。
+      const saved = await commit(async (_, current) => {
+        current.status = limited ? 'pending' : 'failed'
+        current.errorCode = message
       })
+      if (limited) throw Object.assign(new HttpError(429, message), { retryAfterMs: cause?.retryAfterMs })
+      return saved
     }
   }
 

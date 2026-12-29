@@ -26,7 +26,7 @@ function mockRequests(env) {
     if (url.endsWith('/process')) {
       assert.equal(init.method, 'POST')
       const id = url.split('/').at(-2)
-      const data = await env.api.processVersion('A', id, body.offset)
+      const data = await env.api.processVersion('A', id, body.offset, body.resume)
       return Response.json({ code: 0, data })
     }
     const [, id, action] = url.match(/^\/api\/knowledge\/uploads(?:\/([^/]+)\/(complete|plan|recognize))?$/)
@@ -323,7 +323,7 @@ test('Worker 等上一批成功后才请求下一批，重发已保存批次不�
   assert.equal(env.calls.length, offsets.length)
 })
 
-test('第二批失败立即停止，半成品不可检索，允许重新导入', async () => {
+test('未确认的第二批失败时立即停止，主动重选相同文件只继续失败批次', async () => {
   const env = fixture({
     embed(_, n) {
       if (n === 2) throw new Error('failed')
@@ -345,11 +345,14 @@ test('第二批失败立即停止，半成品不可检索，允许重新导入',
     () => {},
     mockRequests(env)
   )
-  assert.notEqual(retry.versionId, version.id)
+  assert.equal(retry.versionId, version.id)
+  assert.equal(env.copies.length, 1)
+  assert.deepEqual(env.calls[1].texts, env.calls[2].texts)
+  assert.equal(env.calls.length, Math.ceil(version.totalChunks / 16) + 1)
   assert.equal(retry.status, 'ready')
 })
 
-test('中途退出后不推进下一批，重新导入同一文件从第零段开始，旧版一直可查', async () => {
+test('中途退出后重新导入同一文件从第 17 段开始，发布前旧版一直可查', async () => {
   const env = fixture()
   const name = 'manual.txt'
   const previous = await run(env, new File(['原来的内容'], name))
@@ -382,10 +385,11 @@ test('中途退出后不推进下一批，重新导入同一文件从第零段�
       return request(url, init)
     }
   )
-  assert.equal(offsets[0], 0)
-  assert.notEqual(result.versionId, interrupted)
+  assert.equal(offsets[0], 16)
+  assert.equal(result.versionId, interrupted)
+  assert.equal(env.copies.length, 2)
   assert.equal(doc().activeVersionId, result.versionId)
-  await assert.rejects(env.api.processVersion('A', interrupted, 16), { status: 404 })
+  assert.equal((await env.api.processVersion('A', interrupted, 16)).status, 'ready')
 })
 
 test('自动 PDF 全为空白插页时明确提示无可索引内容，不上传也不请求识别', async (t) => {
@@ -466,7 +470,34 @@ test('自动识别仅在服务未启用时列出受影响页码，服务端文�
   await assert.rejects(attempt(400, '申请无效'), { message: '申请无效' })
 })
 
-function captureCloud(texts) {
+test('重选同一云端 PDF 复用原件和解析结果，只补未写入的向量', async (t) => {
+  useNodePdf(t)
+  const pages = Array.from({ length: 18 }, (_, i) => '报告正文 ' + (i + 1))
+  const { env, uploads, requests } = captureCloud(pages, (_, n) => {
+    if (n === 2) throw new Error('failed')
+  })
+  const file = new File([pdfSample(pages)], '报告.pdf')
+  await assert.rejects(run(env, file, 'cloud'), /处理失败/)
+  const [version] = env.versions.values()
+  const target = { name: file.name, baseId: 'manuals', documentId: version.documentId, requestId: 'retry' }
+  const request = t.mock.fn(mockRequests(env))
+  const retry = await importFile({ file, target, mode: 'cloud' }, () => {}, request)
+  assert.equal(retry.versionId, version.id)
+  assert.equal(retry.status, 'ready')
+  assert.deepEqual(
+    request.mock.calls.map((c) => c.arguments[0]),
+    ['/api/knowledge/uploads', '/api/knowledge/versions/' + version.id + '/process']
+  )
+  assert.equal(uploads.length, 1)
+  assert.equal(requests.length, 2)
+  assert.equal(env.copies.length, 1)
+  assert.deepEqual(
+    env.calls.map((c) => c.texts.length),
+    [16, 2, 2]
+  )
+})
+
+function captureCloud(texts, embed) {
   const uploads = []
   const requests = []
   const cloud = llamaParse('offline', async (url, init) => {
@@ -482,7 +513,7 @@ function captureCloud(texts) {
       markdown: { pages: texts.map((markdown, i) => ({ page_number: i + 1, success: true, markdown })) }
     })
   })
-  return { env: fixture({ cloud }), uploads, requests }
+  return { env: fixture({ cloud, embed }), uploads, requests }
 }
 
 async function pageImages(bytes, expectedCount, numbers) {
@@ -652,7 +683,7 @@ test('主动选云端时不启动浏览器 PDF 解析，纯文字原件仅提交
     mockRequests(env)
   )
   assert.deepEqual(uploads, [original])
-  assert.ok(stages.some((stage) => stage.includes('2 / 2 页')))
+  assert.ok(stages.some(({ stage, pages }) => stage === 'cloud' && pages?.total === 2 && pages.cloud === 2))
   assert.equal((await env.preview('A', id)).text, '云端一\n云端二')
 })
 

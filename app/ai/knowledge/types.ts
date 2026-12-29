@@ -67,6 +67,8 @@ export type KnowledgeDocument = {
   pending: VersionProgress | null
 }
 
+export type PageCounts = { total: number; cloud: number }
+
 export type VersionProgress = {
   id: string
   version: number
@@ -74,6 +76,7 @@ export type VersionProgress = {
   completedChunks: number
   totalChunks: number
   canReplace: boolean
+  resume?: { name: string; pages?: PageCounts }
   error: string | null
 }
 
@@ -83,6 +86,7 @@ export type ImportResult = {
   status: VersionProgress['status']
   unchanged: boolean
   totalChunks: number
+  completedChunks: number
 }
 
 export type UploadTicket = ImportResult & {

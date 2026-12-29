@@ -3,7 +3,8 @@ import { pdfCloudDisabled, pluginFor, validateUpload, type ParseMode } from './f
 import { makePlan, type Section } from './split.ts'
 import { pdfPageSequence, type PdfInspection, type PdfPage } from './pdf.ts'
 import { browserResultBytes, planBytes, PlanError } from './limits.ts'
-import type { ImportResult, UploadTicket, VersionProgress } from '../types.ts'
+import type { ImportResult, UploadTicket, PageCounts } from '../types.ts'
+import { indexBatches, type BatchProgress, type Checkpoint } from './index-batches.ts'
 import { HttpError, resultOf } from '@/lib/http'
 
 export type ImportInput = {
@@ -11,8 +12,14 @@ export type ImportInput = {
   target: { requestId: string; name: string; baseId: string; documentId?: string }
   mode: ParseMode
 }
-export type BatchProgress = Pick<VersionProgress, 'id' | 'completedChunks' | 'totalChunks'>
-export type ImportEvent = { stage: string; progress?: BatchProgress } | { result: ImportResult } | { error: string }
+export type ImportUpdate = {
+  stage: 'read' | 'prepare' | 'upload' | 'cloud' | 'split' | 'submit' | 'index'
+  pages?: PageCounts
+  progress?: BatchProgress
+}
+export type ImportEvent = ImportUpdate | { result: ImportResult } | { error: string }
+export type WorkerInput = ImportInput | { resume: Checkpoint }
+type Notify = (update: ImportUpdate) => void
 
 async function postKnowledge<T>(url: string, init: RequestInit, request: typeof fetch) {
   const response = await request(url, { ...init, method: 'POST' })
@@ -24,13 +31,13 @@ async function postKnowledge<T>(url: string, init: RequestInit, request: typeof 
 }
 
 type CloudResponse = { status: 'pending'; pageCount?: number } | { status: 'ready'; pages: PdfPage[] }
-async function recognize(url: string, request: typeof fetch, notify: (stage: string) => void, expected?: number) {
+async function recognize(url: string, request: typeof fetch, notify: Notify, expected?: number) {
   for (;;) {
     const result = await postKnowledge<CloudResponse>(url + '/recognize', {}, request)
     if (result.status === 'ready') return pdfPageSequence(result.pages, expected)
     if (result.pageCount && !expected) {
       expected = result.pageCount
-      notify(`云端正在识别 ${expected} / ${expected} 页`)
+      notify({ stage: 'cloud', pages: { total: expected, cloud: expected } })
     }
     await new Promise((resolve) => setTimeout(resolve, 5000))
   }
@@ -48,19 +55,25 @@ function recognitionDetails(pages: PdfInspection['needsRecognition']) {
     .join('、')
 }
 
-export async function importFile(
-  { file, target, mode }: ImportInput,
-  notify: (stage: string, progress?: BatchProgress) => void,
-  request = fetch
-) {
+export async function importFile(input: WorkerInput, notify: Notify, request = fetch) {
+  const onBatch = (progress: BatchProgress) => notify({ stage: 'index', progress })
+  if ('resume' in input) return indexBatches(input.resume, onBatch, true, request)
+  const { file, target, mode } = input
   validateUpload(target.name, file.size)
   const plugin = pluginFor(target.name)
-  notify('正在解析')
+  notify({ stage: 'read' })
   const content = await plugin.read(file, mode)
-  notify('正在准备原件')
+  const local = typeof content === 'string' || Array.isArray(content)
+  const inspection = local ? null : content
+  const pages = inspection
+    ? { total: inspection.pageCount, cloud: inspection.needsRecognition.length }
+    : plugin.output === 'pages' && Array.isArray(content)
+      ? { total: content.length, cloud: 0 }
+      : undefined
+  notify({ stage: 'prepare', pages })
   const digest = await getFileHash(file)
   function split(source: string | Section[]) {
-    notify('正在分片')
+    notify({ stage: 'split' })
     const plan = new File([JSON.stringify(makePlan(target.name, source, digest))], 'plan.json', {
       type: 'application/json'
     })
@@ -68,9 +81,7 @@ export async function importFile(
     return plan
   }
   // 本地可完成的检查都在申请上传前做，避免空片段等错误留下待提交版本。
-  const local = typeof content === 'string' || Array.isArray(content)
   let plan = local ? split(content) : null
-  const inspection = local ? null : content
   const pdfSelection =
     inspection && inspection.needsRecognition.length < inspection.pageCount
       ? { pageCount: inspection.pageCount, pages: inspection.needsRecognition.map(({ page }) => page) }
@@ -89,16 +100,27 @@ export async function importFile(
   })
   if (!ticket.url) {
     if (ticket.status === 'ready') return ticket
+    if (ticket.totalChunks && ['failed', 'indexing', 'pending'].includes(ticket.status))
+      return indexBatches(
+        {
+          id: ticket.versionId,
+          documentId: ticket.documentId,
+          totalChunks: ticket.totalChunks,
+          completedChunks: ticket.completedChunks
+        },
+        onBatch,
+        true,
+        request
+      )
     throw new Error('已有未完成的导入，请检查文档状态')
   }
   const url = '/api/knowledge/uploads/' + encodeURIComponent(ticket.versionId)
-  notify('正在上传原件')
+  notify({ stage: 'upload' })
   await uploadFile({ url: ticket.url, headers: ticket.headers }, file, request)
   if (plan === null) {
-    notify(
-      inspection ? `云端正在识别 ${inspection.needsRecognition.length} / ${inspection.pageCount} 页` : '云端正在识别'
-    )
+    notify({ stage: 'cloud' })
     const recognized = await recognize(url, request, notify, inspection?.needsRecognition.length)
+    if (!inspection) notify({ stage: 'cloud', pages: { total: recognized.length, cloud: recognized.length } })
     try {
       let merged = recognized
       if (inspection && pdfSelection) {
@@ -116,7 +138,7 @@ export async function importFile(
       throw error
     }
   }
-  notify('正在提交分片')
+  notify({ stage: 'submit' })
   let result: ImportResult
   if (plan.size <= browserResultBytes) {
     result = await postKnowledge<ImportResult>(url + '/complete', { body: plan }, request)
@@ -129,27 +151,15 @@ export async function importFile(
   }
   if (result.status === 'ready') return result
   if (result.status !== 'pending' || !result.totalChunks) throw new Error('分片未确认，请重新导入')
-  const path = '/api/knowledge/versions/' + encodeURIComponent(result.versionId) + '/process'
-  // 每次 POST 直接写入一批向量。只有上一次明确成功，才发送下一批。
-  let offset = 0
-  while (offset < result.totalChunks) {
-    notify('向量化 ' + offset + ' / ' + result.totalChunks + ' 段', {
+  return indexBatches(
+    {
       id: result.versionId,
-      completedChunks: offset,
-      totalChunks: result.totalChunks
-    })
-    const batch = await post<VersionProgress>(path, { offset })
-    if (batch.status === 'failed') throw new Error(batch.error || '向量化失败，请重新导入')
-    if (
-      batch.id !== result.versionId ||
-      batch.totalChunks !== result.totalChunks ||
-      !Number.isSafeInteger(batch.completedChunks) ||
-      batch.completedChunks <= offset ||
-      batch.completedChunks > result.totalChunks ||
-      batch.status !== (batch.completedChunks === result.totalChunks ? 'ready' : 'indexing')
-    )
-      throw new Error('文档处理进度异常，请重新导入')
-    offset = batch.completedChunks
-  }
-  return { ...result, status: 'ready' as const }
+      documentId: result.documentId,
+      totalChunks: result.totalChunks,
+      completedChunks: result.completedChunks ?? 0
+    },
+    onBatch,
+    false,
+    request
+  )
 }

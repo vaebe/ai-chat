@@ -163,7 +163,8 @@ test('补传失败的原件不重复建版本，失败的替换不切走旧版',
   options.embed = undefined
   assert.equal((await api.processVersion('A', next.versionId, 0)).status, 'failed')
   const retry = await stageText('A', textInput(update, { documentId: a.documentId }))
-  await api.processVersion('A', retry.versionId, 0)
+  assert.equal(retry.versionId, next.versionId)
+  await api.processVersion('A', retry.versionId, retry.completedChunks, true)
   assert.equal(doc.activeVersionId, retry.versionId)
   assert.equal(doc.pendingVersionId, null)
   assert.equal(versions.get(a.versionId).status, 'superseded')
@@ -284,6 +285,7 @@ test('并发重交合并为一个原件，每个账号最多同时处理两份�
   const b = await stageText('B', textInput(handbook, { baseId: 'private' }))
   const active = [a, second].map((item) => api.processVersion('A', item.versionId, 0))
   await assert.rejects(api.processVersion('A', third.versionId, 0), { status: 429 })
+  await assert.rejects(api.processVersion('A', a.versionId, 0, true), { status: 429, retryAfterMs: 60000 })
   assert.equal((await api.processVersion('B', b.versionId, 0)).status, 'ready')
   assert.equal(calls.length, 3)
   paused.resolve()

@@ -78,7 +78,7 @@ test('网关缺少用量时向量仍可使用，异常用量保留预占，有�
   }
 })
 
-test('Gateway 包装的 429 释放预占，当前导入停止，不重复发起向量请求', async () => {
+test('Gateway 包装的 429 释放预占和租约，保留断点并传递 Retry-After，服务端不自行重试', async () => {
   let calls = 0
   const writes = setup(async () => {
     calls++
@@ -89,12 +89,13 @@ test('Gateway 包装的 429 释放预占，当前导入停止，不重复发起�
   })
   const env = fixture({ embed: ({ userId, texts, id }) => embedDocuments(userId, texts, id) })
   const { versionId } = await env.stageText('A', textInput())
-  for (let i = 0; i < 2; i++) {
-    const result = await env.api.processVersion('A', versionId, 0)
-    assert.equal(result.status, 'failed')
-    assert.match(result.error, /繁忙/)
-    env.tick(180000)
-  }
+  await assert.rejects(env.api.processVersion('A', versionId, 0), { status: 429, retryAfterMs: 120000 })
+  const result = await env.api.status('A', versionId)
+  assert.equal(result.status, 'pending')
+  assert.match(result.error, /繁忙/)
+  assert.equal(result.completedChunks, 0)
+  assert.ok(result.resume)
+  assert.equal(env.versions.get(versionId).leaseId, null)
   assert.deepEqual(writes.at(-1), ['released', null])
   assert.equal(calls, 1)
 })

@@ -20,7 +20,7 @@ import {
 import type { KnowledgeDocument } from '@/app/ai/knowledge/types'
 import { KnowledgeFrame } from '../frame'
 import { ResourceStatus, useResource } from '@/app/ai/components/resource'
-import { currentProgress, onImportChange } from '@/app/ai/knowledge/import/import-session'
+import { currentProgress, onImportChange, resumeImport } from '@/app/ai/knowledge/import/import-session'
 import { documentProgress } from './document-progress'
 import { ImportDialog } from './import-dialog'
 
@@ -39,9 +39,8 @@ function Library({ baseId }: { baseId: string }) {
       onImportChange((id, batch) => {
         if (id !== baseId) return
         setProgress(currentProgress())
-        // Worker 结束后，等详情刷新再判断是否需要重新上传。
+        // 原件与分片确认后、Worker 结束时，同步服务端保留的版本。
         if (!batch) startRefresh(refresh)
-        else if (batch.completedChunks === 0) void refresh()
       }),
     [refresh, baseId]
   )
@@ -107,7 +106,8 @@ function Library({ baseId }: { baseId: string }) {
               const live = doc.pending && progress.get(doc.pending.id)
               const version = doc.pending && live ? { ...doc.pending, ...live } : doc.pending
               const status = version && documentProgress(version, { live: !!live, refreshing })
-              const failed = version?.status === 'failed'
+              const failed = !live && version?.status === 'failed'
+              const resume = version?.resume
               return (
                 <li key={doc.id} className="flex items-center gap-4 py-5">
                   <FileText className="size-6 shrink-0 text-gold" strokeWidth={1.5} />
@@ -126,6 +126,7 @@ function Library({ baseId }: { baseId: string }) {
                         className={`mt-2 text-sm wrap-anywhere ${failed ? 'text-destructive' : 'text-gold'}`}
                       >
                         {doc.active && failed && '更新失败，仍在使用上一版。'}
+                        {live?.retry && '等待重试 · '}
                         {status?.text}
                         {live && !failed && version.totalChunks > 0 && (
                           <progress
@@ -149,13 +150,32 @@ function Library({ baseId }: { baseId: string }) {
                         </Button>
                       </>
                     )}
-                    {(!version || status?.inactive || failed || version.status === 'uploading') && (
+                    {version && resume && status?.inactive && (
+                      <Button
+                        variant="outline"
+                        onClick={() =>
+                          resumeImport(
+                            { name: resume.name, baseId, baseName: data.base.name },
+                            {
+                              id: version.id,
+                              documentId: doc.id,
+                              completedChunks: version.completedChunks,
+                              totalChunks: version.totalChunks
+                            },
+                            resume.pages
+                          )
+                        }
+                      >
+                        继续导入
+                      </Button>
+                    )}
+                    {!live && (!version || status?.inactive || failed || version.status === 'uploading') && (
                       <Button
                         variant="ghost"
-                        disabled={!status?.inactive && version?.canReplace === false}
+                        disabled={version?.canReplace === false && !status?.inactive}
                         onClick={() => setImporting(doc)}
                       >
-                        {doc.active ? '替换' : '重新上传'}
+                        {doc.active || resume ? '替换' : '重新上传'}
                       </Button>
                     )}
                     <Button
@@ -175,6 +195,7 @@ function Library({ baseId }: { baseId: string }) {
           {importing && (
             <ImportDialog
               baseId={baseId}
+              baseName={data.base.name}
               documents={data.documents}
               pdfCloud={data.pdfCloud}
               target={importing === 'new' ? undefined : importing}

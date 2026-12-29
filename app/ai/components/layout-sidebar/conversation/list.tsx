@@ -2,6 +2,7 @@ import { useEffect } from 'react'
 import { ChevronDown } from 'lucide-react'
 import { Loading } from '@/components/loading'
 import { Button } from '@/components/ui/button'
+import { Pagination, PaginationContent, PaginationItem, PaginationLink } from '@/components/ui/pagination'
 import { useConversationStore } from '@/app/ai/store/conversation-store'
 import { ConversationItem } from './item'
 import { useParams } from 'next/navigation'
@@ -35,15 +36,20 @@ export const ConversationList = () => {
         <p className="px-2 py-3 text-sm text-muted-foreground">暂无对话</p>
       )}
       {status === 'success' && hasMore && (
-        <Button
-          type="button"
-          variant="ghost"
-          className="mt-1 h-9 w-full justify-start gap-2 px-2 text-[0.8125rem] font-normal text-muted-foreground hover:bg-gold/7 hover:text-gold"
-          onClick={() => fetchConversationList(true)}
-        >
-          <ChevronDown className="size-4" />
-          加载更多
-        </Button>
+        <Pagination aria-label="历史对话分页" className="mt-1">
+          <PaginationContent className="w-full">
+            <PaginationItem className="w-full">
+              <PaginationLink
+                size="default"
+                className="w-full justify-start"
+                onClick={() => fetchConversationList(true)}
+              >
+                <ChevronDown data-icon="inline-start" />
+                加载更多
+              </PaginationLink>
+            </PaginationItem>
+          </PaginationContent>
+        </Pagination>
       )}
     </nav>
   )

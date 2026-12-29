@@ -474,7 +474,7 @@ test('直传只把原件交给签名地址，失败不确认，重试沿用同�
   assert.equal((await upload()).status, 'ready')
   assert.equal((await upload()).unchanged, true)
   assert.equal(calls.length, 7)
-  assert.equal(stages.filter((stage) => stage === '正在提交分片').length, 1)
+  assert.equal(stages.filter(({ stage }) => stage === 'submit').length, 1)
 })
 
 test('过大或空文件不申请上传，空白文本在本地拦截', async () => {
