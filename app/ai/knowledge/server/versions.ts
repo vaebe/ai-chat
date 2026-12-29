@@ -67,7 +67,10 @@ export function canResume(v: Version) {
   )
 }
 
-export function progress(v: Version & { pageCount?: number }, now = Date.now()): VersionProgress {
+export function progress(
+  v: Version & { pageCount?: number; cloudBlocked?: boolean },
+  now = Date.now()
+): VersionProgress {
   const replaceable = canReplace(v, now)
   const interrupted = v.status === 'uploading' && replaceable
   const pages = v.pageCount
@@ -83,6 +86,16 @@ export function progress(v: Version & { pageCount?: number }, now = Date.now()):
     completedChunks: v.completedChunks,
     totalChunks: v.totalChunks,
     canReplace: replaceable,
+    retryCloud:
+      v.preparation === 'worker-cloud' &&
+      v.indexProfile === indexProfile &&
+      !v.uploaded &&
+      !v.leaseId &&
+      v.cloudBlocked === false &&
+      (v.status === 'uploading' || v.status === 'failed') &&
+      +v.createdAt + 86_400_000 > now
+        ? { name: v.name, mode: v.pdfSelection ? 'auto' : 'cloud', source: v.cloudSource ?? 'site' }
+        : undefined,
     resume: canResume(v) ? { name: v.name, pages } : undefined,
     error: v.errorCode ?? (interrupted ? '上传中断，请重新上传原件' : null)
   }

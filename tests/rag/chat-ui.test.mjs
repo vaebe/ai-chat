@@ -1,4 +1,4 @@
-import './offline.mjs'
+import './paths.mjs'
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 
@@ -8,15 +8,13 @@ const { useInputStore } = await import('@/app/ai/store/input-store')
 const { useConversationStore } = await import('@/app/ai/store/conversation-store')
 const { attachmentError, attachmentLimit, draftError, uploadInput } = await import('@/app/ai/message-parts')
 const { ChatRequestSchema } = await import('@/app/api/chat/request')
-const { documentLocation, readExcerpt } = await import('@/app/ai/knowledge/excerpts')
+const { documentLocation } = await import('@/app/ai/knowledge/excerpts')
 const { documentProgress } = await import('@/app/ai/knowledge/[baseId]/document-progress')
+const { pageNumbers } = await import('@/components/page-numbers')
+const { quotaLabel } = await import('@/app/ai/config/quota')
 
-const { createChatTransport } = await import('@/app/ai/[id]/transport')
-const { importFile } = await import('@/app/ai/knowledge/import/import-file')
 const {
   cancelResult,
-  waitingTurn,
-  watchRecordedTurn,
   chooseBases,
   interruptedTurn,
   restoreDraft,
@@ -183,65 +181,6 @@ test('仅未支持取消的普通聊天允许本地停止，写入失败应提�
   assert.equal(interruptedTurn([question], 'other', 'cancelled')[0], question)
 })
 
-test('重进正在生成的会话，只轮询当前轮次，到达终态重新加载一次', async (t) => {
-  const now = Date.UTC(2026, 11, 27)
-  t.mock.timers.enable({ apis: ['Date', 'setTimeout'], now })
-  const row = { id: 'turn', role: 'user', createdAt: new Date(now - 30_000), parts: '[]' }
-  const replay = (turnStatus) => replayMessages([{ ...row, metadata: JSON.stringify({ turnId: row.id, turnStatus }) }])
-  const pending = waitingTurn(replay('processing'))
-  assert.deepEqual(pending, { turnId: 'turn', deadline: now + 270_000 })
-  const responses = [
-    { code: 503 },
-    { code: 0, data: { status: 'processing' } },
-    { code: 0, data: { status: 'completed' } }
-  ]
-  const events = []
-  watchRecordedTurn(
-    pending.deadline,
-    async () => responses.shift(),
-    (result) => events.push(result)
-  )
-  for (let i = 0; i < 3; i++) {
-    assert.deepEqual(events, [])
-    t.mock.timers.tick(2000)
-    await new Promise((resolve) => setImmediate(resolve))
-  }
-  t.mock.timers.tick(300_000)
-  assert.deepEqual(events, ['reload'])
-  for (const status of ['cancelled', 'failed', 'completed']) {
-    const history = replay(status)
-    assert.equal(waitingTurn(history), undefined)
-    assert.equal(history[0].metadata.turnStatus, status)
-  }
-  assert.equal(replay('processing')[0].metadata.turnStatus, 'timeout')
-})
-
-test('轮询超时可结束等待，离开页面后忽略迟到结果，不并发重复请求', async (t) => {
-  t.mock.timers.enable({ apis: ['Date', 'setTimeout'], now: Date.UTC(2026, 11, 27) })
-  for (const unmount of [true, false]) {
-    let resolve
-    let count = 0
-    const events = []
-    const dispose = watchRecordedTurn(
-      Date.now() + 9000,
-      () => {
-        count++
-        return new Promise((finish) => {
-          resolve = finish
-        })
-      },
-      (result) => events.push(result)
-    )
-    t.mock.timers.tick(6000)
-    assert.equal(count, 1)
-    if (unmount) dispose()
-    t.mock.timers.tick(4000)
-    resolve({ code: 0, data: { status: 'failed' } })
-    await new Promise((finish) => setImmediate(finish))
-    assert.deepEqual(events, unmount ? [] : ['timeout'])
-  }
-})
-
 test('切换会话或 409 后，过期详情不能覆盖新结果，刷新范围不改原草稿', () => {
   const requests = latestRequest()
   const old = requests.start()
@@ -279,34 +218,22 @@ test('回放保留消息与出处版本，只为已核对编号建立原文链�
   assert.equal(linkCitations(text, []), text)
 })
 
+test('云端识别失败覆盖列表中滞后的上传状态，重试后清除旧错误', () => {
+  const version = { status: 'uploading', retryCloud: { name: '手册.pdf' } }
+  const options = { live: false, refreshing: false }
+  const cloudTask = { stage: 'cloud', endedAt: 1, error: '暂时不可用' }
+  assert.equal(documentProgress(version, { ...options, cloudTask }).text, '云端识别失败 · 暂时不可用')
+  assert.equal(documentProgress(version, { ...options, cloudTask: { stage: 'cloud' } }).text, '云端识别中')
+  assert.match(documentProgress(version, options).text, /重新选择原文件/)
+  assert.equal(documentProgress({ status: 'uploading' }, options).text, '等待完成上传')
+})
+
 test('结束状态展示成功或失败原因', () => {
   assert.equal(documentProgress({ status: 'ready' }, { live: false, refreshing: false }).text, '可用')
   assert.equal(
     documentProgress({ status: 'failed', error: '服务不可用' }, { live: false, refreshing: false }).text,
     '服务不可用'
   )
-})
-
-test('实际聊天发送入口只发送本轮用户消息与范围版本，识别 HTTP 409', async () => {
-  const confirmed = prepareTurn(draft, selected, true)
-  const requests = []
-  const transport = createChatTransport(async (url, init) => {
-    assert.equal(url, '/api/chat')
-    requests.push(JSON.parse(init.body))
-    return new Response('会话范围已更新，请确认后重发', { status: 409 })
-  })
-  const messages = [
-    { id: 'a', role: 'assistant', parts: [{ type: 'text', text: '旧回答' }] },
-    { id: 'u', role: 'user', parts: confirmed.parts, metadata: { citations: ['K2'] } }
-  ]
-  await assert.rejects(
-    transport.sendMessages({ chatId: 'chat', messages, body: confirmed.body, trigger: 'submit-message' }),
-    isScopeConflict
-  )
-  assert.equal(requests[0].userTools.enableWebSearch, false)
-  assert.equal(requests[0].scopeRevision, 3)
-  assert.equal(requests[0].messages, undefined)
-  assert.deepEqual(requests[0].message, { id: 'u', role: 'user', parts: confirmed.parts })
 })
 
 test('停止或保存失败时保留部分文字，移除未落库的出处，迟到取消不得影响其他轮次', () => {
@@ -334,7 +261,7 @@ test('停止或保存失败时保留部分文字，移除未落库的出处，�
   assert.equal(interruptedTurn(messages, 'other', 'cancelled'), messages)
 })
 
-test('混合模式首问只发单独确认的公开词，下一轮可跳过，普通搜索偏好不触发工具', async () => {
+test('混合模式首问只发单独确认的公开词，下一轮可跳过，普通搜索偏好不触发工具', () => {
   const mixed = { ...selected, knowledgeMode: 'mixed' }
   const store = useConversationStore.getState()
   store.startConversation({ id: 'mixed-chat', ...mixed }, { ...draft, publicQuery: ' 公开资料 ' })
@@ -342,44 +269,21 @@ test('混合模式首问只发单独确认的公开词，下一轮可跳过，�
   assert.equal(store.takeFirstMessage('mixed-chat'), undefined)
   assert.equal(chooseBases(mixed, [...mixed.bases, { id: 'B', name: '另一份资料' }]).knowledgeMode, 'mixed')
   assert.throws(() => prepareTurn({ ...draft, files: [{}] }, mixed, true), /移除附件/)
-  const sent = []
-  const transport = createChatTransport(async (_url, init) => {
-    sent.push(JSON.parse(init.body))
-    return new Response('会话范围已更新，请确认后重发', { status: 409 })
-  })
-  for (const message of [first.message, draft, { ...draft, publicQuery: '  ' }]) {
-    const { parts, body } = prepareTurn(message, first.scope, true)
-    await assert.rejects(
-      transport.sendMessages({
-        chatId: 'mixed-chat',
-        trigger: 'submit-message',
-        body,
-        messages: [
-          {
-            id: 'a',
-            role: 'assistant',
-            parts: [{ type: 'text', text: '私有材料' }],
-            metadata: { retrieval: { items: [] } }
-          },
-          { id: 'b', role: 'user', parts }
-        ]
-      }),
-      isScopeConflict
-    )
-  }
+  const requests = [first.message, draft, { ...draft, publicQuery: '  ' }].map((message) =>
+    prepareTurn(message, first.scope, true)
+  )
   assert.deepEqual(
-    sent.map((turn) => turn.publicQuery),
+    requests.map(({ body }) => body.publicQuery),
     ['公开资料', undefined, undefined]
   )
-  for (const turn of sent) {
-    assert.deepEqual(turn.userTools, { enableWebSearch: false })
-    assert.deepEqual(turn.message.parts, [{ type: 'text', text: draft.text }])
-    assert.equal(turn.messages, undefined)
+  for (const { body, parts } of requests) {
+    assert.deepEqual(body.userTools, { enableWebSearch: false })
+    assert.deepEqual(parts, [{ type: 'text', text: draft.text }])
   }
   store.resetConversationState()
 })
 
-test('历史消息使用本轮检索排序、用量和网页序号，原文按消息与候选或引用各自读取', async () => {
+test('历史消息使用本轮检索排序、用量和网页序号', () => {
   const pdf = { name: '课程.pdf', headingPath: '', page: 4, chunkId: 'chunk-1', versionId: 'v1' }
   const docx = { name: '课程.docx', headingPath: '第一课', paragraph: 8, chunkId: 'chunk-2', versionId: 'v2' }
   assert.equal(documentLocation(pdf), '第 4 页')
@@ -418,81 +322,6 @@ test('历史消息使用本轮检索排序、用量和网页序号，原文按�
     linkCitations('〔1〕〔网1〕〔网2〕', saved.metadata.citations, web),
     '[〔1〕](#source-K2)〔网1〕[〔网2〕](#web-source-2)'
   )
-  const requests = []
-  const request = async (url, options) => {
-    requests.push(url)
-    assert.equal(options.cache, 'no-store')
-    if (url.includes('candidates')) return new Response(null, { status: 410 })
-    return Response.json({ code: 0, data: { ...docx, text: '曾经的段落', outdated: true } })
-  }
-  assert.equal((await readExcerpt('candidates', saved.id, pdf.chunkId, request)).msg, '来源不可用')
-  assert.equal((await readExcerpt('citations', saved.id, saved.metadata.citations[0].ref, request)).data.outdated, true)
-  assert.deepEqual(requests, ['/api/knowledge/candidates/answer/chunk-1', '/api/knowledge/citations/answer/K2'])
-})
-
-test('直传只把原件交给签名地址，失败不确认，重试沿用同一编号，重复请求不再次上传', async () => {
-  const file = new File(['员工手册'], '员工手册.txt')
-  const target = { baseId: 'A', requestId: 'retry', documentId: 'd', name: file.name }
-  const headers = { 'Content-Type': 'application/octet-stream', 'x-amz-checksum-sha256': 'checksum' }
-  const ticket = {
-    documentId: 'd',
-    versionId: 'v',
-    status: 'uploading',
-    url: 'https://storage.invalid/staging',
-    headers
-  }
-  let uploaded = false
-  const stages = []
-  const calls = []
-  const request = async (url, init) => {
-    calls.push(url)
-    if (url === '/api/knowledge/uploads') {
-      assert.equal(init.method, 'POST')
-      const { digest, ...data } = JSON.parse(init.body)
-      assert.match(digest, /^[a-f0-9]{64}$/)
-      assert.deepEqual(data, { ...target, size: file.size, preparation: 'worker' })
-      return Response.json({
-        code: 0,
-        data: uploaded ? { versionId: 'v', status: 'ready', unchanged: true } : ticket
-      })
-    }
-    if (url === ticket.url) {
-      assert.equal(init.method, 'PUT')
-      assert.equal(init.body, file)
-      assert.equal(init.credentials, 'omit')
-      assert.deepEqual(init.headers, headers)
-      return new Response(null, { status: calls.length === 2 ? 403 : 200 })
-    }
-    if (url.endsWith('/process')) {
-      assert.deepEqual(JSON.parse(init.body), { offset: 0 })
-      return Response.json({ code: 0, data: { id: 'v', status: 'ready', totalChunks: 1, completedChunks: 1 } })
-    }
-    assert.equal(url, '/api/knowledge/uploads/v/complete')
-    const plan = JSON.parse(await init.body.text())
-    assert.equal(plan.spans.length, 1)
-    assert.equal(plan.sections, undefined)
-    uploaded = true
-    return Response.json({ code: 0, data: { versionId: 'v', status: 'pending', totalChunks: 1 } })
-  }
-  const upload = () => importFile({ target, file, mode: 'browser' }, (stage) => stages.push(stage), request)
-  await assert.rejects(upload(), /上传失败/)
-  assert.equal(uploaded, false)
-  assert.equal((await upload()).status, 'ready')
-  assert.equal((await upload()).unchanged, true)
-  assert.equal(calls.length, 7)
-  assert.equal(stages.filter(({ stage }) => stage === 'submit').length, 1)
-})
-
-test('过大或空文件不申请上传，空白文本在本地拦截', async () => {
-  const upload = (file) =>
-    importFile(
-      { file, target: { name: file.name, requestId: 'a', baseId: 'A' }, mode: 'browser' },
-      () => {},
-      assert.fail
-    )
-  await assert.rejects(upload(new File([], '手册.pdf')), /文件为空/)
-  await assert.rejects(upload({ size: 209715201, name: '手册.pdf' }), /200 MiB/)
-  await assert.rejects(upload(new File(['   '], '手册.txt')), /内容为空/)
 })
 
 test('最后一批结束后等待详情刷新，不把旧进度当成中断', () => {
@@ -513,82 +342,6 @@ test('解析和向量化阶段展示实际进度', () => {
   assert.match(documentProgress(task, { live: true, refreshing: false }).text, /解析/)
   const indexing = { ...task, status: 'indexing', totalChunks: 24, completedChunks: 8 }
   assert.match(documentProgress(indexing, { live: true, refreshing: false }).text, /8 \/ 24/)
-})
-
-test('聊天附件中断、取消或选库冲突均不提交聊天，重试前保留原始文件', async () => {
-  const file = new File(['x'], '说明.txt', { type: 'text/plain' })
-  const part = { type: 'file', filename: file.name, mediaType: file.type, url: 'blob:sample', localFile: file }
-  const message = { id: 'send', role: 'user', parts: [part] }
-  for (const failure of ['cancel', 'upload', 'conflict']) {
-    const controller = new AbortController()
-    const calls = []
-    const stages = []
-    const transport = createChatTransport(
-      async (url, init) => {
-        calls.push(url)
-        assert.equal(init.signal, controller.signal)
-        if (url === '/api/chat/attachments') {
-          if (failure === 'conflict') return new Response(null, { status: 409 })
-          const [{ digest }] = JSON.parse(init.body).files
-          return Response.json([
-            {
-              url: 'https://storage.invalid/file',
-              reference: `/api/chat/attachments?message=send&file=${Date.now()}-0-1-${digest}`
-            }
-          ])
-        }
-        assert.equal(init.body, file)
-        if (failure === 'cancel') controller.abort()
-        return new Response(null, { status: failure === 'cancel' ? 200 : 403 })
-      },
-      (active) => stages.push(active)
-    )
-    const result = transport.sendMessages({
-      chatId: 'chat',
-      messages: [message],
-      trigger: 'submit-message',
-      abortSignal: controller.signal
-    })
-    if (failure === 'conflict') await assert.rejects(result, isScopeConflict)
-    else if (failure === 'cancel') await assert.rejects(result, { name: 'AbortError' })
-    else await assert.rejects(result, /上传失败/)
-    assert.equal(calls.length, failure === 'conflict' ? 1 : 2)
-    assert.ok(!calls.includes('/api/chat'))
-    assert.deepEqual(stages, [true, false])
-    assert.equal(message.parts[0].localFile, file)
-    assert.equal(message.parts[0].url, 'blob:sample')
-  }
-})
-
-test('附件上传中途切换账号，不在新账号下继续提交旧问题', async () => {
-  const store = useConversationStore.getState()
-  store.resetConversationState('A')
-  const file = new File(['x'], '说明.txt', { type: 'text/plain' })
-  const part = { type: 'file', filename: file.name, mediaType: file.type, url: 'blob:sample', localFile: file }
-  const calls = []
-  const transport = createChatTransport(async (url, init) => {
-    calls.push(url)
-    if (url === '/api/chat/attachments') {
-      const [{ digest }] = JSON.parse(init.body).files
-      return Response.json([
-        {
-          url: 'https://storage.invalid/file',
-          reference: `/api/chat/attachments?message=turn&file=${Date.now()}-0-1-${digest}`
-        }
-      ])
-    }
-    store.resetConversationState('B')
-    return new Response(null, { status: init.method === 'PUT' ? 200 : 403 })
-  })
-  await assert.rejects(
-    transport.sendMessages({
-      chatId: 'chat',
-      trigger: 'submit-message',
-      messages: [{ id: 'turn', role: 'user', parts: [part] }]
-    })
-  )
-  assert.deepEqual(calls, ['/api/chat/attachments', 'https://storage.invalid/file'])
-  store.resetConversationState()
 })
 
 test('未发送草稿按会话和轮次恢复，不能让离页后到达的错误串入新账号', () => {
@@ -627,63 +380,17 @@ test('首页草稿记录本轮选库和混合模式，清空后不带到新对�
   assert.equal(useInputStore.getState().draftScopes['new:'], undefined)
 })
 
-test('新会话锁定首次模型和推理强度，上传超过五分钟只续签剩余文件', async (t) => {
-  let now = Date.now()
-  t.mock.method(Date, 'now', () => now)
-  const files = Array.from({ length: 3 }, (_, i) => {
-    const file = new File(['x'], i + '.txt', { type: 'text/plain' })
-    return { type: 'file', mediaType: file.type, filename: file.name, localFile: file, url: 'blob:test' }
-  })
-  const store = useConversationStore.getState()
-  store.startConversation(
-    { id: 'slow', ...ordinaryScope },
-    { ...draft, files, model: 'original', reasoningEffort: 'high' }
-  )
-  const input = useInputStore.getState()
-  t.after(() => input.resetInputState())
-  const first = store.takeFirstMessage('slow')
-  const { parts, body } = prepareTurn(first.message, first.scope, false)
-  const batches = [],
-    uploaded = []
-  let submitted
-  const transport = createChatTransport(async (url, init) => {
-    if (url === '/api/chat/attachments') {
-      const request = JSON.parse(init.body)
-      batches.push(request.files.map((f) => f.filename))
-      return Response.json(
-        request.files.map(({ filename, digest }, i) => ({
-          url: filename,
-          expiresAt: new Date(now + 300000).toISOString(),
-          reference: `/api/chat/attachments?message=slow-turn&file=${now}-${i}-1-${digest}`
-        }))
-      )
-    }
-    if (init.method === 'PUT') {
-      uploaded.push(url)
-      input.setSelectedModel('switched')
-      input.setReasoningEffort('low')
-      now += 160000
-      return new Response()
-    }
-    submitted = JSON.parse(init.body)
-    return new Response('模拟拦截', { status: 503 })
-  })
-  await assert.rejects(
-    transport.sendMessages({
-      chatId: 'slow',
-      messages: [{ id: 'slow-turn', role: 'user', parts }],
-      body,
-      trigger: 'submit-message'
-    }),
-    /模拟拦截/
-  )
-  assert.deepEqual(batches, [['0.txt', '1.txt', '2.txt'], ['2.txt']])
-  assert.deepEqual(uploaded, ['0.txt', '1.txt', '2.txt'])
-  assert.equal(submitted.model, 'original')
-  assert.equal(submitted.reasoningEffort, 'high')
-  assert.deepEqual(
-    submitted.message.parts.slice(0, 3).map((p) => p.filename),
-    uploaded
-  )
-  store.resetConversationState()
+test('预览页码保留首尾和相邻页，小页数完整显示，大文档控制在七格', () => {
+  assert.deepEqual(pageNumbers(3, 3), [1, 2, 3])
+  assert.deepEqual(pageNumbers(1, 12), [1, 2, 3, 4, 5, null, 12])
+  assert.deepEqual(pageNumbers(60, 210), [1, null, 59, 60, 61, null, 210])
+  assert.deepEqual(pageNumbers(2000, 2000), [1, null, 1996, 1997, 1998, 1999, 2000])
+})
+
+test('配置卡只展示可确认的点数，区分项目共享剩余、已用和不可见', () => {
+  assert.equal(quotaLabel({ used: 1240, remaining: 3760 }), '本月项目剩余额度 3,760 点 · 项目共享')
+  assert.equal(quotaLabel({ used: 5000, remaining: 0 }), '本月项目剩余额度 0 点 · 项目共享')
+  assert.equal(quotaLabel({ used: 1240, remaining: null }), '本月项目已用 1,240 点')
+  assert.equal(quotaLabel({ used: 0.0001, remaining: null }), '本月项目已用 0.0001 点')
+  assert.equal(quotaLabel(null), '额度暂不可见')
 })

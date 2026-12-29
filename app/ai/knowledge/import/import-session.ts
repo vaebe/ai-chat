@@ -40,7 +40,7 @@ export function currentProgress() {
   return progress
 }
 
-// 浮窗只保留元数据，文件交给 Worker。退出工作区时连同等待重试的计时器一起销毁。
+// 退出工作区时一并释放本地页、等待重试的计时器和所有 Worker。
 export function stopImports() {
   for (const worker of active.values()) worker.terminate()
   active.clear()
@@ -53,6 +53,12 @@ export function dismissImport(id: string) {
 
 function run(task: ImportTask, input: WorkerInput) {
   const { id, baseId, documentId } = task
+  if (
+    active.has(id) ||
+    (task.cloudVersionId &&
+      useImportTasks.getState().tasks.some((other) => !other.endedAt && other.cloudVersionId === task.cloudVersionId))
+  )
+    return
   const worker = new Worker(new URL('./import.worker.ts', import.meta.url), { type: 'module' })
   active.set(id, worker)
   useImportTasks.setState(({ tasks }) => ({
@@ -77,7 +83,7 @@ function run(task: ImportTask, input: WorkerInput) {
     if ('error' in data) return finish(data.error)
     if ('result' in data) return finish()
     const first = !task.progress
-    update({ ...data, documentId: data.progress?.documentId ?? task.documentId })
+    update({ ...data, documentId: data.progress?.documentId ?? data.documentId ?? task.documentId })
     // 首次保存分片后同步文档列表，重试和后续批次只更新本地进度。
     if (data.progress) changed(baseId, first ? undefined : data.progress)
   }
@@ -89,8 +95,27 @@ function run(task: ImportTask, input: WorkerInput) {
 }
 
 export function startImport(input: ImportInput, baseName: string) {
-  const { requestId, ...target } = input.target
-  run({ ...target, baseName, id: requestId, mode: input.mode, startedAt: Date.now(), stage: 'read' }, input)
+  const { requestId, retryVersionId, ...target } = input.target
+  run(
+    {
+      ...target,
+      baseName,
+      id: requestId,
+      cloudVersionId: retryVersionId,
+      mode: input.mode,
+      startedAt: Date.now(),
+      stage: 'read'
+    },
+    input
+  )
+}
+
+export function retryCloudImport(task: ImportTask) {
+  if (!task.retryCloud || !task.error || !useImportTasks.getState().tasks.includes(task)) return
+  run(
+    { ...task, error: undefined, endedAt: undefined, retryCloud: undefined, startedAt: Date.now(), stage: 'cloud' },
+    task.retryCloud
+  )
 }
 
 export function resumeImport(target: DocumentTarget, checkpoint: Checkpoint, pages?: PageCounts) {

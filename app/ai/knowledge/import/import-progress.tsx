@@ -18,7 +18,7 @@ import {
 import { cn } from 'cn'
 import { Button } from '@/components/ui/button'
 import { Separator } from '@/components/ui/separator'
-import { dismissImport, resumeImport, useImportTasks, type ImportTask } from './import-session'
+import { dismissImport, resumeImport, retryCloudImport, useImportTasks, type ImportTask } from './import-session'
 import { useFloatingPosition } from './floating-position'
 import { cloudSourceLabels } from './pdf'
 
@@ -219,6 +219,11 @@ function Footer({ task }: { task: ImportTask }) {
           <Button variant="ghost" size="sm" onClick={() => dismissImport(task.id)}>
             {error ? '移除记录' : '完成'}
           </Button>
+          {error && task.retryCloud && (
+            <Button size="sm" onClick={() => retryCloudImport(task)}>
+              重试
+            </Button>
+          )}
           {error && progress && (
             <Button size="sm" onClick={() => resumeImport(task, progress, pages)}>
               继续导入

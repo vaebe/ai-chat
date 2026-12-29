@@ -2,6 +2,7 @@ import 'server-only'
 import { randomUUID, hash } from 'node:crypto'
 import { isDeepStrictEqual } from 'node:util'
 import { z } from 'zod'
+import { retryDatabase } from '@/lib/db'
 import { HttpError, missing } from '@/lib/http'
 import type { ImportResult, UploadTicket } from '@/app/ai/knowledge/types'
 import { sourceText } from '@/app/ai/knowledge/import/split'
@@ -24,7 +25,7 @@ import {
 import { maxPages, type CloudPdfParser } from '@/app/ai/knowledge/import/pdf'
 import { documentStore, type ImportStore, type ImportTx } from '@/app/ai/knowledge/server/documents'
 import { embedDocuments } from '@/app/ai/knowledge/search/embedding'
-import { cloudPdf, processCloudPdf } from './cloud.ts'
+import { cloudPdf, processCloudPdf, recognitionFailure, UnconfirmedSubmission } from './cloud.ts'
 import { documentStorage, originalKey, temporaryKey, planKey, type FileStore } from '@/app/ai/knowledge/server/storage'
 
 const planFile = z.object({
@@ -38,6 +39,7 @@ const failedPlan = z.strictObject({
 const ticket = metadata
   .extend({
     preparation,
+    retryVersionId: id.optional(),
     // 旧版页面只支持站点。新版页面在未启用云端时明确传 null。
     cloudSource: z.enum(['site', 'personal']).nullable().default('site'),
     pdfSelection: z
@@ -113,7 +115,7 @@ export function createImports({ store, files, embed, cloud, clock = Date.now }: 
     for (const v of [pending, active]) {
       if (
         v &&
-        (v.status !== 'failed' || canResume(v)) &&
+        (v.status !== 'failed' || canResume(v) || (replaceable && !v.uploaded && v.preparation === 'worker-cloud')) &&
         v.preparation === info.preparation &&
         isDeepStrictEqual(v.pdfSelection, info.pdfSelection ?? null) &&
         v.digest === digest &&
@@ -123,14 +125,10 @@ export function createImports({ store, files, embed, cloud, clock = Date.now }: 
         (v.uploaded || v.name === name)
       ) {
         // 授权过期且从未提交云端，用户重新上传时按新配置创建版本。已提交的任务仍绑定原凭据。
-        if (
-          v === pending &&
-          replaceable &&
-          !v.uploaded &&
-          v.preparation === 'worker-cloud' &&
-          !(await tx.pdf.state(v.id))
-        )
-          continue
+        if (v === pending && replaceable && !v.uploaded && v.preparation === 'worker-cloud') {
+          const state = await tx.pdf.state(v.id)
+          if (!state || (v.status === 'failed' && !state.jobId && !state.staged)) continue
+        }
         // 重新选回正式版时先撤下可替换的旧任务，避免其下一批处理完后覆盖正式版。
         if (pending && v === active) await tx.discardPending(doc.id, pending.id)
         await tx.remember(requestId, { fingerprint, versionId: v.id })
@@ -185,12 +183,50 @@ export function createImports({ store, files, embed, cloud, clock = Date.now }: 
     if (state && !state.jobId && !state.staged) throw new HttpError(409, v.errorCode || '识别已结束，请重新导入')
   }
 
+  // 只续期当前版本，不创建新文档、不重新签发原件地址，也不跟随用户切换额度。
+  async function retryCloud(userId: string, versionId: string, info: RequestInfo): Promise<UploadTicket> {
+    return store.atomic(userId, async (tx) => {
+      const v = await tx.version(versionId)
+      if (v.documentId !== info.documentId) return missing()
+      const doc = await tx.document(info)
+      if (
+        doc.pendingVersionId !== v.id ||
+        v.indexProfile !== indexProfile ||
+        v.uploaded ||
+        v.leaseId ||
+        !['uploading', 'failed'].includes(v.status)
+      )
+        throw new HttpError(409, '导入状态已变化，请刷新文档列表')
+      if (
+        v.preparation !== 'worker-cloud' ||
+        info.preparation !== v.preparation ||
+        v.name !== info.name ||
+        v.digest !== info.digest ||
+        v.size !== info.size ||
+        !isDeepStrictEqual(v.pdfSelection, info.pdfSelection ?? null)
+      )
+        throw new HttpError(409, '请使用原文件和原解析方式重试')
+      if ((v.cloudSource ?? 'site') !== info.cloudSource) throw new HttpError(409, '请使用原来的云端解析来源重试')
+      const state = await tx.pdf.state(v.id)
+      if (state && !state.jobId && !state.staged)
+        throw new HttpError(409, v.errorCode || '云端提交结果尚未确认，请先核对，避免重复扣费')
+      const now = clock()
+      if (+v.createdAt + day <= now) throw new HttpError(409, '上传已过期，请重新导入')
+      v.status = 'uploading'
+      v.uploadUntil = new Date(Math.min(now + 30 * 60_000, +v.createdAt + day))
+      v.errorCode = null
+      await tx.save(v)
+      return { ...result(v, true), reuseUpload: true }
+    })
+  }
+
   async function authorize(userId: string, input: unknown): Promise<UploadTicket> {
     const info = ticket.parse(input)
     const { maxBytes } = validateUpload(info.name, info.size)
     const plugin = pluginFor(info.name)
     if (info.pdfSelection && (info.preparation !== 'worker-cloud' || !plugin.supportsPdfSelection))
       throw new HttpError(400, '仅云端识别 PDF 时可指定页码')
+    if (info.retryVersionId) return retryCloud(userId, info.retryVersionId, info)
     // 在导入事务外读取配置，避免占用事务连接等待另一条连接。复用已有版本时忽略凭据错误。
     let parser: CloudPdfParser | HttpError | undefined
     if (info.preparation === 'worker-cloud') {
@@ -259,7 +295,9 @@ export function createImports({ store, files, embed, cloud, clock = Date.now }: 
       store,
       v,
       async () => {
-        const bytes = await files.get(temporaryKey(v.id), v.size)
+        const bytes = await files.get(temporaryKey(v.id), v.size).catch((error: unknown) => {
+          throw recognitionFailure(v.id, '原件读取服务', error)
+        })
         checkFile(v, bytes)
         return bytes
       },
@@ -277,17 +315,19 @@ export function createImports({ store, files, embed, cloud, clock = Date.now }: 
           pages: stored.recognized.map((text, i) => ({ page: i + 1, text })),
           usage: { source, credits: stored.credits }
         }
-      if (result.status === 'submitted') throw new HttpError(409, '云端提交结果尚未确认，请先核对，避免重复扣费')
+      if (result.status === 'submitted')
+        throw new UnconfirmedSubmission(409, '云端提交结果尚未确认，请先核对，避免重复扣费')
       if (result.status === 'error') {
-        const { error } = result
-        if (error instanceof HttpError && error.status !== 409 && error.status !== 404) {
+        const error = recognitionFailure(v.id, '云端识别', result.error)
+        if (error.status !== 409 && error.status !== 404) {
           current.status = 'failed'
           current.uploadUntil = null
           current.errorCode = error.message
-          await tx.pdf.clearRecognition(v.id)
+          // 轮询暂时失败时保留任务号，手动重试仅查询这笔任务。
+          if (error.status !== 429 && error.status < 500) await tx.pdf.clearRecognition(v.id)
           await tx.save(current)
         }
-        return result
+        return { status: 'error' as const, error }
       }
       if (result.status === 'pending') {
         await tx.pdf.pending(v.id, result.jobId)
@@ -388,42 +428,48 @@ export function createImports({ store, files, embed, cloud, clock = Date.now }: 
 
   // 每次请求只领取一批。文件和模型调用全部留在事务外。
   async function processVersion(userId: string, versionId: string, offset: number, resume = false) {
-    const task = await store.atomic(userId, async (tx) => {
-      const v = await tx.version(id.parse(versionId))
-      if (offset > v.completedChunks) throw new HttpError(409, '分片顺序不一致，请重新导入')
-      if (v.status === 'ready' || v.status === 'superseded') return { v }
-      if (!v.uploaded || !v.totalChunks) throw new HttpError(409, '请重新上传原件')
-      if (v.indexProfile !== indexProfile) throw new HttpError(409, '索引配置已变更，请重新导入')
-      // 只有用户主动续跑才能重启失败版本。迟到的旧批次只读取已提交进度。
-      if (offset < v.completedChunks || (v.status === 'failed' && !resume)) return { v }
-      if (!canResume(v)) throw new HttpError(409, '无法继续处理该版本')
-      const now = clock()
-      if (v.leaseUntil && +v.leaseUntil > now) {
-        // 刷新前的请求可能仍在写入。等租约到期后再查原偏移，避免重复计算。
-        if (resume)
-          throw Object.assign(new HttpError(429, '当前批次仍在处理中，请稍后重试'), {
-            retryAfterMs: +v.leaseUntil - now
-          })
-        return { v }
-      }
-      if ((await tx.running(new Date(now))) >= 2) throw new HttpError(429, '同时最多处理两份文档，请稍后重试')
-      claim(v, now)
-      v.status = 'indexing'
-      await tx.save(v)
-      const texts = await tx.batch(v, batchSize)
-      return { v, texts }
-    })
+    const task = await retryDatabase(() =>
+      store.atomic(userId, async (tx) => {
+        const v = await tx.version(id.parse(versionId))
+        if (offset > v.completedChunks) throw new HttpError(409, '分片顺序不一致，请重新导入')
+        if (v.status === 'ready' || v.status === 'superseded') return { v }
+        if (!v.uploaded || !v.totalChunks) throw new HttpError(409, '请重新上传原件')
+        if (v.indexProfile !== indexProfile) throw new HttpError(409, '索引配置已变更，请重新导入')
+        // 只有用户主动续跑才能重启失败版本。迟到的旧批次只读取已提交进度。
+        if (offset < v.completedChunks || (v.status === 'failed' && !resume)) return { v }
+        if (!canResume(v)) throw new HttpError(409, '无法继续处理该版本')
+        const now = clock()
+        if (v.leaseUntil && +v.leaseUntil > now) {
+          // 刷新前的请求可能仍在写入。等租约到期后再查原偏移，避免重复计算。
+          if (resume)
+            throw Object.assign(new HttpError(429, '当前批次仍在处理中，请稍后重试'), {
+              retryAfterMs: +v.leaseUntil - now
+            })
+          return { v }
+        }
+        if ((await tx.running(new Date(now))) >= 2) throw new HttpError(429, '同时最多处理两份文档，请稍后重试')
+        claim(v, now)
+        v.status = 'indexing'
+        await tx.save(v)
+        const texts = await tx.batch(v, batchSize)
+        return { v, texts }
+      })
+    )
     const { v, texts } = task
     if (!texts) return progress(v)
     const commit = (fn: (tx: ImportTx, current: Version) => Promise<void>) =>
-      store.atomic(userId, async (tx) => {
-        const current = await tx.version(v.id)
-        checkClaim(current, v.leaseId, clock())
-        release(current)
-        await fn(tx, current)
-        await tx.save(current)
-        return progress(current)
-      })
+      retryDatabase(() =>
+        store.atomic(userId, async (tx) => {
+          const current = await tx.version(v.id)
+          // COMMIT 的回包可能丢失。进度已推进时直接返回，不能覆盖下一批的租约。
+          if (current.completedChunks > offset) return progress(current)
+          checkClaim(current, v.leaseId, clock())
+          release(current)
+          await fn(tx, current)
+          await tx.save(current)
+          return progress(current)
+        })
+      )
     try {
       const expected = Math.min(batchSize, v.totalChunks - v.completedChunks)
       if (!expected || texts.length !== expected) throw new HttpError(409, '文档片段不完整，请重新导入')

@@ -9,9 +9,15 @@ import { HttpError, resultOf } from '@/lib/http'
 
 export type ImportInput = {
   file: File
-  target: { requestId: string; name: string; baseId: string; documentId?: string }
+  target: { requestId: string; name: string; baseId: string; documentId?: string; retryVersionId?: string }
   mode: ParseMode
   cloudSource: CloudSource | null
+}
+// 识别失败才把本地页交回当前标签页。重试时无需保留原件或重新执行 PDF.js。
+type CloudCheckpoint = Omit<ImportInput, 'file'> & {
+  size: number
+  digest: string
+  inspection: PdfInspection | null
 }
 type CloudUsage = { source: CloudSource; credits: number | null }
 export type ImportUpdate = {
@@ -19,9 +25,12 @@ export type ImportUpdate = {
   pages?: PageCounts
   usage?: CloudUsage
   progress?: BatchProgress
+  documentId?: string
+  cloudVersionId?: string
+  retryCloud?: CloudCheckpoint
 }
 export type ImportEvent = ImportUpdate | { result: ImportResult } | { error: string }
-export type WorkerInput = ImportInput | { resume: Checkpoint }
+export type WorkerInput = ImportInput | CloudCheckpoint | { resume: Checkpoint }
 type Notify = (update: ImportUpdate) => void
 
 async function postKnowledge<T>(url: string, init: RequestInit, request: typeof fetch, notify?: Notify) {
@@ -29,9 +38,19 @@ async function postKnowledge<T>(url: string, init: RequestInit, request: typeof 
   const payload = await response.json().catch(() => {
     throw new Error('导入服务暂时不可用，请稍后重试')
   })
-  if (payload?.code === pdfCloudDisabled) throw new HttpError(pdfCloudDisabled, payload.msg)
-  if (payload?.code && payload.usage) notify?.({ stage: 'cloud', usage: payload.usage })
+  if (payload?.code) {
+    if (payload.usage) notify?.({ stage: 'cloud', usage: payload.usage })
+    throw Object.assign(new HttpError(payload.code, payload.msg || '暂时无法读取资料'), {
+      retryable: payload.retryable
+    })
+  }
   return resultOf<T>(payload)
+}
+
+function canRetryCloud(error: unknown, renew = false) {
+  if (!(error instanceof HttpError)) return true
+  if ('retryable' in error && error.retryable === false) return false
+  return error.status === 429 || error.status >= 500 || (renew && error.status === 409)
 }
 
 type CloudResponse =
@@ -66,11 +85,12 @@ function recognitionDetails(pages: PdfInspection['needsRecognition']) {
 export async function importFile(input: WorkerInput, notify: Notify, request = fetch) {
   const onBatch = (progress: BatchProgress) => notify({ stage: 'index', progress })
   if ('resume' in input) return indexBatches(input.resume, onBatch, true, request)
-  const { file, target, mode } = input
-  validateUpload(target.name, file.size)
+  const { target, mode, cloudSource } = input
+  const size = 'file' in input ? input.file.size : input.size
+  validateUpload(target.name, size)
   const plugin = pluginFor(target.name)
-  notify({ stage: 'read' })
-  const content = await plugin.read(file, mode)
+  if ('file' in input) notify({ stage: 'read' })
+  const content = 'file' in input ? await plugin.read(input.file, mode) : input.inspection
   const local = typeof content === 'string' || Array.isArray(content)
   const inspection = local ? null : content
   const pages = inspection
@@ -78,8 +98,8 @@ export async function importFile(input: WorkerInput, notify: Notify, request = f
     : plugin.output === 'pages' && Array.isArray(content)
       ? { total: content.length, cloud: 0 }
       : undefined
-  notify({ stage: 'prepare', pages })
-  const digest = await getFileHash(file)
+  if ('file' in input) notify({ stage: 'prepare', pages })
+  const digest = 'file' in input ? await getFileHash(input.file) : input.digest
   function split(source: string | Section[]) {
     notify({ stage: 'split' })
     const plan = new File([JSON.stringify(makePlan(target.name, source, digest))], 'plan.json', {
@@ -98,16 +118,20 @@ export async function importFile(input: WorkerInput, notify: Notify, request = f
     postKnowledge<T>(url, { headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(value) }, request)
   const ticket = await post<UploadTicket>('/api/knowledge/uploads', {
     ...target,
-    size: file.size,
+    size,
     digest,
     preparation: local ? 'worker' : 'worker-cloud',
-    cloudSource: local ? undefined : input.cloudSource,
+    cloudSource: local ? undefined : cloudSource,
     pdfSelection
   }).catch((error) => {
+    if (!('file' in input) && canRetryCloud(error)) notify({ stage: 'cloud', retryCloud: input })
     if (!inspection || !(error instanceof HttpError) || error.status !== pdfCloudDisabled) throw error
     throw new Error('云端解析未启用，以下页面需要识别。' + recognitionDetails(inspection.needsRecognition))
   })
-  if (!ticket.url) {
+  if (ticket.url && 'file' in input) {
+    notify({ stage: 'upload', documentId: ticket.documentId, cloudVersionId: local ? undefined : ticket.versionId })
+    await uploadFile({ url: ticket.url, headers: ticket.headers }, input.file, request)
+  } else if (!ticket.reuseUpload) {
     if (ticket.status === 'ready') return ticket
     if (ticket.totalChunks && ['failed', 'indexing', 'pending'].includes(ticket.status))
       return indexBatches(
@@ -124,11 +148,25 @@ export async function importFile(input: WorkerInput, notify: Notify, request = f
     throw new Error('已有未完成的导入，请检查文档状态')
   }
   const url = '/api/knowledge/uploads/' + encodeURIComponent(ticket.versionId)
-  notify({ stage: 'upload' })
-  await uploadFile({ url: ticket.url, headers: ticket.headers }, file, request)
   if (plan === null) {
-    notify({ stage: 'cloud' })
-    const recognized = await recognize(url, request, notify, inspection?.needsRecognition.length)
+    const { versionId, documentId } = ticket
+    notify({ stage: 'cloud', cloudVersionId: versionId, documentId })
+    const recognized = await recognize(url, request, notify, inspection?.needsRecognition.length).catch((error) => {
+      if (canRetryCloud(error, true)) {
+        notify({
+          stage: 'cloud',
+          retryCloud: {
+            target: { ...target, documentId, retryVersionId: versionId },
+            size,
+            digest,
+            inspection,
+            mode,
+            cloudSource
+          }
+        })
+      }
+      throw error
+    })
     if (!inspection) notify({ stage: 'cloud', pages: { total: recognized.length, cloud: recognized.length } })
     try {
       let merged = recognized

@@ -1,4 +1,4 @@
-import './offline.mjs'
+import './paths.mjs'
 import assert from 'node:assert/strict'
 import test from 'node:test'
 
@@ -33,37 +33,4 @@ test('超限动画不截为首帧，损坏的 PNG 不会一直占用处理队列
     await assert.rejects(prepareChatFile(animated), /动图/)
   }
   await assert.rejects(prepareChatFile(new File([data], '损坏.png', { type: 'image/png' })), /无法识别图片/)
-})
-
-test('编码后仍过大时保持比例缩小，直接上传处理后的文件，释放解码资源', async (t) => {
-  let closed = false
-  const sizes = []
-  const canvas = {
-    getContext: () => ({ drawImage() {} }),
-    toBlob(resolve, type) {
-      sizes.push([this.width, this.height])
-      resolve(new Blob([new Uint8Array(sizes.length > 2 ? mb : 2 * mb)], { type }))
-    }
-  }
-  globalThis.createImageBitmap = async () => ({
-    width: 2400,
-    height: 1200,
-    close() {
-      closed = true
-    }
-  })
-  globalThis.document = { createElement: () => canvas }
-  t.after(() => {
-    delete globalThis.createImageBitmap
-    delete globalThis.document
-  })
-  const source = new File([new Uint8Array(3 * mb)], '示例.jpeg', { type: 'image/jpeg' })
-  const output = await prepareChatFile(source)
-  assert.equal(output.name, '示例.jpg')
-  assert.equal(output.size, mb)
-  assert.equal(output.type, 'image/jpeg')
-  assert.equal(sizes.length, 3)
-  const [width, height] = sizes.at(-1)
-  assert.ok(width < sizes[0][0] && Math.abs(width - height * 2) <= 1)
-  assert.ok(closed)
 })

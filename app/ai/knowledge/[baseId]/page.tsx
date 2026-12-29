@@ -1,6 +1,6 @@
 'use client'
 
-import { useCallback, useEffect, useState, useTransition } from 'react'
+import { useCallback, useEffect, useRef, useState, useTransition } from 'react'
 import { useParams } from 'next/navigation'
 import dayjs from 'dayjs'
 import { FileText, Plus, Search, Trash2 } from 'lucide-react'
@@ -17,10 +17,19 @@ import {
   DialogHeader,
   DialogTitle
 } from '@/components/ui/dialog'
-import type { KnowledgeDocument } from '@/app/ai/knowledge/types'
+import type { KnowledgeDocument, VersionProgress } from '@/app/ai/knowledge/types'
 import { KnowledgeFrame } from '../frame'
 import { ResourceStatus, useResource } from '@/app/ai/components/resource'
-import { currentProgress, onImportChange, resumeImport } from '@/app/ai/knowledge/import/import-session'
+import {
+  currentProgress,
+  onImportChange,
+  resumeImport,
+  retryCloudImport,
+  startImport,
+  useImportTasks
+} from '@/app/ai/knowledge/import/import-session'
+import { nanoid } from 'nanoid'
+import { cloudSourceLabels } from '../import/pdf'
 import { documentProgress } from './document-progress'
 import { ImportDialog } from './import-dialog'
 
@@ -29,10 +38,62 @@ export default function KnowledgeBasePage() {
   return <Library key={baseId} baseId={baseId} />
 }
 
+// 刷新后本地页已释放。重新读取用户选择的原件，由服务端核对摘要和页码。
+function RetryWithFile({
+  doc,
+  baseName,
+  retry
+}: {
+  doc: KnowledgeDocument
+  baseName: string
+  retry: NonNullable<VersionProgress['retryCloud']>
+}) {
+  const input = useRef<HTMLInputElement>(null)
+  return (
+    <>
+      <input
+        ref={input}
+        hidden
+        type="file"
+        accept={retry.name.slice(retry.name.lastIndexOf('.'))}
+        onChange={(event) => {
+          const file = event.target.files?.[0]
+          event.target.value = ''
+          if (!file || !doc.pending) return
+          if (file.name !== retry.name) return toast.error(`请选择原文件「${retry.name}」`)
+          startImport(
+            {
+              file,
+              mode: retry.mode,
+              cloudSource: retry.source,
+              target: {
+                baseId: doc.baseId,
+                name: file.name,
+                documentId: doc.id,
+                requestId: nanoid(),
+                retryVersionId: doc.pending.id
+              }
+            },
+            baseName
+          )
+        }}
+      />
+      <Button
+        variant="outline"
+        title={`重新选择「${retry.name}」，沿用${cloudSourceLabels[retry.source]}额度`}
+        onClick={() => input.current?.click()}
+      >
+        重试
+      </Button>
+    </>
+  )
+}
+
 function Library({ baseId }: { baseId: string }) {
   const getDetail = useCallback(() => getKnowledgeBase(baseId), [baseId])
   const { data, error, refresh } = useResource(getDetail)
   const [progress, setProgress] = useState(currentProgress)
+  const tasks = useImportTasks((state) => state.tasks)
   const [refreshing, startRefresh] = useTransition()
   useEffect(
     () =>
@@ -105,8 +166,12 @@ function Library({ baseId }: { baseId: string }) {
             {data.documents.map((doc) => {
               const live = doc.pending && progress.get(doc.pending.id)
               const version = doc.pending && live ? { ...doc.pending, ...live } : doc.pending
-              const status = version && documentProgress(version, { live: !!live, refreshing })
-              const failed = !live && version?.status === 'failed'
+              const cloudTask =
+                version && tasks.find((task) => task.baseId === baseId && task.cloudVersionId === version.id)
+              const running = !!live || (!!cloudTask && !cloudTask.endedAt)
+              const retry = !running && !version?.resume && (cloudTask?.retryCloud || version?.retryCloud)
+              const status = version && documentProgress(version, { live: !!live, refreshing, cloudTask })
+              const failed = !running && (version?.status === 'failed' || !!cloudTask?.error)
               const resume = version?.resume
               return (
                 <li key={doc.id} className="flex items-center gap-4 py-5">
@@ -169,15 +234,25 @@ function Library({ baseId }: { baseId: string }) {
                         继续导入
                       </Button>
                     )}
-                    {!live && (!version || status?.inactive || failed || version.status === 'uploading') && (
-                      <Button
-                        variant="ghost"
-                        disabled={version?.canReplace === false && !status?.inactive}
-                        onClick={() => setImporting(doc)}
-                      >
-                        {doc.active || resume ? '替换' : '重新上传'}
+                    {retry && cloudTask?.retryCloud && (
+                      <Button variant="outline" onClick={() => retryCloudImport(cloudTask)}>
+                        重试
                       </Button>
                     )}
+                    {retry && !cloudTask?.retryCloud && version?.retryCloud && (
+                      <RetryWithFile doc={doc} baseName={data.base.name} retry={version.retryCloud} />
+                    )}
+                    {!running &&
+                      (!version || status?.inactive || failed || version.status === 'uploading') &&
+                      (!retry || version?.canReplace) && (
+                        <Button
+                          variant="ghost"
+                          disabled={version?.canReplace === false && !status?.inactive}
+                          onClick={() => setImporting(doc)}
+                        >
+                          {doc.active || resume ? '替换' : '重新上传'}
+                        </Button>
+                      )}
                     <Button
                       variant="ghost"
                       className="text-muted-foreground hover:text-destructive"

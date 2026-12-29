@@ -4,6 +4,7 @@ import { embedMany } from 'ai'
 import { embeddingModel, dimensions } from './profile.ts'
 import { isRateLimited, reserveUsage, settleUsage, type UsageKey } from '../server/usage.ts'
 import type { QueryGuard } from './retrieval.ts'
+import { retryDatabase } from '@/lib/db'
 import { HttpError } from '@/lib/http'
 
 export function normalizeVectors(vectors: number[][], count: number, size = dimensions) {
@@ -29,7 +30,7 @@ function retryAfterMs(error: unknown) {
 
 async function embedBatch(key: UsageKey, values: string[], guard?: QueryGuard) {
   if (values.length < 1 || values.length > 16 || values.some((v) => !v.trim())) throw new HttpError(400, '向量输入无效')
-  await reserveUsage(key, values.length * 2048)
+  await retryDatabase(() => reserveUsage(key, values.length * 2048))
   let tokens: number | undefined
   let rejected = false
   let submitted = false
@@ -62,9 +63,19 @@ async function embedBatch(key: UsageKey, values: string[], guard?: QueryGuard) {
         retryAfterMs: retryAfterMs(error)
       })
     }
+    // SDK 异常可能包含分片原文，只记录错误类型和状态码。
+    const causes = []
+    for (let cause = error; cause instanceof Error && causes.length < 4; cause = cause.cause) {
+      causes.push({
+        type: cause.name,
+        status: 'statusCode' in cause ? cause.statusCode : undefined,
+        code: 'code' in cause ? cause.code : undefined
+      })
+    }
+    console.error('向量请求失败', key.operation, JSON.stringify(causes))
     throw new HttpError(503, '向量服务暂不可用')
   } finally {
-    await settleUsage(key, tokens, !submitted || rejected)
+    await retryDatabase(() => settleUsage(key, tokens, !submitted || rejected))
   }
 }
 

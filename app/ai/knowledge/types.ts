@@ -77,6 +77,7 @@ export type VersionProgress = {
   totalChunks: number
   canReplace: boolean
   resume?: { name: string; pages?: PageCounts }
+  retryCloud?: { name: string; mode: 'auto' | 'cloud'; source: 'site' | 'personal' }
   error: string | null
 }
 
@@ -90,6 +91,7 @@ export type ImportResult = {
 }
 
 export type UploadTicket = ImportResult & {
+  reuseUpload?: boolean
   maxBytes?: number
   url?: string
   headers?: Record<string, string>

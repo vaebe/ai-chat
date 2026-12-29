@@ -99,7 +99,9 @@ pnpm dev
 
 想了解文档如何分片、检索和引用，可以从[知识库架构](docs/features/rag-memory/architecture.md)开始。扩展文件格式时可以参考[解析方案对比](docs/features/rag-memory/file-parsing-comparison.md)。
 
-以下命令可在本地运行，无需调用在线模型。
+功能验收使用真实桌面浏览器、已登录账号和已配置的服务。开发和线上共用数据库，导入和对话会写入数据，也可能产生费用。
+
+以下命令检查本地函数、文件解析、类型和代码风格。
 
 ```bash
 pnpm test:rag

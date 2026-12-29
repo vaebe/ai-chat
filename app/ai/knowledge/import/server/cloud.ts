@@ -1,5 +1,7 @@
 import 'server-only'
 import { hash } from 'node:crypto'
+import { logFailure } from '@/app/ai/knowledge/server/response'
+import { FilesError } from 'files-sdk'
 import { z } from 'zod'
 import { getLlamaSettings, getPersonalKey } from '@/app/ai/config/server/llamaparse'
 import { pluginFor } from '@/app/ai/knowledge/import/formats'
@@ -47,6 +49,33 @@ export class CloudParseError extends HttpError {
   }
 }
 
+// 已发出提交请求却未拿到任务号，此时即使是 503 也不能再次发送原件。
+export class UnconfirmedSubmission extends HttpError {}
+
+// 不记录原文、签名 URL、密钥或外部服务返回的错误正文。
+export function recognitionFailure(versionId: string, stage: string, error: unknown) {
+  if (error instanceof HttpError) return error
+  const storage = error instanceof FilesError ? error : undefined
+  const upstream = storage?.cause as
+    | { $metadata?: { httpStatusCode?: number; requestId?: string }; $response?: { headers?: Record<string, string> } }
+    | undefined
+  const status = upstream?.$metadata?.httpStatusCode
+  const headers = upstream?.$response?.headers
+  const contentType = headers?.['content-type']?.split(';')[0]
+  const html = contentType === 'text/html'
+  logFailure(stage, error, {
+    versionId,
+    status,
+    contentType,
+    server: headers?.server,
+    requestId: upstream?.$metadata?.requestId ?? headers?.['x-amz-request-id'],
+    region: process.env.VERCEL_REGION
+  })
+  if (status === 403 && html) return new HttpError(503, '存储网关拒绝读取原件（403），请检查服务端网络后重试')
+  if (storage?.code === 'Unauthorized') return new HttpError(503, '无法读取原件，请检查对象存储权限后重试')
+  return new HttpError(503, stage + '暂时不可用，请重试')
+}
+
 function checkedPages(source: CloudSource, credits: number | null | undefined, read: () => PdfPage[]) {
   try {
     return read()
@@ -59,6 +88,7 @@ function checkedPages(source: CloudSource, credits: number | null | undefined, r
 export function llamaParse(key: string, request = fetch, source: CloudSource = 'site'): CloudPdfParser {
   const endpoint = 'https://api.cloud.llamaindex.ai/api/v2/parse'
   async function call(path: string, body?: FormData) {
+    const stage = body ? 'LlamaParse 提交' : 'LlamaParse 查询'
     const signal = AbortSignal.timeout(body ? 90_000 : 30_000)
     let response
     try {
@@ -71,18 +101,21 @@ export function llamaParse(key: string, request = fetch, source: CloudSource = '
         cache: 'no-store'
       })
     } catch (error) {
+      logFailure(stage, error)
       if (signal.aborted || (error instanceof Error && error.name === 'TimeoutError'))
         throw new HttpError(504, '云端解析请求超时')
       throw new HttpError(503, '云端解析网络异常')
     }
     if (!response.ok) {
+      logFailure(stage, null, { status: response.status, requestId: response.headers.get('x-request-id') })
       if (response.status === 402) throw new HttpError(402, cloudSourceLabels[source] + '解析额度不足')
       if (response.status === 401 || response.status === 403)
         throw new HttpError(400, 'LlamaParse 鉴权失败，请检查 API 密钥和项目权限')
       if (response.status === 429) throw new HttpError(429, '云端解析限流，请稍后重试')
       throw new HttpError(response.status >= 500 ? 503 : 400, '云端解析请求失败，请检查文件及服务配置')
     }
-    return response.json().catch(() => {
+    return response.json().catch((error) => {
+      logFailure(stage, error, { status: response.status })
       throw new HttpError(503, '云端解析结果异常')
     })
   }
@@ -218,7 +251,7 @@ export async function processCloudPdf(
     validate(await tx.version(id))
     return tx.pdf.state(id)
   })
-  const uncertain = new HttpError(400, '云端提交结果未确认，为避免重复扣费已停止，请核对后重新导入')
+  const uncertain = new UnconfirmedSubmission(400, '云端提交结果未确认，为避免重复扣费已停止，请核对后重新导入')
   if (state && !state.jobId) return { status: 'submitted' as const }
   if (state && now() - +state.submittedAt > 24 * 60 * 60_000) throw new HttpError(400, '云端解析任务超时，请重新导入')
 
@@ -227,7 +260,7 @@ export async function processCloudPdf(
   const parser = await cloud(userId, source).catch((error) => {
     if (source === 'personal' && error instanceof HttpError && error.status === 404)
       throw new HttpError(400, '个人 Key 已移除，无法继续云端识别')
-    throw error
+    throw recognitionFailure(id, '读取云端配置', error)
   })
   if (!parser) throw new HttpError(400, '站点 Key 已停用，无法继续云端识别')
   if (version.cloudKeyHash && parser.keyHash !== version.cloudKeyHash)
@@ -236,7 +269,11 @@ export async function processCloudPdf(
   async function submit(parser: CloudPdfParser) {
     let bytes = await readBytes()
     // DOCX 的分页取决于服务端排版，提交前没有可靠的页数。
-    let pageCount = isPdf ? await countPdfPages(bytes) : maxPages
+    let pageCount = isPdf
+      ? await countPdfPages(bytes).catch((error) => {
+          throw recognitionFailure(id, 'PDF 页数检查', error)
+        })
+      : maxPages
     if (pageCount < 1 || pageCount > maxPages) throw new HttpError(413, 'PDF 页数无效或超限，请拆分文档')
     const selection = version.pdfSelection
     if (selection) {
@@ -258,7 +295,7 @@ export async function processCloudPdf(
       if (error instanceof HttpError) {
         if (error.status === 400 || error.status === 402) throw error
         if (error.status === 429) throw new HttpError(400, '云端解析限流，请稍后重新导入')
-        if (error.status >= 500) throw new HttpError(error.status, error.message + '。' + uncertain.message)
+        if (error.status >= 500) throw new UnconfirmedSubmission(error.status, error.message + '。' + uncertain.message)
       }
       throw uncertain
     }
