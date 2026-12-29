@@ -6,7 +6,8 @@ const { emptyScope } = await import('@/app/ai/knowledge/server/scope')
 const { HttpError } = await import('@/lib/http')
 export const { isRateLimited } = await import('@/app/ai/knowledge/server/usage')
 
-export const uploads = fixture()
+const { llamaParse } = await import('@/app/ai/knowledge/import/server/cloud')
+export const uploads = fixture({ cloud: llamaParse('offline', (...args) => state.onCloudRequest(...args)) })
 export const imports = uploads.api
 
 export const state = {

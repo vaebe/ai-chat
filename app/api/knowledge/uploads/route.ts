@@ -4,7 +4,7 @@ import { imports } from '@/app/ai/knowledge/import/server/imports'
 
 export function POST(request: Request) {
   return respond(async (userId) => {
-    const body = await boundedBody(request, 4096)
+    const body = await boundedBody(request, 16 * 1024)
     return imports.authorize(userId, await body.json())
   })
 }
