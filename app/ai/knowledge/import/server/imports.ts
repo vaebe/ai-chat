@@ -201,47 +201,48 @@ export function createImports({ store, files, embed, cloud, clock = Date.now }: 
   async function recognize(userId: string, versionId: string) {
     const v = await store.atomic(userId, async (tx) => pendingUpload(await tx.version(id.parse(versionId))))
     if (!cloud || v.preparation !== 'worker-cloud') throw new HttpError(400, '当前文档未选择云端识别')
-    let result
-    try {
-      result = await processCloudPdf(
-        cloud,
-        store,
-        v,
-        async () => {
-          const bytes = await files.get(temporaryKey(v.id), v.size)
-          checkFile(v, bytes)
-          return bytes
-        },
-        pendingUpload,
-        clock
-      )
-    } catch (error) {
-      // 不自动重发收费识别请求。明确失败后允许用户重新选择原件和解析方式。
-      if (error instanceof HttpError && error.status !== 409 && error.status !== 404) {
-        await store.atomic(userId, async (tx) => {
-          const current = await tx.version(v.id)
-          if (current.uploaded || current.leaseId || current.status !== 'uploading') return
+    const result = await processCloudPdf(
+      cloud,
+      store,
+      v,
+      async () => {
+        const bytes = await files.get(temporaryKey(v.id), v.size)
+        checkFile(v, bytes)
+        return bytes
+      },
+      pendingUpload,
+      clock
+    ).catch((error: unknown) => ({ status: 'error' as const, error }))
+    const saved = await store.atomic(userId, async (tx) => {
+      const current = pendingUpload(await tx.version(v.id))
+      // 首个成功结果一经暂存就固定下来。并发轮询或响应丢失后的重放都读取同一份。
+      const stored = await tx.pdf.recognized(v.id)
+      if (stored) return { status: 'ready' as const, pages: stored.map((text, i) => ({ page: i + 1, text })) }
+      if (result.status === 'submitted') throw new HttpError(409, '云端提交结果尚未确认，请先核对，避免重复扣费')
+      if (result.status === 'error') {
+        const { error } = result
+        if (error instanceof HttpError && error.status !== 409 && error.status !== 404) {
           current.status = 'failed'
           current.uploadUntil = null
           current.errorCode = error.message
           await tx.save(current)
-        })
+        }
+        return result
       }
-      throw error
-    }
-    await store.atomic(userId, async (tx) => {
-      pendingUpload(await tx.version(v.id))
-      if (result.status === 'pending') await tx.pdf.pending(v.id, result.jobId)
-      else
-        await tx.pdf.stage(
-          v.id,
-          result.pages.map(({ text }) => text)
-        )
+      if (result.status === 'pending') {
+        await tx.pdf.pending(v.id, result.jobId)
+        return result.pageCount
+          ? { status: 'pending' as const, pageCount: result.pageCount }
+          : { status: 'pending' as const }
+      }
+      await tx.pdf.stage(
+        v.id,
+        result.pages.map(({ text }) => text)
+      )
+      return result
     })
-    if (result.status === 'ready') return result
-    return result.pageCount
-      ? { status: 'pending' as const, pageCount: result.pageCount }
-      : { status: 'pending' as const }
+    if (saved.status === 'error') throw saved.error
+    return saved
   }
 
   async function complete(userId: string, versionId: string, payload: unknown) {

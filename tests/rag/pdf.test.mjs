@@ -114,6 +114,9 @@ test('LlamaParse 只提交一次原件，运行中复用任务，完成后保存
   assert.deepEqual(await read(), { status: 'pending', pageCount: 2 })
   const result = await read()
   assert.equal(result.status, 'ready')
+  // 浏览器未收到成功响应，再次轮询应取回已暂存的结果，不能重发或泄露给其他账号。
+  await assert.rejects(env.api.recognize('B', id), { status: 404 })
+  assert.deepEqual(await read(), result)
   await env.api.complete('A', id, makePlan(input.name, result.pages, input.digest))
   assert.equal((await env.api.processVersion('A', id, 0)).status, 'ready')
   assert.equal((await env.preview('A', id)).text, '中文手册\n扫描识别')
@@ -124,6 +127,48 @@ test('LlamaParse 只提交一次原件，运行中复用任务，完成后保存
   assert.equal(env.chunks.get(id)[1].page, 2)
   assert.deepEqual(calls, ['POST', 'GET', 'GET'])
   assert.equal(env.reads.length, 2)
+})
+
+test('并发轮询中，迟到的运行中、不同正文和失败响应都不能覆盖已确认结果', async () => {
+  const completed = (markdown) =>
+    Response.json({
+      job: { id: 'paid', status: 'COMPLETED' },
+      markdown: { pages: [1, 2].map((page_number) => ({ page_number, success: true, markdown })) }
+    })
+  for (const delayed of [
+    Response.json({ job: { id: 'paid', status: 'RUNNING' } }),
+    completed('过时结果'),
+    Response.json({ job: { id: 'paid', status: 'FAILED' } })
+  ]) {
+    const started = Promise.withResolvers()
+    const release = Promise.withResolvers()
+    const calls = []
+    const cloud = llamaParse('offline', async (url, init) => {
+      calls.push(init.method)
+      if (init.method === 'POST') return Response.json({ id: 'paid' })
+      assert.ok(url.endsWith('/parse/paid?expand=markdown'))
+      if (calls.length === 2) {
+        started.resolve()
+        await release.promise
+        return delayed
+      }
+      return completed('确认正文')
+    })
+    const env = fixture({ cloud })
+    const id = await authorize(env)
+    const poll = () => env.api.recognize('A', id)
+    await poll()
+    const late = poll()
+    await started.promise
+    const ready = await poll()
+    release.resolve()
+    assert.deepEqual(await late, ready)
+    assert.deepEqual(await poll(), ready)
+    assert.deepEqual(calls, ['POST', 'GET', 'GET'])
+    await env.api.complete('A', id, makePlan(input.name, ready.pages, input.digest))
+    await env.api.processVersion('A', id, 0)
+    assert.equal((await env.preview('A', id)).text, '确认正文\n确认正文')
+  }
 })
 
 test('云端轮询遇到限流立即停止，不再次上传原件', async () => {

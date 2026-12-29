@@ -154,7 +154,7 @@ export async function processCloudPdf(
     return tx.pdf.state(id)
   })
   const uncertain = new HttpError(400, '云端提交结果未确认，为避免重复扣费已停止，请核对后重新导入')
-  if (state && !state.jobId) throw new HttpError(409, '云端识别已提交，请勿重复提交')
+  if (state && !state.jobId) return { status: 'submitted' as const }
   if (state && now() - +state.submittedAt > 24 * 60 * 60_000) throw new HttpError(400, '云端解析任务超时，请重新导入')
 
   const isPdf = /\.pdf$/i.test(version.name)
