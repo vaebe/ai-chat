@@ -594,3 +594,65 @@ test('自动 PDF 仅送识别的页面返回空串，保留本地正文和空页
   assert.equal((await searchImported(env, original.versionId, 'LocalText')).selected[0].page, 1)
   assert.equal(env.calls.length, 1)
 })
+
+test('单页读取失败时仅发异常页，按返回的部分文字整页替换并保留后续内容', async (t) => {
+  useNodePdf(t)
+  const original = pdfSample(['first', { text: 'local', drawing: '/Missing Do' }, 'last'])
+  const file = new File([original], '异常页.pdf')
+  const { env, uploads } = captureCloud(['partial'])
+  const { versionId } = await run(env, file, 'auto')
+  assert.equal(uploads.length, 1)
+  assert.deepEqual(await pageImages(uploads[0], 1, [1]), await pageImages(original, 3, [2]))
+  assert.equal((await env.preview('A', versionId)).text, 'first\npartial\nlast')
+  assert.equal((await searchImported(env, versionId, 'partial')).selected[0].page, 2)
+})
+
+test('交叉引用表损坏时无法安全抽取指定页，停止且不发送原件', async (t) => {
+  useNodePdf(t)
+  const raw = new TextDecoder().decode(pdfSample(['first', '', 'last']))
+  const file = new File([raw.replace(/startxref\n\d+/, 'startxref\n1')], '交叉引用损坏.pdf')
+  const { env, uploads } = captureCloud(['partial'])
+  await assert.rejects(run(env, file, 'auto'), /无法安全抽取/)
+  assert.equal(uploads.length, 0)
+  assert.equal(env.calls.length, 0)
+})
+
+test('按原页逐一校验云端结果，拒绝改字、全文不变的移行和跨页分片', async (t) => {
+  useNodePdf(t)
+  const file = new File([pdfSample(['first', '', 'last'])], '选页.pdf')
+  const target = { name: file.name, requestId: 'move', baseId: 'manuals' }
+  async function attempt(change, reason) {
+    const { env, uploads } = captureCloud(['cloud\nlastLine'])
+    const request = mockRequests(env)
+    const tamper = async (url, init) => {
+      if (!url.endsWith('/complete')) return request(url, init)
+      const plan = JSON.parse(await init.body.text())
+      assert.deepEqual(
+        plan.sections.map(({ text }) => text),
+        ['first', 'cloud\nlastLine', 'last']
+      )
+      return request(url, { ...init, body: JSON.stringify(change(plan)) })
+    }
+    await assert.rejects(
+      importFile({ file, mode: 'auto', target }, () => {}, tamper),
+      reason
+    )
+    assert.equal(uploads.length, 1)
+    assert.equal(env.calls.length, 0)
+  }
+  await Promise.all([
+    attempt((plan) => {
+      plan.sections[1].text = 'other\nlastLine'
+      return plan
+    }, /云端解析结果与分片不匹配/),
+    attempt(({ sections, digest }) => {
+      sections[1].text = 'cloud'
+      sections[2].text = 'lastLine\nlast'
+      return makePlan(file.name, sections, digest)
+    }, /云端解析结果与分片不匹配/),
+    attempt((plan) => {
+      plan.spans[1][1] += 2
+      return plan
+    }, /文档分片与原文不符/)
+  ])
+})
