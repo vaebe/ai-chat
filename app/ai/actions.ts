@@ -17,6 +17,7 @@ import {
   type GetAiConversationListProps
 } from '@/app/ai/server/conversations'
 import { restoreCitations } from '@/app/ai/knowledge/server/citations'
+import { displayMessage } from '@/app/ai/server/chat-display'
 import type { AiConversation, AiMessage } from '@/app/ai/conversation'
 
 async function action<T>(
@@ -51,7 +52,11 @@ export async function getAiMessages(
     if (!id) return { code: 400, msg: '参数不正确!' }
     const { conversation, scope } = await readConversation(userId, id)
     await restoreCitations(sql, userId, conversation.messages)
-    return { code: 0, msg: '获取AI消息详情成功', data: { ...conversation, ...scope } }
+    return {
+      code: 0,
+      msg: '获取AI消息详情成功',
+      data: { ...conversation, ...scope, messages: conversation.messages.map(displayMessage) }
+    }
   }, '获取AI消息详情失败')
 }
 

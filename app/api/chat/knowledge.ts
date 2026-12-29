@@ -13,6 +13,7 @@ import { checkActive } from '@/app/ai/server/turns'
 import { insufficient, knowledgePrompt } from './prompts.ts'
 import { fitWebResults, maxAnswerTokens } from './context.ts'
 import { modelSettings, type ChatContext } from './model.ts'
+import { summaryDelta, thinkingSummary } from './thinking-summary.ts'
 import { searchPublic } from './tools/keenable.ts'
 
 const createMessageId = createIdGenerator({ prefix: 'msg', size: 16 })
@@ -75,7 +76,7 @@ async function* generateFromKnowledge(
     // textStream 会略过错误事件，后续的 totalUsage 异常也不再保留原始状态。
     for await (const part of result.stream) {
       if (part.type === 'error') throw part.error
-      if (part.type === 'text-delta') yield part.text
+      if (part.type === 'text-delta' || part.type === 'raw') yield part
     }
     const usage = await result.totalUsage
     // SDK 合计时把单项缺失视作 0，不能用这样的总数确认实际消耗。
@@ -144,10 +145,12 @@ export async function knowledgeChat(chat: ChatContext, question: string, track: 
   await checkActive(turn, dependencies)
   signal.throwIfAborted()
   const refs = citationStream(selected, web.pages.length)
+  const summary = thinkingSummary(writer)
   const textId = 'answer'
   let text = ''
   function append(delta: string) {
     if (!delta) return
+    summary.answer(delta)
     text += delta
     writer.write({ type: 'text-delta', id: textId, delta })
   }
@@ -164,7 +167,13 @@ export async function knowledgeChat(chat: ChatContext, question: string, track: 
       notice: notices.filter(Boolean).join(' ')
     })
     usageDetails = input.usageDetails
-    for await (const delta of generateFromKnowledge(chat, input, dependencies)) append(refs.write(delta))
+    for await (const part of generateFromKnowledge(chat, input, dependencies)) {
+      if (part.type === 'text-delta') append(refs.write(part.text))
+      else {
+        const delta = summaryDelta(model, part.rawValue)
+        if (delta) summary.append(delta)
+      }
+    }
     append(refs.write('', true))
     if (!text.trim()) throw new HttpError(502, '模型未返回回答，请重新提问')
     stage('verifying')
@@ -186,6 +195,7 @@ export async function knowledgeChat(chat: ChatContext, question: string, track: 
   const citations = answerStatus === 'answered' ? refs.citations : []
   const metadata = {
     ...start,
+    ...summary.metadata(),
     answerStatus,
     endAt: Date.now(),
     documentVersionIds: versions,
@@ -200,7 +210,7 @@ export async function knowledgeChat(chat: ChatContext, question: string, track: 
         : [],
     notice: notices.filter(Boolean).join(' ') || undefined
   }
-  const reply: UIMessage = { id: messageId, role: 'assistant', parts: [{ type: 'text', text }] }
+  const reply: UIMessage = { id: messageId, role: 'assistant', parts: [...summary.parts(), { type: 'text', text }] }
   // 历史和摘要版本只用于本轮复核，不累积写入来源。展开的引用仅在提交后发给客户端。
   return {
     reply,

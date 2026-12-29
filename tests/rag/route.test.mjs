@@ -34,6 +34,7 @@ const hooks = registerHooks({
     const fromChat = /\/app\/(?:api\/chat|ai\/server)\//.test(context.parentURL)
     if (
       (fromChat && mocks.has(name)) ||
+      (context.parentURL?.endsWith('/ai/actions.ts') && ['@clerk/nextjs/server', '@/lib/db'].includes(name)) ||
       (/\/ai\/server\/(attachments|conversations)\.ts$/.test(context.parentURL) && name === '@/lib/db') ||
       (context.parentURL?.endsWith('/knowledge/server/response.ts') && name === '@clerk/nextjs/server') ||
       name === '@/app/ai/knowledge/import/server/imports'
@@ -44,6 +45,7 @@ const hooks = registerHooks({
 })
 const { chatObjectKey, modelMessage } = await import('@/app/ai/server/attachments')
 const { POST } = await import('@/app/api/chat/route')
+const { getAiMessages } = await import('@/app/ai/actions')
 const { POST: authorizeChat, GET: previewChat } = await import('@/app/api/chat/attachments/route')
 const { POST: authorize } = await import('@/app/api/knowledge/uploads/route')
 const { POST: recognize } = await import('@/app/api/knowledge/uploads/[id]/recognize/route')
@@ -145,6 +147,203 @@ test('聊天路由和 AI SDK 真实流协议，普通聊天保留原工具，选
   assert.equal(url, 'https://api.keenable.ai/v1/search')
   assert.deepEqual(JSON.parse(options.body), { query: '公开关键词', max_results: 6, snippet_max_length: 1000 })
   assert.ok(!state.failed)
+})
+
+function mockGateway(t, parts) {
+  const requests = []
+  const scope = state.scope
+  state.scope = emptyScope()
+  state.provider = createGateway({
+    apiKey: 'offline',
+    baseURL: 'https://offline.invalid',
+    fetch: async (_, init) => {
+      requests.push(JSON.parse(init.body))
+      const events = [
+        { type: 'stream-start', warnings: [] },
+        ...parts,
+        {
+          type: 'finish',
+          finishReason: { unified: 'stop', raw: 'stop' },
+          usage: { inputTokens: { total: 10 }, outputTokens: { total: 5 } }
+        }
+      ]
+      return new Response(events.map((e) => 'data: ' + JSON.stringify(e) + '\n\n').join(''), {
+        headers: { 'Content-Type': 'text/event-stream' }
+      })
+    }
+  })
+  t.after(() => {
+    state.scope = scope
+    delete state.provider
+  })
+  return requests
+}
+
+test('聊天流不发送通用推理、think 标签内容或模型私有元数据，正文仍然可读', async (t) => {
+  mockGateway(t, [
+    { type: 'reasoning-start', id: 'r' },
+    { type: 'reasoning-delta', id: 'r', delta: '禁止发送的推理' },
+    { type: 'reasoning-end', id: 'r' },
+    { type: 'text-start', id: 'a', providerMetadata: { google: { thoughtSignature: '禁止发送的签名' } } },
+    { type: 'text-delta', id: 'a', delta: '<thi' },
+    { type: 'text-delta', id: 'a', delta: 'nk>禁止发送的标签内容</think>公开正文' },
+    { type: 'text-end', id: 'a' }
+  ])
+  const response = await (await send('private-reasoning', 0, undefined, undefined, 'openai/gpt-5.4')).text()
+  assert.match(response, /公开正文/)
+  assert.doesNotMatch(response, /禁止发送|reasoning-|data-thinking-summary/)
+})
+
+test('历史消息接口过滤旧推理、私有元数据和推理附件，保留正文和工具结果', async (t) => {
+  state.history = [
+    {
+      role: 'assistant',
+      id: 'legacy',
+      metadata: JSON.stringify({
+        turnId: 'old',
+        notice: '已完成',
+        reasoning: '内部明细',
+        providerMetadata: { private: '内部签名' }
+      }),
+      parts: JSON.stringify([
+        { type: 'reasoning', text: '内部推理' },
+        { type: 'reasoning-file', url: '内部附件' },
+        { type: 'custom', kind: 'private.reasoning', providerMetadata: { reasoning: '内部数据' } },
+        {
+          type: 'text',
+          text: '<think>内部思考</think>公开正文',
+          providerMetadata: { google: { thoughtSignature: '内部签名' } }
+        },
+        {
+          type: 'dynamic-tool',
+          toolName: 'web_search',
+          output: '公开结果',
+          callProviderMetadata: { secret: '内部调用' }
+        }
+      ])
+    }
+  ]
+  t.after(() => delete state.history)
+  const { data } = await getAiMessages('chat')
+  assert.match(data.messages[0].parts, /公开正文/)
+  assert.equal(JSON.parse(data.messages[0].metadata).notice, '已完成')
+  assert.match(data.messages[0].parts, /公开结果/)
+  assert.doesNotMatch(JSON.stringify(data), /内部/)
+})
+
+test('OpenAI 公开摘要随正文流式返回，回放只保留公开文本，模型只请求一次', async (t) => {
+  state.history = []
+  t.after(() => delete state.history)
+  const summary = (delta) => ({
+    type: 'raw',
+    rawValue: { type: 'response.reasoning_summary_text.delta', item_id: 'rs_1', summary_index: 0, delta }
+  })
+  const requests = mockGateway(t, [
+    summary('  '),
+    summary('公开摘要'),
+    { type: 'raw', rawValue: { type: 'response.reasoning_text.delta', delta: '私有数据' } },
+    { type: 'reasoning-start', id: 'rs_1:0' },
+    { type: 'reasoning-delta', id: 'rs_1:0', delta: '私有数据' },
+    { type: 'reasoning-end', id: 'rs_1:0' },
+    { type: 'text-start', id: 'a' },
+    { type: 'text-delta', id: 'a', delta: '回答内容' },
+    { type: 'text-end', id: 'a' },
+    summary('后续片段')
+  ])
+  const response = await (await send('summary', 0, undefined, undefined, 'openai/gpt-5.4')).text()
+  assert.match(response, /公开摘要[\s\S]*回答内容[\s\S]*后续片段/)
+  assert.doesNotMatch(response, /私有数据|reasoning-/)
+  assert.equal(requests.length, 1)
+  assert.equal(requests[0].includeRawChunks, true)
+  assert.equal(requests[0].providerOptions.openai.reasoningSummary, 'auto')
+  const { data } = await getAiMessages('chat')
+  const replay = JSON.parse(data.messages.at(-1).parts)
+  assert.deepEqual(
+    replay.filter((p) => p.type === 'data-thinking-summary'),
+    [{ type: 'data-thinking-summary', data: '公开摘要后续片段' }]
+  )
+  assert.doesNotMatch(JSON.stringify(data), /私有数据/)
+})
+
+test('知识库回答中 Gemini 公开摘要与正文、引用独立，签名和未确认的片段不发送', async (t) => {
+  const requests = mockGateway(t, [
+    {
+      type: 'raw',
+      rawValue: {
+        candidates: [
+          {
+            content: {
+              parts: [{ thought: true, text: '核对公开摘要', thoughtSignature: '私有签名' }, { text: '私有测试标记' }]
+            }
+          }
+        ]
+      }
+    },
+    {
+      type: 'raw',
+      rawValue: {
+        event_type: 'step.delta',
+        delta: { type: 'thought_summary', content: { type: 'text', text: '随后检查依据' } }
+      }
+    },
+    {
+      type: 'raw',
+      rawValue: {
+        event_type: 'step.delta',
+        delta: { type: 'thought_signature', content: { type: 'text', text: '私有凭据' } }
+      }
+    },
+    { type: 'raw', rawValue: { type: 'response.reasoning_summary_text.delta', delta: '私有错配事件' } },
+    { type: 'reasoning-start', id: 'r' },
+    { type: 'reasoning-delta', id: 'r', delta: '私有推理' },
+    { type: 'reasoning-end', id: 'r' },
+    { type: 'text-start', id: 'a' },
+    { type: 'text-delta', id: 'a', delta: '按手册操作[K1]' },
+    { type: 'text-end', id: 'a' }
+  ])
+  state.scope = { ...emptyScope(), knowledgeMode: 'strict', scopeRevision: 1, baseIds: ['kb'] }
+  const response = await (await send('gemini-summary', 1, undefined, undefined, 'google/gemini-2.5-flash')).text()
+  assert.match(response, /核对公开摘要[\s\S]*随后检查依据[\s\S]*按手册操作〔1〕/)
+  assert.doesNotMatch(response, /私有/)
+  assert.equal(requests.length, 1)
+  assert.equal(requests[0].providerOptions.google.thinkingConfig.includeThoughts, true)
+  const events = response
+    .split('\n')
+    .filter((line) => line.startsWith('data: {'))
+    .map((line) => JSON.parse(line.slice(6)))
+  const messages = await Array.fromAsync(
+    readUIMessageStream({ stream: ReadableStream.from(events), terminateOnError: true })
+  )
+  assert.equal(messages.at(-1).metadata.citations[0].name, '手册')
+  assert.equal(messages.at(-1).parts.find((p) => p.type === 'data-thinking-summary').data, '核对公开摘要')
+})
+
+test('公开摘要先到时只在第一段非空正文处结束计时，历史保留同一用时', async (t) => {
+  state.history = []
+  t.after(() => delete state.history)
+  mockGateway(t, [
+    { type: 'raw', rawValue: { type: 'response.reasoning_summary_text.delta', delta: '摘要内容' } },
+    { type: 'text-start', id: 'space' },
+    { type: 'text-delta', id: 'space', delta: '  ' },
+    { type: 'text-end', id: 'space' },
+    { type: 'text-start', id: 'a' },
+    { type: 'text-delta', id: 'a', delta: '正文一 ' },
+    { type: 'text-delta', id: 'a', delta: '正文二' },
+    { type: 'text-end', id: 'a' }
+  ])
+  const response = await (await send('timer', 0, undefined, undefined, 'openai/gpt-5.4')).text()
+  assert.match(response, /thinkingElapsedMs[\s\S]*摘要内容[\s\S]*"delta":" +"[\s\S]*thinkingDurationMs[\s\S]*正文一/)
+  const events = response
+    .split('\n')
+    .filter((line) => line.startsWith('data: {'))
+    .map((line) => JSON.parse(line.slice(6)))
+  const durations = events.filter((e) => e.type === 'message-metadata' && e.messageMetadata.thinkingDurationMs >= 0)
+  assert.equal(durations.length, 1)
+  const { data } = await getAiMessages('chat')
+  assert.equal(
+    JSON.parse(data.messages.at(-1).metadata).thinkingDurationMs,
+    durations[0].messageMetadata.thinkingDurationMs
+  )
 })
 
 test('按已清空范围的版本保存普通问答，30 KiB 图片后的追问仍能带上前一轮', async (t) => {

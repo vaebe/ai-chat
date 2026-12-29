@@ -9,12 +9,14 @@ import {
 } from 'ai'
 import { HttpError } from '@/lib/http'
 import { modelMessage } from '@/app/ai/server/attachments'
+import { withoutProviderMetadata } from '@/app/ai/server/chat-display'
 import { estimateTokens } from '@/app/ai/token-budget'
 import { checkActive } from '@/app/ai/server/turns'
 import { estimateMessageTokens, fitToolStep, historyWithin } from './context.ts'
 import { modelSettings, type ChatContext } from './model.ts'
 import { ordinaryTools } from './tools/tool-manager.ts'
 import { ordinaryPrompt } from './prompts.ts'
+import { summaryDelta, thinkingSummary } from './thinking-summary.ts'
 
 export async function ordinaryChat(
   { writer, input, turn, history, budget: inputLimit, signal }: ChatContext,
@@ -61,13 +63,21 @@ export async function ordinaryChat(
     scopeRevision: turn.scope.scopeRevision
   }
   let reply: UIMessage | undefined
+  const summary = thinkingSummary(writer)
   const stream = toUIMessageStream({
     stream: result.stream,
     tools,
-    sendReasoning: true,
+    sendReasoning: false,
     sendSources: true,
     generateMessageId: createIdGenerator({ prefix: 'msg', size: 16 }),
-    messageMetadata: ({ part }) => (part.type === 'start' ? start : undefined),
+    messageMetadata: ({ part }) => {
+      if (part.type === 'start') return start
+      // 让摘要和正文经过同一条流，保留它们的到达顺序。
+      if (part.type === 'raw') {
+        const delta = summaryDelta(input.model, part.rawValue)
+        if (delta) return { delta }
+      }
+    },
     onEnd: ({ responseMessage, outcome }) => {
       if (outcome.status === 'completed') reply = responseMessage
     },
@@ -79,12 +89,19 @@ export async function ordinaryChat(
     if (chunk.done) break
     if (chunk.value.type === 'error') throw new HttpError(502, chunk.value.errorText)
     if (chunk.value.type === 'abort') throw new Error('stream failed')
-    if (chunk.value.type !== 'finish') writer.write(chunk.value)
+    if (chunk.value.type === 'message-metadata') {
+      summary.append((chunk.value.messageMetadata as { delta: string }).delta)
+      continue
+    }
+    if (chunk.value.type === 'finish' || chunk.value.type === 'custom') continue
+    if (chunk.value.type === 'text-delta') summary.answer(chunk.value.delta)
+    writer.write(withoutProviderMetadata(chunk.value))
   }
   const finishReason = await result.finishReason
   // 模型可能在返回首段文字前就触发长度限制或内容过滤，仍需保存原因供回放。
   const limited = finishReason === 'length' || finishReason === 'content-filter'
   if (!reply || (!limited && reply.parts.every((p) => p.type === 'step-start'))) throw new Error('empty reply')
+  reply.parts.unshift(...summary.parts())
   const notices: string[] = []
   if (missingHistoryFile) notices.push('部分历史附件已不存在，本轮已省略。需要参考时请重新上传。')
   if (finishReason === 'length') notices.push('回答达到长度限制，内容未完成。')
@@ -92,6 +109,7 @@ export async function ordinaryChat(
   else if (finishReason !== 'stop') notices.push('回答提前结束，内容未完成。')
   const metadata = {
     ...start,
+    ...summary.metadata(),
     turnStatus: 'completed' as const,
     finishReason,
     answerStatus: finishReason === 'stop' ? 'answered' : 'partial',

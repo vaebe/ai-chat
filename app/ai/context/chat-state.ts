@@ -6,6 +6,8 @@ import type { KnowledgeScope, KnowledgeCitation, RetrievalReport, UsageDetails }
 export type KnowledgeStage = 'uploading' | 'searching' | 'answering' | 'verifying'
 export type ChatMetadata = {
   turnId?: string
+  thinkingElapsedMs?: number
+  thinkingDurationMs?: number
   turnStatus?: string
   deadline?: number
   scopeRevision?: number
@@ -71,12 +73,14 @@ export function interruptedTurn(
     return [...messages.slice(0, -1), { ...last, metadata: { turnId, turnStatus: status } }]
   }
   if (!last || last.role !== 'assistant' || messages.at(-2)?.id !== turnId) return messages
+  const current = last.metadata as ChatMetadata | undefined
   const metadata: ChatMetadata = {
     turnId,
     turnStatus: status,
     answerStatus: status === 'local' ? undefined : status,
     citations: [],
-    knowledgeMode: (last.metadata as ChatMetadata | undefined)?.knowledgeMode
+    knowledgeMode: current?.knowledgeMode,
+    thinkingDurationMs: current?.thinkingDurationMs
   }
   if (status === 'failed') metadata.notice = '未能确认保存，请先复制需要的文字。'
   return [...messages.slice(0, -1), { ...last, metadata }]

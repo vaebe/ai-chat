@@ -22,7 +22,7 @@ async function loadChatHistory(userId: string, id: string) {
     id: item.id,
     role: item.role,
     metadata: JSON.parse(item.metadata ?? '{}'),
-    parts: JSON.parse(item.parts)
+    parts: (JSON.parse(item.parts) as UIMessage['parts']).filter((part) => part.type !== 'data-thinking-summary')
   })) as UIMessage[]
   return { history, scope }
 }

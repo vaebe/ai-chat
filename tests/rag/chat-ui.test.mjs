@@ -314,13 +314,19 @@ test('停止或保存失败时保留部分文字，移除未落库的出处，�
     id: 'a',
     role: 'assistant',
     parts: [{ type: 'text', text: '生成了一半' }],
-    metadata: { citations: [{ ref: 'K2' }], retrieval: { items: [] }, webSources: [{ url: 'https://example.invalid' }] }
+    metadata: {
+      thinkingDurationMs: 4200,
+      citations: [{ ref: 'K2' }],
+      retrieval: { items: [] },
+      webSources: [{ url: 'https://example.invalid' }]
+    }
   }
   const messages = [{ id: 't', role: 'user', parts: [] }, response]
   for (const status of ['cancelled', 'failed']) {
     const interrupted = interruptedTurn(messages, 't', status)
     assert.equal(interrupted.at(-1).parts[0].text, '生成了一半')
     assert.equal(interrupted.at(-1).metadata.answerStatus, status)
+    assert.equal(interrupted.at(-1).metadata.thinkingDurationMs, 4200)
     assert.deepEqual(interrupted.at(-1).metadata.citations, [])
     assert.equal(interrupted.at(-1).metadata.retrieval, undefined)
     assert.equal(interrupted.at(-1).metadata.webSources, undefined)

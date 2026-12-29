@@ -1,6 +1,11 @@
 import { savePersonalKey } from '@/app/ai/config/server/llamaparse'
+import { getProjectQuota } from '@/app/ai/config/server/quota'
 import { respond } from '@/app/ai/knowledge/server/response'
 import { boundedBody, HttpError } from '@/lib/http'
+
+export function GET() {
+  return respond(getProjectQuota)
+}
 
 // 开发模式可能记录 Server Action 参数，含 Key 的唯一写入入口只接收同源 JSON。
 export function POST(request: Request) {

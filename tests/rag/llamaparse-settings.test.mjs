@@ -25,7 +25,7 @@ const hooks = registerHooks({
   }
 })
 const settings = await import('@/app/ai/config/actions')
-const { POST } = await import('@/app/api/config/llamaparse/route')
+const { POST, GET } = await import('@/app/api/config/llamaparse/route')
 hooks.deregister()
 
 const origin = 'https://offline.invalid'
@@ -155,4 +155,140 @@ test('两个账号的读取、复测、替换与删除互不影响，错误的�
   }
   assert.deepEqual((await settings.testLlamaKey()).data, personal)
   assert.deepEqual(ids, ['A', 'B', 'B', 'B', 'A'])
+})
+
+async function quota() {
+  const response = await GET()
+  return response.json()
+}
+
+const monthlyCap = {
+  source_type: 'project',
+  source_id: 'p1',
+  configuration_type: 'limit_monthly_usage_credits',
+  configuration_value: { numerator: 5000 },
+  status: 'ACTIVE'
+}
+
+function usage(credits, projectId = 'p1') {
+  return Response.json({
+    group_by: ['project_id'],
+    buckets: [{ dimensions: { project_id: projectId }, total_credits: credits, total_value: 700, metric_count: 10 }]
+  })
+}
+
+test('已启用的个人 Key 只读查询同一项目本月剩余点数和更新时间', async (t) => {
+  session.userId = 'quota'
+  const api = t.mock.method(globalThis, 'fetch', projects)
+  await save(first)
+  t.mock.timers.enable({ apis: ['Date'], now: Date.parse('2026-12-31T16:15:00Z') })
+  const calls = []
+  api.mock.mockImplementation(async (url, options) => {
+    const request = new Request(url, options)
+    calls.push(request)
+    if (request.url.includes('/aggregate')) return usage(1240)
+    return Response.json({ items: [monthlyCap] })
+  })
+  assert.deepEqual((await quota()).data, { used: 1240, remaining: 3760, updatedAt: '2026-12-31T16:15:00.000Z' })
+  assert.equal(calls.length, 2)
+  for (const request of calls) {
+    assert.equal(request.method, 'GET')
+    assert.ok(request.headers.get('authorization') === 'Bearer ' + first)
+  }
+  const metrics = new URL(calls.find(({ url }) => url.includes('/usage-metrics/aggregate')).url)
+  assert.equal(metrics.searchParams.get('organization_id'), 'org1')
+  assert.equal(metrics.searchParams.get('project_id'), 'p1')
+  assert.equal(metrics.searchParams.get('group_by'), 'project_id')
+  assert.equal(metrics.searchParams.get('day_on_or_after'), '2026-12-01')
+  assert.equal(metrics.searchParams.get('day_on_or_before'), '2026-12-31')
+  const limits = new URL(calls.find(({ url }) => url.includes('/quota-management')).url)
+  assert.equal(limits.searchParams.get('source_type'), 'project')
+  assert.equal(limits.searchParams.get('source_id'), 'p1')
+  assert.equal(limits.searchParams.get('configuration_type'), 'limit_monthly_usage_credits')
+})
+
+test('手动刷新仍取最新用量，达到或超过月上限都只剩 0 点', async (t) => {
+  session.userId = 'refresh'
+  const api = t.mock.method(globalThis, 'fetch', projects)
+  await save(first)
+  for (const used of [5000, 5050]) {
+    api.mock.mockImplementation(async (url) =>
+      url.includes('/aggregate') ? usage(used) : Response.json({ items: [monthlyCap] })
+    )
+    const { data } = await quota()
+    assert.equal(data.used, used)
+    assert.equal(data.remaining, 0)
+  }
+})
+
+test('上限查询失败、未配置本项目月上限或仅有其他限额时只返回真实已用值', async (t) => {
+  session.userId = 'no-limit'
+  const api = t.mock.method(globalThis, 'fetch', projects)
+  await save(first)
+  for (const limits of [
+    () => Response.json({ items: [monthlyCap] }, { status: 403 }),
+    () => Promise.reject(new Error(first)),
+    () => Response.json({ items: [] }),
+    () =>
+      Response.json({
+        items: [
+          { ...monthlyCap, source_type: 'organization' },
+          { ...monthlyCap, source_id: 'p2' },
+          { ...monthlyCap, status: 'INACTIVE' },
+          { ...monthlyCap, configuration_type: 'limit_daily_usage_credits' }
+        ]
+      })
+  ]) {
+    api.mock.mockImplementation(async (url) => (url.includes('/aggregate') ? usage(0) : limits()))
+    const { data } = await quota()
+    assert.equal(data.used, 0)
+    assert.equal(data.remaining, null)
+    assert.ok(data.updatedAt)
+  }
+})
+
+test('未取得同项目本月用量时隐藏额度，保留已启用的 Key，不返回供应商原文', async (t) => {
+  session.userId = 'no-usage'
+  const api = t.mock.method(globalThis, 'fetch', projects)
+  assert.deepEqual((await save(first)).data, personal)
+  for (const metrics of [
+    () => usage(1000, 'p2'),
+    () => usage(null),
+    () => usage(-1),
+    () => Response.json({ group_by: ['project_id'], buckets: [] }),
+    () => new Response(first, { status: 403 }),
+    () => Promise.reject(new Error(first))
+  ]) {
+    api.mock.mockImplementation(async (url) =>
+      url.includes('/aggregate') ? metrics() : Response.json({ items: [monthlyCap] })
+    )
+    const result = await quota()
+    assert.equal(result.code, 0)
+    assert.equal(result.data, null)
+    assert.ok(!JSON.stringify(result).includes(first))
+  }
+  assert.deepEqual((await settings.readLlamaSettings()).data, personal)
+})
+
+test('未登录、其他账号或已切回站点时均不向供应商查询额度', async (t) => {
+  session.userId = 'quota-owner'
+  const api = t.mock.method(globalThis, 'fetch', projects)
+  await save(first)
+  session.userId = null
+  assert.equal((await quota()).code, 401)
+  session.userId = 'quota-visitor'
+  assert.equal((await quota()).data, null)
+  session.userId = 'quota-owner'
+  await settings.setLlamaSource('site')
+  assert.equal((await quota()).data, null)
+  assert.equal(api.mock.callCount(), 1)
+})
+
+test('配置卡只展示可确认的点数，区分项目共享剩余、已用和不可见', async () => {
+  const { quotaLabel } = await import('@/app/ai/config/quota')
+  assert.equal(quotaLabel({ used: 1240, remaining: 3760 }), '本月项目剩余额度 3,760 点 · 项目共享')
+  assert.equal(quotaLabel({ used: 5000, remaining: 0 }), '本月项目剩余额度 0 点 · 项目共享')
+  assert.equal(quotaLabel({ used: 1240, remaining: null }), '本月项目已用 1,240 点')
+  assert.equal(quotaLabel({ used: 0.0001, remaining: null }), '本月项目已用 0.0001 点')
+  assert.equal(quotaLabel(null), '额度暂不可见')
 })
