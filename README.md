@@ -110,7 +110,12 @@ pnpm lint
 
 ## 部署到 Vercel
 
-将仓库导入 Vercel，配置生产环境变量。需要定期清理过期文件和聊天附件时，需设置 `CRON_SECRET` 并定时调用 [维护接口](app/api/knowledge/jobs/route.ts)。
+将仓库导入 Vercel，在项目的 **Settings → Environment Variables** 中为 **Production** 配置[环境变量](.env.example)。
+
+- `DATABASE_URL` 使用 Neon 提供的连接串。将其中的 `sslmode=require` 改为 `sslmode=verify-full`，保留其他参数，确保校验证书和主机名。
+- `CRON_SECRET` 用于定时清理。运行 `openssl rand -hex 32`，只把生成的字符串填入 Value。Vercel 会自动添加 `Bearer` 前缀。缺少密钥或密钥不匹配时，[维护接口](app/api/knowledge/jobs/route.ts)返回 401。
+
+保存后重新部署到生产环境。[定时任务](vercel.json)每天在北京时间凌晨 4 点（UTC 20:00）调用一次 `GET /api/knowledge/jobs`，清理过期文档版本、临时文件、无引用的聊天附件和过期取消标记。Hobby 套餐可能在该小时内任意时刻触发。
 
 ## 许可证
 
