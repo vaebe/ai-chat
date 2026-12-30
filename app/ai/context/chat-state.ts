@@ -1,4 +1,5 @@
-import type { ApiResponse } from '@/lib/http'
+import { ApiError } from '@/lib/request'
+import { getTurnStatus } from '@/app/ai/api'
 import type { UIMessage } from 'ai'
 import type { AiMessage, ChatDraft } from '@/app/ai/conversation'
 import type { KnowledgeScope, KnowledgeCitation, RetrievalReport, UsageDetails } from '@/app/ai/knowledge/types'
@@ -39,7 +40,7 @@ export function chooseBases(scope: KnowledgeScope, bases: KnowledgeScope['bases'
 }
 
 // 只发用户消息和本轮已确认的查询词，选库范围以服务端保存的版本为准。
-export function prepareTurn(draft: ChatDraft, scope: KnowledgeScope, webSearchEnabled: boolean) {
+export function prepareTurn(draft: ChatDraft, scope: KnowledgeScope) {
   if (scope.needsReselection) throw new Error('所选知识库已删除，请重新选择')
   if (scope.knowledgeMode !== 'off' && draft.files.length) throw new Error('请先移除附件或导入知识库')
   const query = scope.knowledgeMode === 'mixed' ? draft.publicQuery?.trim() : undefined
@@ -47,9 +48,10 @@ export function prepareTurn(draft: ChatDraft, scope: KnowledgeScope, webSearchEn
   return {
     parts,
     body: {
-      ...(draft.model ? { model: draft.model, reasoningEffort: draft.reasoningEffort } : {}),
+      model: draft.model,
+      reasoningEffort: draft.reasoningEffort,
       scopeRevision: scope.scopeRevision,
-      userTools: { enableWebSearch: scope.knowledgeMode === 'off' && webSearchEnabled },
+      userTools: { enableWebSearch: scope.knowledgeMode === 'off' && draft.webSearchEnabled },
       ...(query ? { publicQuery: query } : {})
     }
   }
@@ -83,7 +85,13 @@ export function interruptedTurn(
     thinkingDurationMs: current?.thinkingDurationMs
   }
   if (status === 'failed') metadata.notice = '未能确认保存，请先复制需要的文字。'
-  return [...messages.slice(0, -1), { ...last, metadata }]
+  // 工具结果和流式引用也可能含有出处。未确认保存时只保留已显示的文字和公开思考摘要。
+  const parts: UIMessage['parts'] = []
+  for (const part of last.parts) {
+    if (part.type === 'text') parts.push({ type: 'text', text: part.text })
+    if (part.type === 'data-thinking-summary') parts.push(part)
+  }
+  return [...messages.slice(0, -1), { ...last, parts, metadata }]
 }
 
 export function replayMessages(messages: AiMessage[], now = Date.now()): UIMessage[] {
@@ -99,13 +107,12 @@ export function replayMessages(messages: AiMessage[], now = Date.now()): UIMessa
   })
 }
 
-type TurnResponse = ApiResponse<{ status: string }>
+export function canStopLocally(error: unknown, scope: KnowledgeScope | undefined, sending: boolean) {
+  return sending && scope?.knowledgeMode === 'off' && error instanceof ApiError && error.statusCode === 501
+}
 
-export function cancelResult(response: TurnResponse, localOnlyAllowed: boolean) {
-  if (response.code === 501 && localOnlyAllowed) return 'local'
-  const status = response.data?.status
-  if (response.code === 0 && (status === 'completed' || status === 'failed' || status === 'cancelled')) return status
-  throw new Error('未能确认停止状态，请重试')
+export function retryTurnStatus(error: unknown) {
+  return error instanceof ApiError && (error.statusCode === 0 || error.statusCode === 503)
 }
 
 export function waitingTurn(messages: UIMessage[]) {
@@ -119,8 +126,8 @@ export function waitingTurn(messages: UIMessage[]) {
 
 // 只查轮次状态，结束后再取一次完整对话。单次请求慢时不叠加查询，离页后忽略未完成的响应。
 export function watchRecordedTurn(
+  key: { id: string; turnId: string },
   deadline: number,
-  read: () => Promise<TurnResponse>,
   finish: (result: 'reload' | 'timeout' | 'unavailable') => void
 ) {
   let disposed = false
@@ -137,11 +144,13 @@ export function watchRecordedTurn(
     finish(result)
   }
   async function check() {
-    const res = await read().catch(() => undefined)
-    if (disposed) return
-    if (res?.code === 0 && res.data?.status !== 'processing') return done('reload')
-    if (res && ![0, 503].includes(res.code)) return done('unavailable')
-    timer = setTimeout(check, 2000)
+    try {
+      const { data } = await getTurnStatus(key)
+      if (data.status !== 'processing') return done('reload')
+    } catch (error) {
+      if (!retryTurnStatus(error)) return done('unavailable')
+    }
+    if (!disposed) timer = setTimeout(check, 2000)
   }
   return dispose
 }

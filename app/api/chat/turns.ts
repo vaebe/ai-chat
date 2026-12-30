@@ -1,15 +1,16 @@
 import 'server-only'
 import { createHash } from 'node:crypto'
 import type { UIMessage } from 'ai'
+import type { ChatInput } from './request.ts'
 import { HttpError, missing } from '@/lib/http'
-import type { KnowledgeScope } from '../knowledge/types.ts'
+import type { KnowledgeScope } from '@/app/ai/knowledge/types'
 import { sql, transaction, type Query } from '@/lib/db'
-import { lockImports, checkRevision, lockConversation, readScope } from '../knowledge/server/scope.ts'
-import { availableVersions } from '../knowledge/server/citations.ts'
+import { lockImports, checkRevision, lockConversation, readScope } from '@/app/ai/knowledge/server/scope'
+import { availableVersions } from '@/app/ai/knowledge/server/citations'
 
 export type TurnStatus = 'processing' | 'completed' | 'cancelled' | 'failed'
 export type TurnKey = { userId: string; id: string; turnId: string }
-export type Turn = TurnKey & { scope: KnowledgeScope; dependencies?: string[] }
+export type Turn = TurnKey & { scope: KnowledgeScope }
 export type TurnMeta = {
   turnId: string
   scopeRevision: number
@@ -20,7 +21,10 @@ export type TurnMeta = {
   answerStatus?: string
 }
 type Stored = { metadata: string | null; role: string }
-export function fingerprint(request: object) {
+
+// 重发时客户端时间会改变，只有原消息和发送设置决定两次请求是否相同。
+export function fingerprint({ message, model, scopeRevision = 0, reasoningEffort, publicQuery, userTools }: ChatInput) {
+  const request = { message, model, scopeRevision, reasoningEffort, publicQuery, userTools }
   return createHash('sha256').update(JSON.stringify(request)).digest('hex')
 }
 
@@ -47,8 +51,8 @@ async function userRecord(q: Query, { userId, id, turnId }: TurnKey, lock = true
   return JSON.parse(row.metadata ?? '{}') as TurnMeta
 }
 
-export async function recordedTurnStatus(key: TurnKey, q: Query = sql) {
-  const record = await userRecord(q, key, false)
+export async function recordedTurnStatus(key: TurnKey) {
+  const record = await userRecord(sql, key, false)
   return record?.turnStatus ?? missing()
 }
 
@@ -68,8 +72,8 @@ async function insert(q: Query, turn: Turn, message: UIMessage, metadata: object
   if (!inserted.length) throw new HttpError(409, '消息已存在，请刷新会话')
 }
 
-export function claimTurn(turn: Turn, message: UIMessage, digest: string, run = transaction) {
-  return run(async (q) => {
+export function startTurn(turn: Turn, message: UIMessage, digest: string) {
+  return transaction(async (q) => {
     await lockConversation(q, turn.userId, turn.id)
     const scope = await readScope(q, turn.userId, turn.id)
     checkRevision(scope, turn.scope.scopeRevision)
@@ -92,9 +96,9 @@ export function claimTurn(turn: Turn, message: UIMessage, digest: string, run = 
   })
 }
 
-export async function cancelRecordedTurn(userId: string, id: string, turnId: string, run = transaction) {
-  const key = { userId, id, turnId }
-  return run(async (q) => {
+export function cancelRecordedTurn(key: TurnKey) {
+  const { userId, id, turnId } = key
+  return transaction(async (q) => {
     await lockConversation(q, userId, id)
     const meta = await userRecord(q, key)
     if (!meta) {
@@ -111,10 +115,10 @@ export async function cancelRecordedTurn(userId: string, id: string, turnId: str
   })
 }
 
-export async function checkActive(turn: Turn, versions: string[], q: Query = sql) {
-  const state = await userRecord(q, turn, false)
+export async function checkActive(turn: Turn, versions: string[]) {
+  const state = await userRecord(sql, turn, false)
   if (!state || state.turnStatus !== 'processing') throw new HttpError(409, '本轮已停止')
-  if (!(await availableVersions(q, turn.userId, turn.scope.baseIds, versions)))
+  if (!(await availableVersions(sql, turn.userId, turn.scope.baseIds, versions)))
     throw new HttpError(404, '资料已删除，请重新提问')
 }
 
@@ -126,27 +130,30 @@ export async function failRecordedTurn(turn: Turn) {
 }
 
 // 与取消共用同一行锁。轮次状态和回复在同一个事务内提交，不允许迟到的流复活已取消轮次。
-export function completeTurn(
+export async function saveTurnReply(
   turn: Turn,
-  reply: UIMessage,
-  metadata: TurnMeta & Record<string, unknown>,
-  run = transaction
+  { reply, metadata, dependencies }: { reply: UIMessage; metadata: TurnMeta; dependencies: string[] }
 ) {
-  return run(async (q) => {
+  const invalid = await transaction(async (q) => {
     // 与发布、删除采用相同的账号锁顺序，避免在不同的表上交叉等待。
-    const versions = turn.dependencies ?? metadata.documentVersionIds ?? []
-    if (versions.length) await lockImports(q, turn.userId)
-    const valid = await availableVersions(q, turn.userId, turn.scope.baseIds, versions, true)
+    if (dependencies.length) await lockImports(q, turn.userId)
+    const valid = await availableVersions(q, turn.userId, turn.scope.baseIds, dependencies, true)
     await lockConversation(q, turn.userId, turn.id)
     const previous = await userRecord(q, turn)
     if (!previous) missing()
-    if (previous.turnStatus !== 'processing') return { written: false, turnStatus: previous.turnStatus }
+    if (previous.turnStatus !== 'processing')
+      throw new HttpError(409, previous.turnStatus === 'cancelled' ? '本轮已停止' : '本轮已结束，当前回复未保存')
     if (!valid) {
       await update(q, turn, { ...previous, turnStatus: 'failed' })
-      return { written: false, turnStatus: 'failed' as const }
+      return true
     }
     await insert(q, turn, reply, metadata)
     await update(q, turn, { ...previous, turnStatus: metadata.turnStatus })
-    return { written: true, turnStatus: metadata.turnStatus }
+    return false
+  }).catch((error) => {
+    if (error instanceof HttpError) throw error
+    throw new HttpError(503, '回复未保存，刷新后将丢失，请先复制需要的内容')
   })
+  // 在事务外报错，保留已提交的失败状态。
+  if (invalid) throw new HttpError(409, '资料已失效，回复未保存')
 }

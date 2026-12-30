@@ -5,6 +5,15 @@ import { selectReasoningEffort, useInputStore } from '../app/ai/store/input-stor
 
 test('默认模型的离线选项与服务端一致，未选择时沿用模型默认值', () => {
   const state = useInputStore.getInitialState()
+  assert.deepEqual(state.models, [
+    {
+      id: 'deepseek/deepseek-v4.1-flash-1214',
+      name: 'DeepSeek V4.1 Flash 1214',
+      brand: 'deepseek',
+      provider: 'baseten',
+      reasoningEfforts: ['none', 'low', 'high', 'max']
+    }
+  ])
   assert.deepEqual(state.models[0].reasoningEfforts, getReasoningEfforts(state.selectedModel))
   assert.equal(selectReasoningEffort(state), undefined)
 })

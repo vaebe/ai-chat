@@ -7,6 +7,7 @@ const { emptyScope, nextScope, checkRevision, scopeInput } = await import('@/app
 const { ChatRequestSchema, validateQuestion } = await import('@/app/api/chat/request')
 const { knowledgePrompt } = await import('@/app/api/chat/prompts')
 const { fitToolStep, historyWithin } = await import('@/app/api/chat/context')
+const { fingerprint, repeatStatus, transition } = await import('@/app/api/chat/turns')
 
 const bases = [{ id: 'books', name: '手册' }]
 const selection = { knowledgeMode: 'strict', baseIds: ['books'] }
@@ -29,6 +30,34 @@ const completed = {
   knowledgeMode: 'strict',
   documentVersionIds: ['v']
 }
+
+test('相同轮次只能登记一次，重复请求保留原状态，不能换内容、模型或选库版本', () => {
+  const digest = fingerprint(input)
+  assert.equal(repeatStatus(undefined, digest), undefined)
+  for (const turnStatus of ['processing', 'completed', 'cancelled', 'failed']) {
+    const previous = { turnStatus, requestDigest: digest }
+    assert.equal(
+      repeatStatus(previous, fingerprint({ ...input, timestamp: 1001, date: '2026-12-27 20:00:01' })),
+      turnStatus
+    )
+    for (const changed of [
+      { message: { ...user, parts: [] } },
+      { model: 'other' },
+      { scopeRevision: 2 },
+      { reasoningEffort: 'low' },
+      { userTools: { enableWebSearch: true } }
+    ]) {
+      assert.throws(() => repeatStatus(previous, fingerprint({ ...input, ...changed })), { status: 409 })
+    }
+  }
+})
+
+test('主动停止、失败和保存成功互斥，迟到的事件不能重启或改写已结束的轮次', () => {
+  for (const end of ['completed', 'cancelled', 'failed']) {
+    assert.equal(transition('processing', end), end)
+    for (const next of ['processing', 'completed', 'cancelled', 'failed']) assert.equal(transition(end, next), end)
+  }
+})
 
 test('服务端只接受新用户输入，不接受客户端身份、来源、工具或伪造角色', () => {
   const parsed = ChatRequestSchema.parse({

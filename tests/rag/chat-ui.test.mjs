@@ -14,7 +14,9 @@ const { pageNumbers } = await import('@/components/page-numbers')
 const { quotaLabel } = await import('@/app/ai/config/quota')
 
 const {
-  cancelResult,
+  canStopLocally,
+  retryTurnStatus,
+  waitingTurn,
   chooseBases,
   interruptedTurn,
   restoreDraft,
@@ -23,18 +25,48 @@ const {
   prepareTurn,
   replayMessages
 } = await import('@/app/ai/context/chat-state')
+const { ApiError } = await import('@/lib/request')
 
 const selected = { ...chooseBases(ordinaryScope, [{ id: 'A', name: '开发资料' }]), scopeRevision: 3 }
-const draft = { text: '读取失败的网页怎么办？', files: [] }
+const draft = {
+  text: '读取失败的网页怎么办？',
+  files: [],
+  model: 'openai/gpt-5.4',
+  reasoningEffort: 'low',
+  webSearchEnabled: true
+}
 test('建会话锁定范围，首问只允许目标页取一次，发送时不带客户端选库与来源', () => {
   const store = useConversationStore.getState()
   store.startConversation({ id: 'chat-a', ...selected }, draft)
   assert.equal(store.takeFirstMessage('chat-b'), undefined)
   const first = store.takeFirstMessage('chat-a')
   assert.equal(store.takeFirstMessage('chat-a'), undefined)
-  const { parts, body } = prepareTurn({ ...first.message, citations: ['K8'] }, first.scope, true)
+  const { parts, body } = prepareTurn({ ...first.message, citations: ['K8'] }, first.scope)
   assert.deepEqual(parts, [{ type: 'text', text: draft.text }])
-  assert.deepEqual(body, { scopeRevision: 3, userTools: { enableWebSearch: false } })
+  assert.deepEqual(body, {
+    model: draft.model,
+    reasoningEffort: 'low',
+    scopeRevision: 3,
+    userTools: { enableWebSearch: false }
+  })
+  store.resetConversationState()
+})
+
+test('首问沿用提交时的模型、思考强度和联网设置，切换账号后不再领取旧消息', () => {
+  const store = useConversationStore.getState()
+  store.resetConversationState('A')
+  const settings = { model: 'openai/gpt-5.4', reasoningEffort: 'high', webSearchEnabled: true }
+  store.startConversation({ id: 'question', ...ordinaryScope }, { ...draft, ...settings })
+  const first = store.takeFirstMessage('question')
+  assert.deepEqual(prepareTurn(first.message, first.scope).body, {
+    model: settings.model,
+    reasoningEffort: 'high',
+    scopeRevision: 0,
+    userTools: { enableWebSearch: true }
+  })
+  store.startConversation({ id: 'another', ...ordinaryScope }, { ...draft, ...settings })
+  store.resetConversationState('B')
+  assert.equal(store.takeFirstMessage('another'), undefined)
   store.resetConversationState()
 })
 
@@ -52,13 +84,13 @@ test('两次建会话先后返回，目标页仍能分别取回自己的首问�
 test('知识库禁止附件并暂停联网，清空范围后恢复普通聊天的搜索偏好', () => {
   const attachment = { type: 'file', url: 'data:text/plain;base64,eA==', mediaType: 'text/plain' }
   const withFile = { ...draft, files: [attachment] }
-  assert.throws(() => prepareTurn(withFile, selected, true), /移除附件/)
-  assert.throws(() => prepareTurn(draft, { ...selected, needsReselection: true }, false), /重新选择/)
-  assert.equal(prepareTurn({ ...draft, publicQuery: '不应发送' }, selected, true).body.publicQuery, undefined)
+  assert.throws(() => prepareTurn(withFile, selected), /移除附件/)
+  assert.throws(() => prepareTurn(draft, { ...selected, needsReselection: true }), /重新选择/)
+  assert.equal(prepareTurn({ ...draft, publicQuery: '不应发送' }, selected).body.publicQuery, undefined)
   const ordinary = chooseBases(selected, [])
   assert.equal(ordinary.knowledgeMode, 'off')
   assert.equal(ordinary.scopeRevision, 3)
-  const { parts, body } = prepareTurn({ ...withFile, publicQuery: '不应发送' }, ordinary, true)
+  const { parts, body } = prepareTurn({ ...withFile, publicQuery: '不应发送' }, ordinary)
   assert.deepEqual(parts[0], attachment)
   assert.equal(body.userTools.enableWebSearch, true)
   assert.equal(body.publicQuery, undefined)
@@ -67,7 +99,7 @@ test('知识库禁止附件并暂停联网，清空范围后恢复普通聊天�
 
 test('删除选库后禁止继续发送，清空选库请求保留当前范围版本', () => {
   const missing = { ...selected, needsReselection: true }
-  assert.throws(() => prepareTurn(draft, missing, true), /已删除/)
+  assert.throws(() => prepareTurn(draft, missing), /已删除/)
   const cleared = chooseBases(missing, [])
   assert.equal(cleared.knowledgeMode, 'off')
   assert.deepEqual(cleared.baseIds, [])
@@ -104,7 +136,7 @@ test('首页提交前指出错误文件并保留原稿，聊天请求拒收未�
     const error = draftError(question)
     if (issue) assert.match(error, issue)
     else assert.equal(error, undefined)
-    const { parts } = prepareTurn(question, ordinaryScope, false)
+    const { parts } = prepareTurn(question, ordinaryScope)
     const result = ChatRequestSchema.shape.message.safeParse({ id: 'u', role: 'user', parts })
     assert.equal(result.success, false)
   }
@@ -161,15 +193,14 @@ test('仅未支持取消的普通聊天允许本地停止，写入失败应提�
   const requests = latestRequest()
   const sending = requests.start()
   const stopping = requests.capture()
-  assert.equal(cancelResult({ code: 501 }, true), 'local')
-  assert.throws(() => cancelResult({ code: 501 }, false), /重试/)
-  assert.throws(() => cancelResult({ code: 503 }, true), /重试/)
+  const unsupported = new ApiError('不支持停止', -1, 501)
+  assert.equal(canStopLocally(unsupported, ordinaryScope, true), true)
+  assert.equal(canStopLocally(unsupported, selected, true), false)
+  assert.equal(canStopLocally(unsupported, ordinaryScope, false), false)
+  assert.equal(canStopLocally(new ApiError('暂不可用', 501, 503), ordinaryScope, true), false)
   assert.equal(sending(), true)
   requests.start()
   assert.equal(stopping(), false)
-  for (const status of ['cancelled', 'completed', 'failed']) {
-    assert.equal(cancelResult({ code: 0, data: { status } }, true), status)
-  }
   const question = { id: 'early', role: 'user', parts: [] }
   const [stopped] = interruptedTurn([question], 'early', 'cancelled')
   assert.equal(stopped.metadata.turnStatus, 'cancelled')
@@ -179,6 +210,28 @@ test('仅未支持取消的普通聊天允许本地停止，写入失败应提�
   assert.equal(local.metadata.answerStatus, undefined)
   assert.equal(local.parts[0].text, '回答中')
   assert.equal(interruptedTurn([question], 'other', 'cancelled')[0], question)
+})
+
+test('刷新后只等待原轮次，期限从创建时算起，只有断网或 503 可重试', () => {
+  const started = Date.parse('2026-12-26T01:00:00Z')
+  const record = {
+    id: 'pending',
+    role: 'user',
+    createdAt: new Date(started).toISOString(),
+    parts: '[]',
+    metadata: JSON.stringify({ turnId: 'pending', turnStatus: 'processing' })
+  }
+  const expected = { turnId: 'pending', deadline: started + 300_000 }
+  for (const elapsed of [1, 250_000, 299_999]) {
+    assert.deepEqual(waitingTurn(replayMessages([record], started + elapsed)), expected)
+  }
+  const expired = replayMessages([record], expected.deadline)
+  assert.equal(waitingTurn(expired), undefined)
+  assert.equal(expired[0].metadata.turnStatus, 'timeout')
+  for (const status of [0, 503]) assert.equal(retryTurnStatus(new ApiError('失败', -1, status)), true)
+  for (const status of [400, 401, 404, 409, 500])
+    assert.equal(retryTurnStatus(new ApiError('失败', 503, status)), false)
+  assert.equal(retryTurnStatus(new Error('unknown')), false)
 })
 
 test('切换会话或 409 后，过期详情不能覆盖新结果，刷新范围不改原草稿', () => {
@@ -240,7 +293,11 @@ test('停止或保存失败时保留部分文字，移除未落库的出处，�
   const response = {
     id: 'a',
     role: 'assistant',
-    parts: [{ type: 'text', text: '生成了一半' }],
+    parts: [
+      { type: 'text', text: '生成了一半', citations: [{ source: { url: 'https://example.invalid' } }] },
+      { type: 'source-url', sourceId: 'w', url: 'https://example.invalid' },
+      { type: 'tool-web_search', state: 'output-available', output: [{ url: 'https://example.invalid' }] }
+    ],
     metadata: {
       thinkingDurationMs: 4200,
       citations: [{ ref: 'K2' }],
@@ -249,10 +306,10 @@ test('停止或保存失败时保留部分文字，移除未落库的出处，�
     }
   }
   const messages = [{ id: 't', role: 'user', parts: [] }, response]
-  for (const status of ['cancelled', 'failed']) {
+  for (const status of ['cancelled', 'failed', 'local']) {
     const interrupted = interruptedTurn(messages, 't', status)
-    assert.equal(interrupted.at(-1).parts[0].text, '生成了一半')
-    assert.equal(interrupted.at(-1).metadata.answerStatus, status)
+    assert.deepEqual(interrupted.at(-1).parts, [{ type: 'text', text: '生成了一半' }])
+    assert.equal(interrupted.at(-1).metadata.answerStatus, status === 'local' ? undefined : status)
     assert.equal(interrupted.at(-1).metadata.thinkingDurationMs, 4200)
     assert.deepEqual(interrupted.at(-1).metadata.citations, [])
     assert.equal(interrupted.at(-1).metadata.retrieval, undefined)
@@ -268,9 +325,9 @@ test('混合模式首问只发单独确认的公开词，下一轮可跳过，�
   const first = store.takeFirstMessage('mixed-chat')
   assert.equal(store.takeFirstMessage('mixed-chat'), undefined)
   assert.equal(chooseBases(mixed, [...mixed.bases, { id: 'B', name: '另一份资料' }]).knowledgeMode, 'mixed')
-  assert.throws(() => prepareTurn({ ...draft, files: [{}] }, mixed, true), /移除附件/)
+  assert.throws(() => prepareTurn({ ...draft, files: [{}] }, mixed), /移除附件/)
   const requests = [first.message, draft, { ...draft, publicQuery: '  ' }].map((message) =>
-    prepareTurn(message, first.scope, true)
+    prepareTurn(message, first.scope)
   )
   assert.deepEqual(
     requests.map(({ body }) => body.publicQuery),

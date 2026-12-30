@@ -6,7 +6,7 @@ import { sql, transaction } from '@/lib/db'
 import { readScope, emptyScope, saveScope } from '@/app/ai/knowledge/server/scope'
 import { HttpError } from '@/lib/http'
 import type { KnowledgeScope } from '@/app/ai/knowledge/types'
-import type { TurnMeta } from './turns.ts'
+import type { TurnMeta } from '@/app/api/chat/turns'
 
 export interface GetAiConversationListProps {
   page?: number

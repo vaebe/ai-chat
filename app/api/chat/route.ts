@@ -1,4 +1,4 @@
-import { auth } from '@clerk/nextjs/server'
+import { requireUserId } from '@/lib/auth'
 import {
   consumeStream,
   createUIMessageStream,
@@ -7,14 +7,15 @@ import {
   type UIMessageStreamWriterWithOutcome
 } from 'ai'
 import { ZodError } from 'zod'
-import { HttpError } from '@/lib/http'
+import { HttpError, readJson, requireSameOrigin } from '@/lib/http'
 import { readConversation } from '@/app/ai/server/conversations'
-import { modelContextWindow } from '@/app/ai/server/model-catalog'
+import { getModelContextWindow } from '@/app/api/chat/model-catalog'
 import { modelMessage } from '@/app/ai/server/attachments'
-import { checkActive, claimTurn, completeTurn, failRecordedTurn, fingerprint, type Turn } from '@/app/ai/server/turns'
+import { checkActive, startTurn, saveTurnReply, failRecordedTurn, fingerprint, type Turn } from './turns.ts'
+import { pickDisplayMetadata } from '@/app/ai/server/chat-display'
 import { ChatRequestSchema, validateQuestion } from './request.ts'
 import { estimateMessageTokens, inputBudget } from './context.ts'
-import { ordinaryChat } from './ordinary.ts'
+import { chat } from './chat.ts'
 import { knowledgeChat } from './knowledge.ts'
 
 export const maxDuration = 300
@@ -67,28 +68,20 @@ function watchTurn(turn: Turn) {
 }
 
 export async function POST(request: Request) {
-  const { userId } = await auth()
-  if (!userId) return new Response('请先登录', { status: 401 })
   try {
-    const input = ChatRequestSchema.parse(await request.json())
+    const userId = await requireUserId()
+    requireSameOrigin(request)
+    const input = ChatRequestSchema.parse(await readJson(request))
     const { id, message, model } = input
     const { history, scope } = await loadChatHistory(userId, id)
     const question = validateQuestion(input, scope)
-    const budget = inputBudget(model, message.parts, await modelContextWindow(model))
+    const budget = inputBudget(model, message.parts, await getModelContextWindow(model))
     if (message.parts.some((part) => part.type === 'file') && estimateMessageTokens(message.parts) > budget)
       throw new HttpError(400, '本轮内容超出模型上下文，请减少附件或缩小提问范围')
     // 校验原件成功后才保存消息。包含字节的副本仅用于本次模型调用。
     const current = await modelMessage(userId, id, message)
     const turn = { id, userId, turnId: message.id, scope }
-    const digest = fingerprint({
-      message,
-      model,
-      scopeRevision: scope.scopeRevision,
-      reasoningEffort: input.reasoningEffort,
-      publicQuery: input.publicQuery,
-      userTools: input.userTools
-    })
-    const previous = await claimTurn(turn, message, digest)
+    const previous = await startTurn(turn, message, fingerprint(input))
     if (previous) {
       const states = {
         completed: '本轮已完成',
@@ -103,27 +96,15 @@ export async function POST(request: Request) {
       async execute({ writer }: { writer: UIMessageStreamWriterWithOutcome }) {
         const monitor = watchTurn(turn)
         try {
-          const chat = { writer, input, turn, history, budget, signal: monitor.signal }
+          const context = { writer, input, turn, history, budget, signal: monitor.signal }
           const answer =
             scope.knowledgeMode === 'off'
-              ? await ordinaryChat(chat, current)
-              : await knowledgeChat(chat, question, monitor.track)
+              ? await chat(context, current)
+              : await knowledgeChat(context, question, monitor.track)
           monitor.signal.throwIfAborted()
-          const saved = await completeTurn(
-            { ...turn, dependencies: answer.dependencies },
-            answer.reply,
-            answer.metadata
-          ).catch(() => {
-            throw new HttpError(503, '回复未保存，刷新后将丢失，请先复制需要的内容')
-          })
-          if (!saved.written) {
-            if (saved.turnStatus === 'cancelled') throw new HttpError(409, '本轮已停止')
-            throw new HttpError(
-              409,
-              saved.turnStatus === 'failed' ? '资料已失效，回复未保存' : '本轮已结束，当前回复未保存'
-            )
-          }
-          writer.write({ type: 'finish', finishReason: answer.finishReason, messageMetadata: answer.displayMetadata })
+          await saveTurnReply(turn, answer)
+          const visible = pickDisplayMetadata(answer.displayMetadata)
+          writer.write({ type: 'finish', finishReason: answer.finishReason, messageMetadata: visible })
         } catch (error) {
           await failRecordedTurn(turn).catch(() => undefined)
           writer.write({

@@ -11,7 +11,7 @@ import {
 } from 'ai'
 import { getReasoningEfforts } from '@/app/ai/reasoning'
 import { assistantText } from '@/app/ai/server/chat-display'
-import type { Turn } from '@/app/ai/server/turns'
+import type { Turn } from '@/app/api/chat/turns'
 import type { ChatInput } from './request.ts'
 import { summaryProvider } from './thinking-summary.ts'
 

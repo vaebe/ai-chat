@@ -66,6 +66,10 @@ export function withoutProviderMetadata<T extends UIMessage['parts'][number] | U
   return copy
 }
 
+export function pickDisplayMetadata(metadata: Record<string, unknown>) {
+  return Object.fromEntries(Object.entries(metadata).filter(([name]) => displayFields.has(name)))
+}
+
 export function displayMessage(message: AiMessage) {
   const parts = JSON.parse(message.parts) as UIMessage['parts']
   const text = assistantText()
@@ -85,7 +89,6 @@ export function displayMessage(message: AiMessage) {
       }
       return withoutProviderMetadata(part)
     })
-  const fields = Object.entries(JSON.parse(message.metadata ?? '{}') ?? {})
-  const metadata = Object.fromEntries(fields.filter(([name]) => displayFields.has(name)))
+  const metadata = pickDisplayMetadata(JSON.parse(message.metadata ?? '{}') ?? {})
   return { ...message, parts: JSON.stringify(visible), metadata: JSON.stringify(metadata) }
 }

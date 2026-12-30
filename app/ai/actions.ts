@@ -6,7 +6,6 @@ import { sql, transaction } from '@/lib/db'
 import { saveScope, scopeInput } from '@/app/ai/knowledge/server/scope'
 import { HttpError, type ApiResponse, type PaginationResponse } from '@/lib/http'
 import type { KnowledgeScope } from '@/app/ai/knowledge/types'
-import { cancelRecordedTurn, recordedTurnStatus } from '@/app/ai/server/turns'
 import {
   createConversation,
   generateTitle,
@@ -111,8 +110,6 @@ export async function updateAiConversation(
 }
 
 const update = z.object({ id: z.string().min(1), expectedRevision: z.number().int().nonnegative() }).and(scopeInput)
-const key = z.string().trim().min(1).max(128)
-const turnKey = z.object({ id: key, turnId: key })
 
 export async function updateConversationKnowledge(
   input: z.output<typeof update>
@@ -127,32 +124,6 @@ export async function updateConversationKnowledge(
       return { code: 0, msg: '范围已更新', data }
     },
     '保存失败，请重试',
-    503
-  )
-}
-
-export async function cancelTurn(input: z.output<typeof turnKey>): Promise<ApiResponse<{ status: string }>> {
-  return action(
-    async (userId) => {
-      const result = turnKey.safeParse(input)
-      if (!result.success) return { code: 400, msg: '轮次参数错误' }
-      const status = await cancelRecordedTurn(userId, result.data.id, result.data.turnId)
-      return { code: 0, msg: '已核对轮次状态', data: { status } }
-    },
-    '保存失败，请重试',
-    503
-  )
-}
-
-export async function getTurnStatus(input: z.output<typeof turnKey>): Promise<ApiResponse<{ status: string }>> {
-  return action(
-    async (userId) => {
-      const result = turnKey.safeParse(input)
-      if (!result.success) return { code: 400, msg: '轮次参数错误' }
-      const status = await recordedTurnStatus({ userId, ...result.data })
-      return { code: 0, msg: '已获取轮次状态', data: { status } }
-    },
-    '获取轮次状态失败，请重试',
     503
   )
 }

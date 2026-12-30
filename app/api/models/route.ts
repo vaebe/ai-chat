@@ -1,6 +1,6 @@
 import { requireUserId } from '@/lib/auth'
 import { sendJson, sendError } from '@/lib/response'
-import { listChatModels } from '@/app/ai/server/model-catalog'
+import { listChatModels } from '@/app/api/chat/model-catalog'
 
 export async function GET() {
   try {

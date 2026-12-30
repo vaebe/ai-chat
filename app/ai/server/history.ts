@@ -4,7 +4,7 @@ import type { UIMessage } from 'ai'
 import { sql, transaction } from '@/lib/db'
 import { lockImports, lockConversation, readScope } from '@/app/ai/knowledge/server/scope'
 import { activeVersions, citationTitles, type CitationRef } from '@/app/ai/knowledge/server/versions'
-import type { Turn, TurnMeta } from './turns.ts'
+import type { Turn, TurnMeta } from '@/app/api/chat/turns'
 import type { KnowledgeScope } from '@/app/ai/knowledge/types'
 
 type Pair = [UIMessage, UIMessage]

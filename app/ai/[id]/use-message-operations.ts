@@ -3,13 +3,8 @@ import { Chat, useChat } from '@ai-sdk/react'
 import type { UIMessage } from 'ai'
 import { nanoid } from 'nanoid'
 import { toast } from 'sonner'
-import {
-  generateAiConversationTitle,
-  getAiMessages,
-  cancelTurn,
-  getTurnStatus,
-  updateConversationKnowledge
-} from '@/app/ai/actions'
+import { generateAiConversationTitle, getAiMessages, updateConversationKnowledge } from '@/app/ai/actions'
+import { cancelTurn } from '@/app/ai/api'
 import type { KnowledgeScope } from '@/app/ai/knowledge/types'
 import { DEFAULT_CONVERSATION_NAME, type ChatDraft } from '@/app/ai/conversation'
 import { useConversationStore } from '@/app/ai/store/conversation-store'
@@ -17,7 +12,7 @@ import { useInputStore } from '@/app/ai/store/input-store'
 import { latestRequest } from '@/app/ai/hooks/latest-request'
 import { createChatTransport } from './transport'
 import {
-  cancelResult,
+  canStopLocally,
   waitingTurn,
   watchRecordedTurn,
   type KnowledgeStage,
@@ -43,7 +38,7 @@ async function generateTitle(id: string, accountId?: string) {
 function createChat(conversationId: string, onStage: (stage?: KnowledgeStage) => void) {
   return new Chat<UIMessage>({
     id: conversationId,
-    transport: createChatTransport(undefined, (active) => onStage(active ? 'uploading' : undefined)),
+    transport: createChatTransport((active) => onStage(active ? 'uploading' : undefined)),
     onData(part) {
       if (part.type === 'data-knowledge') onStage((part.data as { stage: KnowledgeStage }).stage)
     },
@@ -93,23 +88,19 @@ export function useMessageOperations(id: string) {
   const { turnId: recovering, deadline } = waitingTurn(messages) ?? {}
   useEffect(() => {
     if (!recovering || deadline === undefined || loading || error || unavailable || cancelling) return
-    return watchRecordedTurn(
-      deadline,
-      () => getTurnStatus({ id, turnId: recovering }),
-      (result) => {
-        if (result === 'reload') {
-          void reload()
-          return
-        }
-        setMessages((previous) =>
-          previous.map((message) =>
-            message.id === recovering
-              ? { ...message, metadata: { ...(message.metadata as ChatMetadata), turnStatus: result } }
-              : message
-          )
-        )
+    return watchRecordedTurn({ id, turnId: recovering }, deadline, (result) => {
+      if (result === 'reload') {
+        void reload()
+        return
       }
-    )
+      setMessages((previous) =>
+        previous.map((message) =>
+          message.id === recovering
+            ? { ...message, metadata: { ...(message.metadata as ChatMetadata), turnStatus: result } }
+            : message
+        )
+      )
+    })
   }, [id, recovering, deadline, loading, error, unavailable, cancelling, reload, setMessages])
 
   const send = useCallback(
@@ -117,7 +108,7 @@ export function useMessageOperations(id: string) {
       if (activeTurn.current) throw new Error('请等待本轮回答结束')
       const input = useInputStore.getState()
       const { accountId, keepFailedDraft } = useConversationStore.getState()
-      const { parts, body } = prepareTurn(draft, range, draft.webSearchEnabled)
+      const { parts, body } = prepareTurn(draft, range)
       const turnId = nanoid()
       activeTurn.current = turnId
       const current = requests.start()
@@ -211,9 +202,18 @@ export function useMessageOperations(id: string) {
     setCancelling(true)
     try {
       stopping.current = cancelTurn({ id, turnId })
-      const res = await stopping.current
+      let result
+      try {
+        const { data } = await stopping.current
+        result = data.status
+      } catch (error) {
+        const sending = activeTurn.current === turnId && (chat.status === 'submitted' || chat.status === 'streaming')
+        if (!canStopLocally(error, scope, sending)) throw error
+        result = 'local'
+      }
       if (!current()) return
-      const result = cancelResult(res, !recovering && scope?.knowledgeMode === 'off')
+      if (result !== 'completed' && result !== 'failed' && result !== 'cancelled' && result !== 'local')
+        throw new Error('未能确认停止状态，请重试')
       activeTurn.current = null
       await chat.stop()
       if (!current()) return

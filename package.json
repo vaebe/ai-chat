@@ -16,7 +16,6 @@
     "typecheck": "tsc --noEmit"
   },
   "dependencies": {
-    "@ai-sdk/deepseek": "^3.0.105",
     "@ai-sdk/gateway": "^4.0.180",
     "@ai-sdk/mcp": "^2.0.122",
     "@ai-sdk/openai": "^4.0.144",

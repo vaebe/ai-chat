@@ -86,7 +86,10 @@ export const MessageList = ({ messages, status, loading = false, stage }: Messag
                 </p>
               )}
               {message.role === 'user' && !replies.has(message.id) && <MissingReply message={message} />}
-              {message.role === 'assistant' && <WebSearchInfo message={message} />}
+              {message.role === 'assistant' &&
+                (message.metadata as ChatMetadata | undefined)?.turnStatus === 'completed' && (
+                  <WebSearchInfo message={message} />
+                )}
             </div>
           ))}
 

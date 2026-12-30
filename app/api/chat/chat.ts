@@ -11,14 +11,14 @@ import { HttpError } from '@/lib/http'
 import { modelMessage } from '@/app/ai/server/attachments'
 import { withoutProviderMetadata } from '@/app/ai/server/chat-display'
 import { estimateTokens } from '@/app/ai/token-budget'
-import { checkActive } from '@/app/ai/server/turns'
+import { checkActive } from '@/app/api/chat/turns'
 import { estimateMessageTokens, fitToolStep, historyWithin } from './context.ts'
 import { modelSettings, type ChatContext } from './model.ts'
 import { ordinaryTools } from './tools/tool-manager.ts'
 import { ordinaryPrompt } from './prompts.ts'
 import { summaryDelta, thinkingSummary } from './thinking-summary.ts'
 
-export async function ordinaryChat(
+export async function chat(
   { writer, input, turn, history, budget: inputLimit, signal }: ChatContext,
   current: UIMessage
 ) {

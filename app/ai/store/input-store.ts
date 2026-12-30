@@ -1,13 +1,10 @@
 import { create } from 'zustand'
 import { persist } from 'zustand/middleware'
-import type { GatewayLanguageModelEntry } from '@ai-sdk/gateway'
+import type { listChatModels } from '@/app/api/chat/model-catalog'
 import type { ReasoningEffort } from '@/app/ai/reasoning'
 import type { KnowledgeScope } from '@/app/ai/knowledge/types'
 
-export type ChatModel = GatewayLanguageModelEntry & {
-  specification: { apiProvider?: string }
-  reasoningEfforts: ReasoningEffort[]
-}
+export type ChatModel = Awaited<ReturnType<typeof listChatModels>>[number]
 
 interface InputState {
   drafts: Record<string, string>
@@ -24,35 +21,23 @@ interface InputActions {
   setReasoningEffort: (effort: ReasoningEffort | undefined) => void
   setWebSearchEnabled: (webSearchEnabled: boolean) => void
   setModels: (models: ChatModel[]) => void
-  resetInputState: () => void
 }
 
-const DefaultModels: ChatModel = {
+const defaultModel: ChatModel = {
   id: 'deepseek/deepseek-v4.1-flash-1214',
   name: 'DeepSeek V4.1 Flash 1214',
-  description:
-    "DeepSeek V4.1 Flash 1214 is DeepSeek's December 2026 upgrade of the 1017 checkpoint, served by Baseten. It makes parallel tool calls so coding agents finish tasks in fewer round trips, and supports text and image input, reasoning, structured outputs, and automatic prefix caching with a 1,048,576-token context window.",
-  specification: {
-    specificationVersion: 'v4',
-    provider: 'baseten',
-    modelId: 'deepseek/deepseek-v4.1-flash-1214'
-  },
-  modelType: 'language',
-  reasoningEfforts: ['none', 'low', 'high', 'max'],
-  pricing: {
-    input: '0.00000025',
-    output: '0.000001',
-    cachedInputTokens: '0.000000005'
-  }
+  brand: 'deepseek',
+  provider: 'baseten',
+  reasoningEfforts: ['none', 'low', 'high', 'max']
 }
 
 const defaultState: InputState = {
   drafts: {},
   draftScopes: {},
-  selectedModel: 'deepseek/deepseek-v4.1-flash-1214',
+  selectedModel: defaultModel.id,
   reasoningByModel: {},
   webSearchEnabled: false,
-  models: [DefaultModels]
+  models: [defaultModel]
 }
 
 export function selectReasoningOptions({ selectedModel, models }: InputState) {
@@ -88,9 +73,7 @@ export const useInputStore = create<InputState & InputActions>()(
 
       setWebSearchEnabled: (webSearchEnabled: boolean) => set({ webSearchEnabled }),
 
-      setModels: (models: ChatModel[]) => set({ models }),
-
-      resetInputState: () => set(defaultState)
+      setModels: (models: ChatModel[]) => set({ models })
     }),
     {
       name: 'ai-input-store',

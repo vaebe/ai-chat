@@ -6,6 +6,7 @@ import { checkRevision } from '@/app/ai/knowledge/server/scope'
 import { chatParts } from '@/app/ai/message-parts'
 
 const id = z.string().trim().min(1).max(128)
+export const turnKey = z.object({ id, turnId: id })
 
 // 仅接收当前一条用户消息。来源、工具结果、范围和身份均由服务端生成。
 export const ChatRequestSchema = z.object({

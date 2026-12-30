@@ -23,7 +23,7 @@ export default defineConfig([
         'error',
         {
           patterns: [
-            { group: ['**/api/chat/**'], message: '会话和知识库服务不能依赖聊天 API。' },
+            { group: ['**/api/chat/**'], allowTypeImports: true, message: '会话和知识库服务不能依赖聊天 API。' },
             { group: ['**/api/**/route', '**/api/**/route.*'], message: '服务不能反向调用路由。' }
           ]
         }
