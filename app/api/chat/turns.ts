@@ -11,7 +11,7 @@ import type { VersionSource } from '@/app/api/knowledge/versions'
 
 export type TurnStatus = 'processing' | 'completed' | 'cancelled' | 'failed'
 export type TurnKey = { userId: string; id: string; turnId: string }
-export type Turn = TurnKey & { scope: KnowledgeScope; history: VersionSource[] }
+export type Turn = TurnKey & { scope: KnowledgeScope; historyDependencies: VersionSource[] }
 export type TurnMeta = {
   turnId: string
   scopeRevision: number
@@ -118,8 +118,8 @@ export function cancelRecordedTurn(key: TurnKey) {
 
 // 只在检查时合并。写进新回复的版本清单始终只含本轮实际检索到的资料。
 export function turnVersions(turn: Turn, documentVersionIds: string[]) {
-  if (!documentVersionIds.length) return turn.history
-  return [...turn.history, { baseId: turn.scope.baseId, documentVersionIds }]
+  if (!documentVersionIds.length) return turn.historyDependencies
+  return [...turn.historyDependencies, { baseId: turn.scope.baseId, documentVersionIds }]
 }
 
 export async function checkActive(turn: Turn, versions: string[]) {

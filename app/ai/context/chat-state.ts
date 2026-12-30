@@ -128,10 +128,9 @@ export function waitingTurn(messages: UIMessage[]) {
 
 export function shouldTitleAfterReload(name: string, previous: UIMessage[], first?: ClientMessage) {
   if (name !== DEFAULT_CONVERSATION_NAME || first?.role !== 'user' || first.metadata.turnId !== first.id) return false
-  const { baseId, turnStatus } = first.metadata
-  // 刷新后第一次读取时回答可能已经保存。选库首轮只截取首问，未选库时避免重开重复调用标题模型。
-  if (previous.length === 0) return Boolean(baseId) && turnStatus === 'completed'
-  if (waitingTurn(previous)?.turnId !== first.id) return false
+  // 首次打开时回答可能已经保存。后续重读只有从等待首轮转到结束时才补取一次。
+  if (previous.length && waitingTurn(previous)?.turnId !== first.id) return false
+  const { turnStatus } = first.metadata
   return turnStatus === 'completed' || turnStatus === 'failed' || turnStatus === 'cancelled'
 }
 

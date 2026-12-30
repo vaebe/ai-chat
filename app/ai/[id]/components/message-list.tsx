@@ -227,6 +227,7 @@ function toolTitle(name: string, output: unknown) {
   const title = labels[name] ?? name
   if (!output || typeof output !== 'object' || !('count' in output) || typeof output.count !== 'number') return title
   const { status } = output as { status?: string }
+  if (status === 'clarification') return '需要确认要比较的文档'
   if (status === 'indexing') return '知识库正在建立索引'
   if (status === 'empty') return '知识库暂无文档'
   if (status === 'failed') return title + '失败'

@@ -2,7 +2,15 @@ import './paths.mjs'
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 
-const { conversationPage, firstTurnTitle } = await import('@/app/api/chat/conversations/rules')
+const { conversationId, conversationPage, firstTurnTitle } = await import('@/app/api/chat/conversations/rules')
+
+test('会话地址保留原 ID，空白或超过 128 个字符时拒绝', () => {
+  const id = 'a'.repeat(128)
+  assert.equal(conversationId(id), id)
+  for (const invalid of ['', '   ', id + 'x']) {
+    assert.throws(() => conversationId(invalid), { status: 400 })
+  }
+})
 
 test('第 11 条只用来判断还有下一页，恰好 10 条时不再翻页', () => {
   const ten = Array.from({ length: 10 }, (_, i) => ({ id: String(i), name: '记录' + i }))

@@ -1,4 +1,5 @@
 import { getToolName, isToolUIPart, type UIMessage } from 'ai'
+import { HttpError } from '@/lib/http'
 import { stripCitationNumbers } from '@/app/ai/knowledge/citation-text'
 import { answerStart, answerText } from '@/app/ai/message-parts'
 import type { AiMessage, ConversationListItem } from '@/app/ai/conversation'
@@ -6,6 +7,11 @@ import type { CitationRef } from '@/app/api/knowledge/versions'
 import type { TurnMeta } from '@/app/api/chat/turns'
 
 export const conversationPageSize = 10
+
+export function conversationId(id: string) {
+  if (!id.trim() || id.length > 128) throw new HttpError(400, '对话参数错误')
+  return id
+}
 
 export function conversationPage(rows: ConversationListItem[]) {
   return { list: rows.slice(0, conversationPageSize), hasMore: rows.length > conversationPageSize }

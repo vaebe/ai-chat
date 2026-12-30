@@ -68,7 +68,7 @@ export async function POST(request: Request) {
       throw new HttpError(400, '本轮内容超出模型上下文，请减少附件或缩小提问范围')
     // 校验原件成功后才保存消息。包含字节的副本仅用于本次模型调用。
     const { message: current } = await loadMessageAttachments(userId, id, message, 'current')
-    const turn: Turn = { id, userId, turnId: message.id, scope, history: [] }
+    const turn: Turn = { id, userId, turnId: message.id, scope, historyDependencies: [] }
     const previous = await startTurn(turn, message, fingerprint(input))
     if (previous) {
       const states = {
@@ -89,7 +89,7 @@ export async function POST(request: Request) {
           const overhead = { system: estimateTokens(instructions), tools: Object.keys(tools).length * 200 }
           const budget = inputLimit - overhead.system - overhead.tools
           const context = await prepareHistory(conversation.messages, turn, current, budget, monitor.controller.signal)
-          turn.history = context.dependencies
+          turn.historyDependencies = context.dependencies
 
           const answer = await chat({ writer, input, turn, context, tools, instructions, overhead, budget, ...monitor })
           monitor.controller.signal.throwIfAborted()

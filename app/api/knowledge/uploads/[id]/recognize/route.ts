@@ -19,7 +19,7 @@ export async function POST(request: Request, { params }: { params: Promise<{ id:
       headers: { 'Content-Type': 'application/json', 'Cache-Control': 'private, no-store' }
     })
   } catch (error) {
-    if (error instanceof CloudParseError && error.usage) return sendError(error, { usage: error.usage })
+    if (error instanceof CloudParseError) return sendError(error, { usage: error.usage })
     if (error instanceof UnconfirmedSubmission) return sendError(error, { retryable: false })
     return sendError(knowledgeError(error, '识别任务暂时不可用，请重试', id))
   }

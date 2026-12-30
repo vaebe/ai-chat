@@ -263,7 +263,7 @@ test('刷新后只等待原轮次，期限从创建时算起，只有断网或 5
   assert.equal(retryTurnStatus(new Error('unknown')), false)
 })
 
-test('刷新首次加载时选库首问已完成，仍为默认名才补取标题，未选库时不重复调用标题模型', () => {
+test('首次重开时首轮已完成，选库和未选库均只为仍用默认名的会话补取标题', () => {
   const first = {
     id: 'u',
     role: 'user',
@@ -274,12 +274,14 @@ test('刷新首次加载时选库首问已完成，仍为默认名才补取标�
   assert.equal(shouldTitleAfterReload('手动命名', [], first), false)
   assert.equal(shouldTitleAfterReload('New Chat', [first], first), false)
   const ordinary = { ...first, metadata: { ...first.metadata, baseId: null } }
-  assert.equal(shouldTitleAfterReload('New Chat', [], ordinary), false)
+  assert.equal(shouldTitleAfterReload('New Chat', [], ordinary), true)
+  assert.equal(shouldTitleAfterReload('手动命名', [], ordinary), false)
+  assert.equal(shouldTitleAfterReload('New Chat', [ordinary], ordinary), false)
   const pending = { ...first, metadata: { ...first.metadata, turnStatus: 'processing' } }
   assert.equal(shouldTitleAfterReload('New Chat', [], pending), false)
 })
 
-test('刷新等待中的首轮结束后补取标题，手动改名、普通重开和后续轮次跳过', () => {
+test('刷新等待中的首轮结束后补取标题，手动改名、重复加载和后续轮次跳过', () => {
   const first = {
     id: 'u',
     role: 'user',
@@ -290,7 +292,6 @@ test('刷新等待中的首轮结束后补取标题，手动改名、普通重�
   assert.equal(shouldTitleAfterReload('New Chat', [first], done), true)
   assert.equal(shouldTitleAfterReload('手动命名', [first], done), false)
   assert.equal(shouldTitleAfterReload('New Chat', [first], first), false)
-  assert.equal(shouldTitleAfterReload('New Chat', [], done), false)
   assert.equal(shouldTitleAfterReload('New Chat', [done], done), false)
   assert.equal(
     shouldTitleAfterReload(

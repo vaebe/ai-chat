@@ -14,8 +14,8 @@ import {
   preparation,
   canReplace,
   canResume,
+  canReuseCloudUpload,
   importResult,
-  unconfirmedCloudMessage,
   uploadLifetime,
   type Version
 } from '@/app/api/knowledge/versions'
@@ -28,6 +28,7 @@ const ticket = metadata
   .extend({
     preparation,
     retryVersionId: id.optional(),
+    uploadedInTab: z.literal(true).optional(),
     cloudSource: z.enum(['site', 'personal']).nullable().optional(),
     pdfSelection: z
       .strictObject({
@@ -126,13 +127,7 @@ async function reserve(tx: ImportTx, userId: string, info: RequestInfo, credenti
   return { v, unchanged: false }
 }
 
-async function cloudTask(tx: ImportTx, v: Version) {
-  const state = await tx.pdf.state(v.id)
-  if (state && !state.jobId && !state.staged) throw new HttpError(409, v.errorCode || unconfirmedCloudMessage)
-  return state
-}
-
-// 有任务号或暂存结果时只续期，不再签发原件的上传地址。
+// 确认可以复用原件时只续期，不再签发上传地址。
 async function renewCloud(tx: ImportTx, v: Version): Promise<UploadTicket> {
   const now = Date.now()
   if (+v.createdAt + uploadLifetime <= now) throw new HttpError(409, '上传已过期，请重新导入')
@@ -143,34 +138,29 @@ async function renewCloud(tx: ImportTx, v: Version): Promise<UploadTicket> {
   return { ...importResult(v, true), reuseUpload: true }
 }
 
-// 只续期当前版本，不创建新文档、不重新签发原件地址，也不跟随用户切换额度。
-async function retryCloud(userId: string, versionId: string, info: RequestInfo): Promise<UploadTicket> {
-  return withImportTransaction(userId, async (tx) => {
-    const v = await tx.version(versionId)
-    if (v.documentId !== info.documentId) return missing()
-    const doc = await tx.document(info)
-    if (
-      doc.pendingVersionId !== v.id ||
-      v.indexProfile !== indexProfile ||
-      v.uploaded ||
-      v.leaseId ||
-      !['uploading', 'failed'].includes(v.status)
-    )
-      throw new HttpError(409, '导入状态已变化，请刷新文档列表')
-    if (
-      v.preparation !== 'worker-cloud' ||
-      info.preparation !== v.preparation ||
-      v.name !== info.name ||
-      v.digest !== info.digest ||
-      v.size !== info.size ||
-      !isDeepStrictEqual(v.pdfSelection, info.pdfSelection ?? null)
-    )
-      throw new HttpError(409, '请使用原文件和原解析方式重试')
-    if ((v.cloudSource ?? 'site') !== info.cloudSource) throw new HttpError(409, '请使用原来的云端解析来源重试')
-
-    await cloudTask(tx, v)
-    return renewCloud(tx, v)
-  })
+// 只接着原来的版本和解析来源继续。刷新后重新选了原件，仍要核对原文件和页码。
+async function retryCloud(tx: ImportTx, versionId: string, info: RequestInfo) {
+  const v = await tx.version(versionId)
+  if (v.documentId !== info.documentId) return missing()
+  const doc = await tx.document(info)
+  if (
+    doc.pendingVersionId !== v.id ||
+    v.indexProfile !== indexProfile ||
+    v.uploaded ||
+    v.leaseId ||
+    !['uploading', 'failed'].includes(v.status)
+  )
+    throw new HttpError(409, '导入状态已变化，请刷新文档列表')
+  if (
+    v.preparation !== 'worker-cloud' ||
+    info.preparation !== v.preparation ||
+    v.name !== info.name ||
+    v.digest !== info.digest ||
+    v.size !== info.size ||
+    !isDeepStrictEqual(v.pdfSelection, info.pdfSelection ?? null)
+  )
+    throw new HttpError(409, '请使用原文件和原解析方式重试')
+  return { v, unchanged: true }
 }
 
 export async function authorizeUpload(userId: string, input: unknown): Promise<UploadTicket> {
@@ -179,22 +169,26 @@ export async function authorizeUpload(userId: string, input: unknown): Promise<U
   const plugin = pluginFor(info.name)
   if (info.pdfSelection && (info.preparation !== 'worker-cloud' || !plugin.supportsPdfSelection))
     throw new HttpError(400, '仅云端识别 PDF 时可指定页码')
-  if (info.retryVersionId) return retryCloud(userId, info.retryVersionId, info)
   // 在导入事务外读取配置，避免占用事务连接等待另一条连接。复用已有版本时忽略凭据错误。
   let credentials: CloudCredentials | HttpError | undefined
-  if (info.preparation === 'worker-cloud') {
+  if (info.preparation === 'worker-cloud' && !info.retryVersionId) {
     credentials = await cloudCredentials(userId).catch((error: unknown) => {
       if (error instanceof HttpError) return error
       throw error
     })
   }
   const upload = await withImportTransaction(userId, async (tx) => {
-    const { v, unchanged } = await reserve(tx, userId, info, credentials)
+    const { v, unchanged } = info.retryVersionId
+      ? await retryCloud(tx, info.retryVersionId, info)
+      : await reserve(tx, userId, info, credentials)
     if (info.preparation === 'worker-cloud' && !v.uploaded && (v.cloudSource ?? 'site') !== info.cloudSource)
       throw new HttpError(409, '此文件已有其他来源的云端任务，请检查原任务')
     if (v.uploaded || (v.leaseUntil && +v.leaseUntil > Date.now())) return { ticket: importResult(v, true) }
-    if (unchanged && v.preparation === 'worker-cloud' && (await cloudTask(tx, v)))
-      return { ticket: await renewCloud(tx, v) }
+    if (unchanged && v.preparation === 'worker-cloud') {
+      const state = await tx.pdf.state(v.id)
+      if (canReuseCloudUpload(state, v.errorCode, !!info.retryVersionId && info.uploadedInTab))
+        return { ticket: await renewCloud(tx, v) }
+    }
     return { v, unchanged }
   })
   if (upload.ticket) return upload.ticket
@@ -211,7 +205,8 @@ export async function authorizeUpload(userId: string, input: unknown): Promise<U
   return withImportTransaction(userId, async (tx) => {
     const current = await tx.version(v.id)
     if (current.uploaded || (current.leaseUntil && +current.leaseUntil > Date.now())) return importResult(current, true)
-    if (current.preparation === 'worker-cloud' && (await cloudTask(tx, current))) return renewCloud(tx, current)
+    if (current.preparation === 'worker-cloud' && canReuseCloudUpload(await tx.pdf.state(v.id), current.errorCode))
+      return renewCloud(tx, current)
     current.status = 'uploading'
     current.uploadUntil = new Date(Date.now() + ttl * 1000)
     current.errorCode = null

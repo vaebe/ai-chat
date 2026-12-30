@@ -22,6 +22,13 @@ test('选库与联网独立，四种组合的提示只列出实际可用工具�
     assert.deepEqual(names.filter((name) => !name.startsWith('github_')).sort(), expected.sort())
     const prompt = chatPrompt('2026-12-28 00:00:00', 1798416000000, tools)
     assert.deepEqual(prompt.match(/(?:github|web|search)_\w+/g), names)
+    assert.equal(prompt.includes('不要输出外部图片或链接'), !!baseId)
+    assert.doesNotMatch(prompt, /引用[^。]*编号/)
+    if (baseId) assert.match(tools.search_knowledge.description, /\[K\d+\]/)
+    if (web) {
+      assert.match(tools.web_search.description, /\[W\d+\]/)
+      assert.match(tools.web_fetch.description, /\[W\d+\]/)
+    }
   }
 })
 
@@ -89,17 +96,25 @@ test('同一步查库和网页超出模型窗口时只交付完整条目，来�
   assert.ok(sources.retrieval.estimatedTokens >= 600 && sources.retrieval.estimatedTokens < 1200)
 })
 
-test('未查库没有报告，查过但未命中时模型拿到空结果，页面拿到状态和数量', () => {
+test('比较对象不明确时提示澄清，只有实际查询后才显示检索报告和零命中', () => {
   const sources = createTurnSources()
   assert.equal(sources.retrieval, undefined)
+  for (const status of ['empty', 'indexing', 'failed']) {
+    assert.deepEqual(sources.addKnowledge(status, emptySearch(status)), { status, count: 0 })
+    assert.equal(sources.retrieval, undefined)
+  }
   const output = sources.addKnowledge('q1', emptySearch('ready', '请指明要比较的两份文件。', 8))
-  assert.deepEqual(output, { status: 'ready', count: 0 })
-  assert.deepEqual(sources.retrieval, { items: [], elapsedMs: 8, estimatedTokens: 0 })
+  assert.deepEqual(output, { status: 'clarification', count: 0 })
+  assert.equal(sources.retrieval, undefined)
   const turn = { id: 'c', userId: 'u', turnId: 't', scope: { ...emptyScope(), baseId: 'a' } }
   const { search_knowledge: search } = getChatTools(turn, false, sources, new AbortController())
   const answer = JSON.parse(search.toModelOutput({ toolCallId: 'q1', output }).value)
   assert.equal(answer.clarification, '请指明要比较的两份文件。')
   assert.deepEqual(answer.passages, [])
+  assert.deepEqual(sources.addKnowledge('q2', emptySearch('ready', undefined, 12)), { status: 'ready', count: 0 })
+  assert.deepEqual(sources.retrieval, { items: [], elapsedMs: 12, estimatedTokens: 0 })
+  sources.addKnowledge('q3', emptySearch('ready', '请选择两份不同的文档进行比较。', 3))
+  assert.deepEqual(sources.retrieval, { items: [], elapsedMs: 12, estimatedTokens: 0 })
 })
 
 test('跨查询复用段落编号并累计用量，所有入选版本都受保护，公开结果与候选清单不含原文', async () => {

@@ -141,7 +141,7 @@ test('早期摘要只包含用户的问题与已核实标题，排除回答、�
 test('监控和保存同时核对原库依赖与本轮新检索，不把前文版本追加到本轮记录', async () => {
   const { turnVersions } = await import('@/app/api/chat/turns')
   const earlier = { baseId: 'A', documentVersionIds: ['v1'] }
-  const turn = { history: [earlier], scope: { baseId: 'B' } }
+  const turn = { historyDependencies: [earlier], scope: { baseId: 'B' } }
   const current = ['v2']
   assert.deepEqual(turnVersions(turn, current), [earlier, { baseId: 'B', documentVersionIds: ['v2'] }])
   assert.deepEqual(current, ['v2'])

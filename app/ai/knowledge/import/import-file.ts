@@ -114,6 +114,7 @@ export async function importFile(input: WorkerInput, notify: Notify) {
     size,
     digest,
     preparation: local ? 'worker' : 'worker-cloud',
+    uploadedInTab: 'file' in input ? undefined : true,
     cloudSource: local ? undefined : cloudSource,
     pdfSelection
   }).catch((error) => {

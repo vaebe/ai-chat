@@ -1,18 +1,17 @@
 import { generateText, Output } from 'ai'
 import { z } from 'zod'
 import { requireUserId } from '@/lib/auth'
-import { HttpError, requireSameOrigin } from '@/lib/http'
+import { requireSameOrigin } from '@/lib/http'
 import { db } from '@/lib/prisma'
 import { sendError, sendJson } from '@/lib/response'
 import { DEFAULT_CONVERSATION_NAME } from '@/app/ai/conversation'
-import { firstTurnTitle } from '@/app/api/chat/conversations/rules'
+import { conversationId, firstTurnTitle } from '@/app/api/chat/conversations/rules'
 
 export async function POST(request: Request, { params }: { params: Promise<{ id: string }> }) {
   try {
     const userId = await requireUserId()
     requireSameOrigin(request)
-    const { id } = await params
-    if (!id.trim() || id.length > 128) throw new HttpError(400, '对话参数错误')
+    const id = conversationId((await params).id)
     const untitled = { id, userId, deletedAt: null, name: DEFAULT_CONVERSATION_NAME }
     const messages = await db.orm.public.AiMessage.where({ conversationId: id, userId, deletedAt: null })
       .where((item) => item.conversation.some(untitled))

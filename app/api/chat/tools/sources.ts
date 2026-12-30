@@ -39,6 +39,11 @@ export function createTurnSources() {
         const { name, headingPath, page, paragraph } = source
         return { ref, name, headingPath, page, paragraph, text }
       })
+      const value = JSON.stringify({ status, clarification, notice, passages })
+      outputs.set(toolCallId, { value, tokens: report.estimatedTokens })
+      // 库不可用或比较对象不明确时尚未检索段落，不能把这次调用记为零命中。
+      if (status !== 'ready') return { status, count: 0 }
+      if (clarification) return { status: 'clarification', count: 0 }
       // 后续查询可能选中之前的候选，反过来不能抹掉已经送给模型的段落。
       for (const item of report.items) {
         if (candidates.get(item.chunkId)?.selected) continue
@@ -50,8 +55,6 @@ export function createTurnSources() {
         estimatedTokens: retrieval?.estimatedTokens ?? 0
       }
       this.remainingTokens = Math.max(0, this.remainingTokens - report.estimatedTokens)
-      const value = JSON.stringify({ status, clarification, notice, passages })
-      outputs.set(toolCallId, { value, tokens: report.estimatedTokens })
       return { status, count: selected.length }
     },
     get web() {

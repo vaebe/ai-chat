@@ -4,14 +4,14 @@ import { HttpError, readJson, requireSameOrigin } from '@/lib/http'
 import { db } from '@/lib/prisma'
 import { sendError, sendJson } from '@/lib/response'
 import { readConversation } from '@/app/api/chat/conversations'
+import { conversationId } from '@/app/api/chat/conversations/rules'
 import { toClientMessage } from '@/app/api/chat/client-messages'
 import { restoreCitations } from '@/app/api/knowledge/citations'
 
 export async function GET(_request: Request, { params }: { params: Promise<{ id: string }> }) {
   try {
     const userId = await requireUserId()
-    const { id } = await params
-    if (!id.trim() || id.length > 128) throw new HttpError(400, '对话参数错误')
+    const id = conversationId((await params).id)
     const { conversation, scope } = await readConversation(userId, id)
     const messages = conversation.messages.map(toClientMessage)
     await restoreCitations(userId, messages)
@@ -29,8 +29,7 @@ export async function POST(request: Request, { params }: { params: Promise<{ id:
   try {
     const userId = await requireUserId()
     requireSameOrigin(request)
-    const { id } = await params
-    if (!id.trim() || id.length > 128) throw new HttpError(400, '对话参数错误')
+    const id = conversationId((await params).id)
     const input = changes.safeParse(await readJson(request))
     if (!input.success) throw new HttpError(400, '请提供有效的对话名称或描述')
     const updated = await db.orm.public.AiConversation.where({ id, userId, deletedAt: null }).updateAndCount(input.data)

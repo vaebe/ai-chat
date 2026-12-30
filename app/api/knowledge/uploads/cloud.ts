@@ -37,12 +37,12 @@ const result = z.object({
     .nullish()
 })
 
-// 云端已返回用量时，页序或正文校验失败也要把本次消耗带回浮窗。
+// 云端任务结束后即使解析失败也显示额度来源，缺少点数时浮窗显示「暂不可查」。
 export class CloudParseError extends HttpError {
-  usage?: { source: CloudSource; credits: number }
+  usage: { source: CloudSource; credits: number | null }
   constructor(error: HttpError, source: CloudSource, credits: number | null) {
     super(error.status, error.message)
-    if (credits !== null) this.usage = { source, credits }
+    this.usage = { source, credits }
   }
 }
 

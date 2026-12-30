@@ -79,7 +79,7 @@ export function citationStream(sources: { knowledge: Omit<KnowledgeCitation, 'or
     const chunks = new Map(sources.knowledge.map((item) => [item.ref, item]))
     if (!pages.size && !chunks.size) return (text: string) => text
     return createCitationTextMapper((text) => {
-      return text.replace(/(?:\[|〔|【)([KW]\d+)(?:\]|〕|】)|〔网?\d+〕/g, (_token, ref: string) => {
+      return text.replace(/(?:\[|〔|【)([KW]\d+)(?:\]|〕|】)|〔(?:网\d+|\d{1,3})〕/g, (_token, ref: string) => {
         const page = pages.get(ref)
         if (page) {
           if (!webSources.includes(page)) webSources.push(page)
@@ -148,7 +148,7 @@ export function linkCitations(
   if (!citations.length && !web.length) return text
   const byOrder = new Map(citations.map((item) => [item.order, item.ref]))
   const link = createCitationTextMapper((prose) =>
-    prose.replace(/〔(网?)(\d+)〕/g, (value, kind, order) => {
+    prose.replace(/〔(网?)([1-9]\d*)〕/g, (value, kind, order) => {
       if (kind === '网') {
         const source = web.find((item) => item.order === Number(order))
         return source ? `[${value}](#web-source-${source.order})` : value

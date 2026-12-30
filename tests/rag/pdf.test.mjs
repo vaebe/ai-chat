@@ -105,6 +105,25 @@ test('确认分片时按原页码核对识别正文，拒绝未识别、缺页�
   assert.throws(() => validateRecognition(merged.slice(0, 2), selection, ['图文', '']), { status: 400 })
 })
 
+test('云端还未接收原件时，刷新重选文件需要重新签发，当前标签页已上传则直接继续', async () => {
+  const { canReuseCloudUpload } = await import('@/app/api/knowledge/versions')
+  assert.equal(canReuseCloudUpload(undefined, null), false)
+  assert.equal(canReuseCloudUpload(undefined, null, true), true)
+  assert.equal(canReuseCloudUpload({ jobId: 'job', staged: false }, null), true)
+  assert.equal(canReuseCloudUpload({ jobId: null, staged: true }, null), true)
+  for (const uploadedInTab of [false, true]) {
+    assert.throws(() => canReuseCloudUpload({ jobId: null, staged: false }, null, uploadedInTab), { status: 409 })
+  }
+})
+
+test('云端识别终态失败时保留原额度来源，未返回点数与实际消耗零点分开显示', async () => {
+  const { CloudParseError } = await import('@/app/api/knowledge/uploads/cloud')
+  const { HttpError } = await import('@/lib/http')
+  const error = new HttpError(400, '解析缺页')
+  assert.deepEqual(new CloudParseError(error, 'personal', null).usage, { source: 'personal', credits: null })
+  assert.deepEqual(new CloudParseError(error, 'site', 0).usage, { source: 'site', credits: 0 })
+})
+
 test('云端已发送但尚未收到任务号，上传过期后仍不引导重新上传或重试', async () => {
   const { progress } = await import('@/app/api/knowledge/versions')
   const version = {

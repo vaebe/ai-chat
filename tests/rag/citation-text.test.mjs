@@ -50,6 +50,22 @@ const sources = {
   web: [{ order: 1, url: 'https://example.org', title: '网页' }]
 }
 
+test('有检索来源时，跨分片的四位年份保留原文，伪造的短编号和明确的来源标记仍需核实', () => {
+  const refs = citationStream(sources)
+  const text = ['国办发〔20', '26〕7号[K', '1]〔123〕〔网2026〕[K2026][W2026]'].map((s) => refs.write(s)).join('')
+  assert.equal(text, '国办发〔2026〕7号〔1〕〔来源未核实〕〔来源未核实〕〔来源未核实〕〔来源未核实〕')
+  assert.equal(
+    linkCitations(text, refs.citations),
+    '国办发〔2026〕7号[〔1〕](#source-K1)〔来源未核实〕〔来源未核实〕〔来源未核实〕〔来源未核实〕'
+  )
+})
+
+test('正文内带前导零的四位数字在回放时不能误链接到同号来源', () => {
+  const refs = citationStream(sources)
+  const text = refs.write('编号〔0001〕见[K1]', true)
+  assert.equal(linkCitations(text, refs.citations), '编号〔0001〕见[〔1〕](#source-K1)')
+})
+
 test('代码和引用跨分片到达时，服务端与页面只处理正文编号', () => {
   const code = [
     '示例 `map[K1]` 与 ``foo`[K9]``。',

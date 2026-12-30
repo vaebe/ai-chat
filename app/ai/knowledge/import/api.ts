@@ -14,6 +14,7 @@ type UploadInfo = UploadTarget & {
   size: number
   digest: string
   preparation: 'worker' | 'worker-cloud'
+  uploadedInTab?: true
   cloudSource?: CloudSource | null
   pdfSelection?: PdfSelection
 }

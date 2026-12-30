@@ -22,7 +22,7 @@
 
 - [导入接口](../app/ai/knowledge/import/api.ts) 每次只发一个请求。[导入流程](../app/ai/knowledge/import/import-file.ts) 负责轮询、合并和进度。JSON 分片文件不重复序列化。超过 4 MiB 的分片文件走签名直传，最多 32 MiB。
 - [识别接口](../app/api/knowledge/uploads/%5Bid%5D/recognize/route.ts) 自行分段输出一份 JSON。失败时，已知用量放在 `data.usage`，提交结果不明时返回 `data.retryable: false`，禁止再次发送原件。
-- [索引接口](../app/api/knowledge/versions/%5Bid%5D/process/route.ts) 在限流且有等待时间时设置 `Retry-After`。[索引批次](../app/ai/knowledge/import/index-batches.ts) 收到 429 后从 `ApiError.headers` 读取该响应头。没有有效等待时间时依次等待 5、15、30 秒，最多重试三次。
+- [索引接口](../app/api/knowledge/versions/%5Bid%5D/process/route.ts) 返回版本进度。批次失败且进度已保存时返回 HTTP 200，`data.status` 为 `failed`。限流等请求错误仍返回对应的 HTTP 错误状态，限流且有等待时间时设置 `Retry-After`。[索引批次](../app/ai/knowledge/import/index-batches.ts) 收到 429 后从 `ApiError.headers` 读取该响应头。没有有效等待时间时依次等待 5、15、30 秒，最多重试三次。
 - 附件 GET 跳转、对象存储直传和第三方协议保持各自格式。
 
 更新导入协议时，先等旧标签页完成导入，再刷新页面加载新版 Worker。

@@ -67,6 +67,17 @@ export function pendingUpload(v: Version) {
 
 export const unconfirmedCloudMessage = '云端提交结果尚未确认，请先核对，避免重复扣费'
 
+// 云端还没有提交记录时，只有同一标签页保留的识别进度能确认原件已经上传。
+export function canReuseCloudUpload(
+  state: { jobId: string | null; staged: boolean } | undefined,
+  errorCode: string | null,
+  uploadedInTab = false
+) {
+  if (!state) return uploadedInTab
+  if (!state.jobId && !state.staged) throw new HttpError(409, errorCode || unconfirmedCloudMessage)
+  return true
+}
+
 // 直传时只有上传授权，确认原件时才有处理租约。确认失败后允许立即替换，插入新版时会同时作废旧版。
 export function canReplace(v: Version, now: number) {
   return (
