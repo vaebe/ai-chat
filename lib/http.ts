@@ -24,6 +24,12 @@ export function missing(): never {
   throw new HttpError(404, '未找到该资源')
 }
 
+export function requireSameOrigin(request: Request) {
+  const url = new URL(request.url)
+  const host = request.headers.get('host') ?? url.host
+  if (request.headers.get('origin') !== `${url.protocol}//${host}`) throw new HttpError(403, '请求来源无效')
+}
+
 // 浏览器和服务端共用此上限，超过时分片数据走对象存储直传。
 export const MAX_BODY_SIZE = 4 * 1024 * 1024
 
