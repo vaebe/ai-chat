@@ -25,7 +25,7 @@ export type SourceHit = Passage & {
   vectorRank?: number
   keywordRank?: number
 }
-type SearchStatus = 'empty' | 'indexing' | 'failed' | 'ready'
+type SearchStatus = 'empty' | 'indexing' | 'paused' | 'failed' | 'ready'
 export type SearchDocument = { id: string; name: string; versionId: string; totalChunks: number }
 export type SearchResult = {
   status: SearchStatus
@@ -38,8 +38,18 @@ export type SearchResult = {
   clarification?: string
 }
 
+export const pausedNotice = '导入已暂停，请到知识库继续导入'
+
 export function emptySearch(status: SearchStatus, clarification?: string, elapsedMs = 0): SearchResult {
-  return { status, selected: [], report: { items: [], elapsedMs, estimatedTokens: 0 }, preview: [], clarification }
+  const notice = status === 'paused' ? pausedNotice : undefined
+  return {
+    status,
+    notice,
+    selected: [],
+    report: { items: [], elapsedMs, estimatedTokens: 0 },
+    preview: [],
+    clarification
+  }
 }
 
 export function passageText({ text, tableHeader }: Pick<Passage, 'text' | 'tableHeader'>) {

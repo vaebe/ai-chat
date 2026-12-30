@@ -694,3 +694,15 @@ test('文档和浮窗共享当前版本的上传状态与暂停原因', async ()
   assert.equal(versions.get('old')?.error, '请求中断')
   assert.equal(versions.get('old')?.progress.completedChunks, 16)
 })
+
+test('暂停刷新后保留已处理段数，只有确认可恢复才开放继续，续跑时显示正常进度', () => {
+  const version = { status: 'paused', completedChunks: 16, totalChunks: 40, resume: { name: '手册.pdf' } }
+  const options = { live: false, refreshing: false }
+  assert.deepEqual(documentProgress(version, options), { text: '导入已暂停 · 已处理 16 / 40 段', inactive: true })
+  assert.equal(documentProgress({ ...version, resume: undefined }, options).inactive, false)
+  assert.equal(documentProgress(version, { ...options, refreshing: true }).inactive, false)
+  assert.deepEqual(documentProgress(version, { ...options, live: true }), {
+    text: '已处理 16 / 40 段',
+    inactive: false
+  })
+})

@@ -205,3 +205,16 @@ test('按实际向量排名只取前 20 段，合并重复 ID 后最多选 5 段
     ['c24', 'c18']
   )
 })
+
+test('已有可检索版本优先，其次是处理中、暂停、失败与空库', async () => {
+  const { documentStatus } = await import('@/app/api/knowledge/search/query')
+  const paused = { id: 'a', versionId: null, pending: true, paused: true }
+  const active = { ...paused, versionId: 'active' }
+  const indexing = { ...paused, id: 'b', paused: false }
+  const failed = { ...indexing, pending: false }
+  assert.equal(documentStatus([active, indexing]), 'ready')
+  assert.equal(documentStatus([paused, indexing]), 'indexing')
+  assert.equal(documentStatus([paused, failed]), 'paused')
+  assert.equal(documentStatus([failed]), 'failed')
+  assert.equal(documentStatus([{ ...failed, id: null }]), 'empty')
+})

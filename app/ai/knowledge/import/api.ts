@@ -45,9 +45,14 @@ export function completeUpload(versionId: string, body: Completion) {
   return request.post<ImportResult>(uploadPath(versionId) + '/complete', body)
 }
 
-export function processBatch(versionId: string, offset: number, resume: boolean) {
-  return request.post<VersionProgress>('/api/knowledge/versions/' + encodeURIComponent(versionId) + '/process', {
-    offset,
-    resume: resume || undefined
-  })
+function versionPath(versionId: string) {
+  return '/api/knowledge/versions/' + encodeURIComponent(versionId)
+}
+
+export function processBatch(versionId: string, input: { offset: number; resume?: boolean; autoRetry?: boolean }) {
+  return request.post<VersionProgress>(versionPath(versionId) + '/process', input)
+}
+
+export function pauseBatch(versionId: string, offset: number) {
+  return request.post<VersionProgress>(versionPath(versionId) + '/pause', { offset })
 }

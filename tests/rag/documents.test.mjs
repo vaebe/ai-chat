@@ -139,3 +139,83 @@ test('超时释放原处理权并保留续跑位置，限流可重试，迟到�
   assert.equal(indexBatchSize(limited, 16, false), 16)
   assert.equal(interruptIndexBatch({ ...batch, leaseId: 'new' }, batch, 'failed', '超时'), null)
 })
+
+test('只有同一未完成偏移且无人处理时能暂停，暂停后只允许手动恢复', async () => {
+  const { pauseIndexBatch, progress } = await import('@/app/api/knowledge/versions')
+  const v = {
+    status: 'indexing',
+    uploaded: true,
+    indexProfile,
+    completedChunks: 16,
+    totalChunks: 35,
+    leaseId: 'original',
+    leaseUntil: new Date(1000),
+    name: '手册.pdf'
+  }
+  assert.equal(pauseIndexBatch(v, 16, 999), null)
+  assert.equal(pauseIndexBatch(v, 0, 1000), null)
+  for (const status of ['ready', 'failed', 'superseded', 'uploading']) {
+    assert.equal(pauseIndexBatch({ ...v, status }, 16, 1000), null)
+  }
+  const paused = pauseIndexBatch(v, 16, 1000)
+  assert.equal(paused.status, 'pending')
+  assert.equal(paused.errorCode, 'import_paused')
+  assert.equal(paused.leaseId, null)
+  const view = progress(paused, 1000)
+  assert.equal(view.status, 'paused')
+  assert.equal(view.completedChunks, 16)
+  assert.equal(view.resume.name, v.name)
+  assert.equal(view.error, null)
+  assert.equal(indexBatchSize(paused, 16), 0)
+  assert.equal(indexBatchSize(paused, 16, true), 16)
+})
+
+test('自动重发只领取未提交或明确拒绝的同一批次，不能覆盖其他持有者或失败状态', async () => {
+  const { claimBatchSize, processInput } = await import('@/app/api/knowledge/versions')
+  const retryBatchSize = (v, offset, now, usage) => claimBatchSize(v, { offset, autoRetry: true }, now, usage)
+  assert.equal(processInput.safeParse({ offset: 16, resume: true, autoRetry: true }).success, false)
+  const v = { status: 'pending', uploaded: true, indexProfile, completedChunks: 16, totalChunks: 35 }
+  assert.equal(retryBatchSize(v, 16, 1000, null), 16)
+  assert.equal(retryBatchSize(v, 16, 1000, 'released'), 16)
+  assert.equal(retryBatchSize(v, 0, 1000, 'settled'), 0)
+  assert.equal(retryBatchSize({ ...v, status: 'failed' }, 16, 1000, 'unknown'), 0)
+  assert.equal(retryBatchSize({ ...v, errorCode: 'import_paused' }, 16, 1000, 'released'), 0)
+  const held = { ...v, leaseId: 'other', leaseUntil: new Date(1100) }
+  assert.throws(() => retryBatchSize(held, 16, 1000, 'reserved'), { status: 429 })
+  for (const result of ['reserved', 'settled', 'unknown']) {
+    assert.throws(() => retryBatchSize(held, 16, 1100, result), { status: 409 })
+  }
+})
+
+test('继续导入只在起始批的首个请求带 resume，自动重发和后续批次各用自己的标记', async () => {
+  const { batchRequest } = await import('@/app/ai/knowledge/import/index-batches')
+  assert.deepEqual(batchRequest(16, 16, 0), { offset: 16, resume: true })
+  assert.deepEqual(batchRequest(16, 16, 1), { offset: 16, autoRetry: true })
+  assert.deepEqual(batchRequest(32, 16, 0), { offset: 32 })
+  assert.deepEqual(batchRequest(32, 16, 2), { offset: 32, autoRetry: true })
+  assert.deepEqual(batchRequest(0, undefined, 0), { offset: 0 })
+})
+
+test('只有确认偏移推进才换批，暂停按限流来源提示且普通失败保留原因', async () => {
+  const { batchOutcome } = await import('@/app/ai/knowledge/import/index-batches')
+  const current = { id: 'v', documentId: 'd', completedChunks: 16, totalChunks: 35 }
+  const next = { ...current, status: 'indexing', completedChunks: 32 }
+  assert.equal(batchOutcome(current, next), undefined)
+  assert.throws(() => batchOutcome(current, { ...current, status: 'indexing' }), /处理中/)
+  assert.throws(() => batchOutcome(current, next, 'gateway'), /刷新/)
+  for (const [source, message] of [
+    ['gateway', '向量服务限流，导入已暂停'],
+    ['local', '导入任务繁忙，导入已暂停'],
+    ['unknown', '导入已暂停']
+  ]) {
+    const stopped = batchOutcome(current, { ...current, status: 'paused', resume: { name: '手册.pdf' } }, source)
+    assert.equal(stopped.error, message)
+    assert.equal(stopped.paused, true)
+    assert.equal(stopped.canResume, true)
+  }
+  const failed = batchOutcome(current, { ...next, status: 'failed', error: '向量服务超时' }, 'gateway')
+  assert.equal(failed.error, '向量服务超时')
+  assert.equal(failed.progress.completedChunks, 32)
+  assert.equal(failed.canResume, false)
+  assert.equal(failed.paused, false)
+})

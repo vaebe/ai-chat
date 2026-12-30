@@ -30,6 +30,7 @@ import {
 } from '@/app/ai/knowledge/import/import-session'
 import { nanoid } from 'nanoid'
 import { cloudSourceLabels } from '../import/pdf'
+import { ImportElapsed } from '../import/import-progress'
 import { documentProgress } from './document-progress'
 import { ImportDialog } from './import-dialog'
 
@@ -163,7 +164,9 @@ function Library({ baseId }: { baseId: string }) {
               const retry =
                 !running && !version?.resume && (task?.retryCloud || (task?.stage !== 'cloud' && version?.retryCloud))
               const status = version && documentProgress(version, { live: !!live, refreshing, task })
-              const failed = !running && (version?.status === 'failed' || !!task?.error)
+              const failed =
+                !running &&
+                (version?.status === 'failed' || (!!task?.error && !task.paused && version?.status !== 'paused'))
               const resume = version?.resume
               return (
                 <li key={doc.id} className="flex items-center gap-4 py-5">
@@ -183,8 +186,13 @@ function Library({ baseId }: { baseId: string }) {
                         className={`mt-2 text-sm wrap-anywhere ${failed ? 'text-destructive' : 'text-gold'}`}
                       >
                         {doc.active && failed && '更新失败，仍在使用上一版。'}
-                        {live?.retry && '等待重试 · '}
                         {status?.text}
+                        {live && task && (
+                          <>
+                            {' '}
+                            · <ImportElapsed task={task} />
+                          </>
+                        )}
                         {live && !failed && version.totalChunks > 0 && (
                           <progress
                             aria-label="处理进度"

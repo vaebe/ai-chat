@@ -25,7 +25,8 @@
 
 - [导入接口](../app/ai/knowledge/import/api.ts) 每次只发一个请求。[导入流程](../app/ai/knowledge/import/import-file.ts) 负责轮询、合并和进度。JSON 分片文件不重复序列化。超过 4 MiB 的分片文件走签名直传，最多 32 MiB。
 - [识别接口](../app/api/knowledge/uploads/%5Bid%5D/recognize/route.ts) 自行分段输出一份 JSON。失败时，已知用量放在 `data.usage`，提交结果不明时返回 `data.retryable: false`，禁止再次发送原件。
-- [索引接口](../app/api/knowledge/versions/%5Bid%5D/process/route.ts) 返回版本进度。批次失败且进度已保存时返回 HTTP 200，`data.status` 为 `failed`。限流等请求错误仍返回对应的 HTTP 错误状态，限流且有等待时间时设置 `Retry-After`。[索引批次](../app/ai/knowledge/import/index-batches.ts) 收到 429 后从 `ApiError.headers` 读取该响应头。没有有效等待时间时依次等待 5、15、30 秒，最多重试三次。
+- [索引接口](../app/api/knowledge/versions/%5Bid%5D/process/route.ts) 接收 `{ offset }`。手动续跑首个请求带 `resume: true`，同批自动重发只带 `autoRetry: true`，两者同时为真返回 400。批次失败且进度已保存时返回 HTTP 200 和 `data.status = failed`，保留 `data.error`。限流时先释放本次租约，再返回 HTTP 429。已知来源为 `data.source = gateway`（向量服务）或 `local`（任务繁忙），有等待提示时设置 `Retry-After`。
+- [Worker](../app/ai/knowledge/import/index-batches.ts) 每批只对 429 最多重试 5 次，累计等待最多 90 秒。最终仍受限才调用一次 [POST /api/knowledge/versions/{id}/pause](../app/api/knowledge/versions/%5Bid%5D/pause/route.ts)，提交 `{ offset }`。该接口仅核对并保存进度，不请求向量服务。以返回的最新状态为准，`paused` 表示确认暂停，存在 `resume` 才可继续。库中没有可检索版本和正在处理的文档、且有暂停版本时，手动检索返回 HTTP 409 和「导入已暂停，请到知识库继续导入」。
 - 附件 GET 跳转、对象存储直传和第三方协议保持各自格式。
 
 更新导入协议时，先等旧标签页完成导入，再刷新页面加载新版 Worker。

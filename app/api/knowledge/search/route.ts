@@ -8,10 +8,15 @@ import { sendError, sendJson } from '@/lib/response'
 import { QueryEmbeddingRateLimitError } from './embedding'
 import { embeddingModel } from './profile'
 import { checkPreview, searchKnowledge } from './query'
-import { searchQuery } from './retrieval'
+import { pausedNotice, searchQuery } from './retrieval'
 
 const input = z.strictObject({ baseId: id, query: searchQuery })
-const unavailable = { empty: '知识库暂无资料', indexing: '资料仍在处理中', failed: '资料处理失败，请先重试导入' }
+const unavailable = {
+  empty: '知识库暂无资料',
+  indexing: '资料仍在处理中',
+  paused: pausedNotice,
+  failed: '资料处理失败，请先重试导入'
+}
 
 export async function POST(request: Request) {
   try {

@@ -39,5 +39,6 @@ export async function settleUsage(key: UsageKey, tokens: number | undefined, rej
   )
   // 不能确认本次预占已结算或释放时，停止查询，避免重复提交。
   if (key.operation === 'query' && !rows.length) throw new HttpError(503, '无法确认本次检索用量，请稍后核对')
+  if (key.operation === 'import' && !rows.length) throw new HttpError(503, '无法确认本批导入用量，请稍后核对')
   return status
 }

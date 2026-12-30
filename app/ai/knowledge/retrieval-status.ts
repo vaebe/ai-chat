@@ -15,6 +15,8 @@ export function retrievalStatus(state: ToolUIPart['state'], output?: unknown) {
   switch (output.status) {
     case 'clarification':
       return { title: '需要确认要比较的文档', badge: '待确认' }
+    case 'paused':
+      return { title: '导入已暂停，请到知识库继续导入', badge: '已暂停' }
     case 'indexing':
       return { title: '知识库正在建立索引', badge: '索引中' }
     case 'empty':
