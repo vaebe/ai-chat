@@ -1,6 +1,6 @@
 # 统一聊天流程，让 AI 按需查知识库和网页
 
-Status: ready-for-agent
+Status: resolved
 
 ## Problem Statement
 
@@ -135,4 +135,4 @@ Status: ready-for-agent
 
 本规格记录用户要看到的行为和验收标准。[聊天与知识库重构清单](../../docs/ai-architecture-simplification.md)保留目录、代码示例、接口逐项对照、切换顺序和逐文件去留。两者描述同一次改动。
 
-发布此规格只登记开发任务。代码、数据切换和功能验收均待实施。上线时同步更新项目说明、接口约定和知识库架构中的当前行为。
+16 张本地任务已处理，详见[任务单](./issues/)、[共享库切换记录](./cutover.md)和[代码检查、浏览器验收与复审](./acceptance.md)。当前账号未保存个人解析密钥，相关实测仍缺条件。分支未推送、未部署。
