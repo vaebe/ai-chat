@@ -43,6 +43,24 @@ test('普通聊天图片按媒体预留预算，首轮和追问都不按 Base64 
   assert.throws(() => fitToolStep(input.slice(0, 1), 500), /减少附件/)
 })
 
+test('历史挤占空间时先移除旧问答，保留本轮超过 4000 字的完整检索结果', () => {
+  const call = { toolCallId: 'q', toolName: 'search_knowledge' }
+  const value = JSON.stringify({ status: 'ready', passages: [{ ref: 'K1', text: '规'.repeat(4600) }] })
+  const current = [
+    { role: 'user', content: '查看规定' },
+    { role: 'assistant', content: [{ ...call, type: 'tool-call', input: { query: '规定' } }] },
+    { role: 'tool', content: [{ ...call, type: 'tool-result', output: { type: 'text', value } }] }
+  ]
+  const previous = [
+    { role: 'user', content: '历史问题' },
+    { role: 'assistant', content: '历史回答'.repeat(250) }
+  ]
+  const kept = fitToolStep([...previous, ...current], 5000)
+  assert.equal(kept.length, 3)
+  assert.equal(kept.at(-1).content[0].output.value.length, value.length)
+  assert.deepEqual(kept, current)
+})
+
 test('多个同轮工具结果共用预算，保留每个调用和对应的结果，空间不足时拒绝超预算请求', () => {
   const messages = [{ role: 'user', content: '对比四份网页资料' }]
   for (let i = 0; i < 4; i++) {

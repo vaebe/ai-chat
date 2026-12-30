@@ -14,6 +14,7 @@ import { createChatTransport } from './transport'
 import {
   canStopLocally,
   waitingTurn,
+  shouldTitleAfterReload,
   watchRecordedTurn,
   type KnowledgeStage,
   isScopeConflict,
@@ -67,6 +68,7 @@ export function useMessageOperations(id: string) {
       const { data } = await getAiMessages(id)
       if (!current() || data.userId !== useConversationStore.getState().accountId) return
       const { messages, ...conversation } = data
+      if (shouldTitleAfterReload(conversation.name, chat.messages, messages[0])) void generateTitle(id, data.userId)
       setMessages(replayMessages(messages))
       useConversationStore.getState().setCurrentConversation(conversation)
       setScope(conversation)
@@ -77,7 +79,7 @@ export function useMessageOperations(id: string) {
     } finally {
       if (current()) setLoading(false)
     }
-  }, [setMessages, id, requests])
+  }, [chat, setMessages, id, requests])
 
   const { turnId: recovering, deadline } = waitingTurn(messages) ?? {}
   useEffect(() => {
@@ -98,8 +100,10 @@ export function useMessageOperations(id: string) {
   }, [id, recovering, deadline, loading, error, unavailable, cancelling, reload, setMessages])
 
   const send = useCallback(
-    async (draft: ChatDraft, range: KnowledgeScope, first = false) => {
+    async (draft: ChatDraft, range: KnowledgeScope) => {
       if (activeTurn.current) throw new Error('请等待本轮回答结束')
+      // 首次上传失败会移除未提交的消息，修正后重发仍是首问。
+      const first = chat.messages.length === 0
       const input = useInputStore.getState()
       const { accountId, keepFailedDraft } = useConversationStore.getState()
       const { parts, body } = prepareTurn(draft, range)
@@ -158,7 +162,7 @@ export function useMessageOperations(id: string) {
       }
       setScope(first.scope)
       setLoading(false)
-      void send(first.message, first.scope, true).catch(() => {})
+      void send(first.message, first.scope).catch(() => {})
     })
     return requests.invalidate
   }, [id, reload, send, requests])

@@ -17,7 +17,8 @@ import {
   uploadLifetime,
   type Version
 } from '@/app/api/knowledge/versions'
-import { documentStorage, originalKey, temporaryKey, planKey, readOriginal } from '@/app/api/knowledge/storage'
+import { downloadDocument, originalKey, temporaryKey, planKey, readOriginal } from '@/app/api/knowledge/storage'
+import { getKnowledgeDocuments } from '@/lib/object-storage'
 import { planFile, validatePlan, validateRecognition } from '../../validate-plan'
 
 export const maxDuration = 300
@@ -30,7 +31,7 @@ const failedPlan = z.strictObject({
 async function readPlan(v: Version, payload: unknown) {
   if (!payload || typeof payload !== 'object' || !('planFile' in payload)) return payload
   const file = planFile.parse(payload.planFile)
-  const raw = await documentStorage.get(planKey(v, file.digest), file.size)
+  const raw = await downloadDocument(planKey(v, file.digest), file.size)
   if (raw.length !== file.size || hash('sha256', raw) !== file.digest) throw new HttpError(400, '分片文件校验失败')
   try {
     return JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(raw))
@@ -76,7 +77,7 @@ async function complete(userId: string, versionId: string, payload: unknown) {
     }
     // 每次确认都复制到独立路径。先固定这一份字节再校验，迟到的复制不能覆盖已确认的版本。
     const objectKey = originalKey(v.documentId, v.id, v.leaseId)
-    await documentStorage.copy(temporaryKey(v.id), objectKey)
+    await getKnowledgeDocuments().copy(temporaryKey(v.id), objectKey, { timeout: 45_000 })
     const bytes = await readOriginal(v, objectKey)
     const plan = await readPlan(v, payload)
     const { chunks, pages } = validatePlan(v.name, v.digest, bytes, plan, v.preparation === 'worker-cloud')

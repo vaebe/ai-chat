@@ -82,9 +82,9 @@ export default function KnowledgePage() {
                 </Link>
               </h2>
               <p className="mt-2 mb-5 line-clamp-2 text-sm wrap-anywhere text-muted-foreground">{base.description}</p>
-              <div className="mt-auto flex items-center justify-between gap-2 border-t pt-3 text-xs text-secondary-foreground">
+              <div className="mt-auto flex flex-wrap items-center justify-between gap-2 border-t pt-3 text-xs text-secondary-foreground">
                 <span>
-                  {base.documentCount} 份文档 · {base.readyCount} 份可用
+                  {base.documentCount} 份文档 · {base.readyCount} 份可用 · {base.conversationCount} 个关联对话
                 </span>
                 <time dateTime={base.updatedAt}>更新于 {dayjs(base.updatedAt).format('YYYY-MM-DD HH:mm')}</time>
               </div>

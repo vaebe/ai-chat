@@ -3,7 +3,7 @@ import { hash } from 'node:crypto'
 import { pluginFor } from '@/app/ai/knowledge/import/formats'
 import type { Version } from '@/app/api/knowledge/versions'
 import { HttpError } from '@/lib/http'
-import { getKnowledgeDocuments, signUpload, type UploadOptions } from '@/lib/object-storage'
+import { getKnowledgeDocuments } from '@/lib/object-storage'
 
 export const temporaryKey = (versionId: string) => `staging/${versionId}`
 export const documentPrefix = (documentId: string, versionId: string) => `documents/${documentId}/${versionId}/`
@@ -16,20 +16,14 @@ export function planKey(v: { documentId: string; id: string }, digest: string) {
   return documentPrefix(v.documentId, v.id) + 'plan-' + digest
 }
 
-export const documentStorage = {
-  async get(key: string, size: number) {
-    const file = await getKnowledgeDocuments().download(key, { timeout: 90_000 })
-    if (file.size !== undefined && file.size !== size) throw new HttpError(400, '文件大小校验失败')
-    return new Uint8Array(await file.arrayBuffer())
-  },
-  async copy(from: string, to: string) {
-    await getKnowledgeDocuments().copy(from, to, { timeout: 45_000 })
-  },
-  sign: (options: UploadOptions) => signUpload(getKnowledgeDocuments(), options)
+export async function downloadDocument(key: string, size: number) {
+  const file = await getKnowledgeDocuments().download(key, { timeout: 90_000 })
+  if (file.size !== undefined && file.size !== size) throw new HttpError(400, '文件大小校验失败')
+  return new Uint8Array(await file.arrayBuffer())
 }
 
 export async function readOriginal(v: Version, key: string) {
-  const bytes = await documentStorage.get(key, v.size)
+  const bytes = await downloadDocument(key, v.size)
   if (v.size !== bytes.length || v.digest !== hash('sha256', bytes))
     throw new HttpError(400, '文件大小或内容校验失败，请重新上传')
   const plugin = pluginFor(v.name)

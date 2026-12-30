@@ -20,7 +20,8 @@ import {
   type Version
 } from '@/app/api/knowledge/versions'
 import { withImportTransaction, type ImportTx } from '@/app/api/knowledge/documents'
-import { documentStorage, originalKey, temporaryKey } from '@/app/api/knowledge/storage'
+import { originalKey, temporaryKey } from '@/app/api/knowledge/storage'
+import { getKnowledgeDocuments, signUpload } from '@/lib/object-storage'
 import { cloudCredentials, type CloudCredentials } from './cloud'
 
 const ticket = metadata
@@ -200,7 +201,7 @@ export async function authorizeUpload(userId: string, input: unknown): Promise<U
   const { v, unchanged } = upload
   const ttl = v.size > fileBytes || v.preparation === 'worker-cloud' ? 1800 : 300
   if (+v.createdAt + uploadLifetime <= Date.now() + ttl * 1000) throw new HttpError(409, '上传已过期，请重新导入')
-  const signed = await documentStorage.sign({
+  const signed = await signUpload(getKnowledgeDocuments(), {
     key: temporaryKey(v.id),
     size: v.size,
     contentType: pluginFor(v.name).mime,

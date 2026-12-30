@@ -34,6 +34,20 @@ test('首轮选库时只截取首问前 18 个字符，没有首问则跳过', (
   assert.equal(firstTurnTitle([]), null)
 })
 
+test('首问仍在处理时暂缓起标题，恢复后只把最终回答交给标题模型', () => {
+  const metadata = JSON.stringify({ turnId: 'first', turnStatus: 'processing', baseId: null })
+  assert.equal(firstTurnTitle([{ ...question, metadata }]), null)
+  const parts = JSON.stringify([
+    { type: 'text', text: '正在搜索' },
+    { type: 'tool-web_search', state: 'output-available', output: { count: 1 } },
+    { type: 'step-start' },
+    { type: 'text', text: '首轮回答' }
+  ])
+  const { prompt } = firstTurnTitle([question, { ...reply, parts }])
+  assert.match(prompt, /首轮回答/)
+  assert.doesNotMatch(prompt, /正在搜索/)
+})
+
 test('只有同一轮未选库的完整问答能交给标题模型，截断、缺字段或错轮均截取首问', () => {
   const { prompt } = firstTurnTitle([question, reply])
   assert.match(prompt, /一二三四五/)

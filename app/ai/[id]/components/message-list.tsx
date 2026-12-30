@@ -3,6 +3,7 @@
 import { CopyIcon } from 'lucide-react'
 import { useState } from 'react'
 import { defaultComponents } from 'streamdown'
+import { answerText } from '@/app/ai/message-parts'
 import type { KnowledgeCitation } from '@/app/ai/knowledge/types'
 import { linkCitations, webSourcesForTurn } from '@/app/ai/knowledge/citation-text'
 import type { ChatMetadata, KnowledgeStage } from '@/app/ai/context/chat-state'
@@ -123,12 +124,7 @@ const IMessage = ({ message, isDone, isLastMessage, messageIndex }: IMessageProp
   const web = answered ? webSourcesForTurn(info.webSources) : []
   const scopedAnswer = !!info?.baseId
   const files = message.parts.filter(isFileUIPart)
-  // 同一步可能拆成多个文本块。展示和复制都只取最后一次工具调用后的完整正文。
-  let text = ''
-  for (const part of message.parts) {
-    if (part.type === 'step-start' || isToolUIPart(part)) text = ''
-    else if (part.type === 'text') text += part.text
-  }
+  const text = answerText(message.parts)
   const showText = text.trim() !== ''
   if (!showText && !files.length && !info?.answerStatus) return null
 
@@ -234,7 +230,7 @@ function toolTitle(name: string, output: unknown) {
   if (status === 'indexing') return '知识库正在建立索引'
   if (status === 'empty') return '知识库暂无文档'
   if (status === 'failed') return title + '失败'
-  if (name === 'search_knowledge') return output.count ? `知识库选用 ${output.count} 段` : '知识库未找到相关段落'
+  if (name === 'search_knowledge') return output.count ? `知识库检索到 ${output.count} 段` : '知识库未找到相关段落'
   return `${title} · ${output.count} 条`
 }
 

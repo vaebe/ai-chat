@@ -1,3 +1,4 @@
+import type { ModelMessage } from 'ai'
 import { estimateTokens } from '../../_shared/token-budget.ts'
 import type { WebSource } from '@/app/ai/knowledge/citation-text'
 import type { KnowledgeCitation, RetrievalItem, RetrievalReport } from '@/app/ai/knowledge/types'
@@ -7,7 +8,8 @@ export type TurnSources = ReturnType<typeof createTurnSources>
 
 // SDK 将 execute 的返回值转成 UI 消息，只有 toModelOutput 会写进下一步模型输入。
 export function createTurnSources() {
-  const outputs = new Map<string, string>()
+  const outputs = new Map<string, { value: string; tokens: number }>()
+  const delivered = new Set<string>()
   const knowledge = new Map<string, Omit<KnowledgeCitation, 'order'>>()
   const candidates = new Map<string, RetrievalItem>()
   const web = new Map<string, WebSource>()
@@ -16,13 +18,19 @@ export function createTurnSources() {
   return {
     remainingTokens: 0,
     get knowledge() {
-      return [...knowledge.values()]
+      return [...knowledge.values()].filter((source) => delivered.has(source.ref))
     },
     get versionIds() {
       return [...new Set(this.knowledge.map((item) => item.versionId))]
     },
     get retrieval() {
-      return retrieval
+      if (!retrieval) return
+      const items = retrieval.items.map((item) =>
+        item.ref && !delivered.has(item.ref)
+          ? { ...item, selected: false, ref: undefined, reason: '超出上下文预算' }
+          : item
+      )
+      return { ...retrieval, items }
     },
     addKnowledge(toolCallId: string, { status, selected, report, clarification, notice }: SearchResult) {
       const passages = selected.map(({ text, ...source }) => {
@@ -39,14 +47,15 @@ export function createTurnSources() {
       retrieval = {
         items: [...candidates.values()],
         elapsedMs: (retrieval?.elapsedMs ?? 0) + report.elapsedMs,
-        estimatedTokens: (retrieval?.estimatedTokens ?? 0) + report.estimatedTokens
+        estimatedTokens: retrieval?.estimatedTokens ?? 0
       }
       this.remainingTokens = Math.max(0, this.remainingTokens - report.estimatedTokens)
-      outputs.set(toolCallId, JSON.stringify({ status, clarification, notice, passages }))
+      const value = JSON.stringify({ status, clarification, notice, passages })
+      outputs.set(toolCallId, { value, tokens: report.estimatedTokens })
       return { status, count: selected.length }
     },
     get web() {
-      return [...web.values()]
+      return [...web.values()].filter((page) => delivered.has('W' + page.order))
     },
     get webTokens() {
       return webTokens
@@ -64,14 +73,33 @@ export function createTurnSources() {
       })
       const value = JSON.stringify({ results })
       const tokens = estimateTokens(value)
-      webTokens += tokens
       this.remainingTokens = Math.max(0, this.remainingTokens - tokens)
-      outputs.set(toolCallId, value)
+      outputs.set(toolCallId, { value, tokens })
       const status = count === pages.length ? 'ok' : count ? 'partial' : 'failed'
       return { status, count }
     },
+    // 工具执行时还不知道本步模型实际生成了多长的调用。裁剪完成后才确认本轮真正交付过的编号。
+    recordStep(messages: ModelMessage[]) {
+      for (const message of messages) {
+        if (message.role !== 'tool') continue
+        for (const part of message.content) {
+          if (part.type !== 'tool-result' || part.output.type !== 'text') continue
+          const pending = outputs.get(part.toolCallId)
+          if (!pending) continue
+          outputs.delete(part.toolCallId)
+          const { value } = part.output
+          const result = JSON.parse(value)
+          const entries = result.passages ?? result.results
+          for (const entry of entries) if (entry.ref) delivered.add(entry.ref)
+          if (!entries.length) continue
+          const tokens = value === pending.value ? pending.tokens : estimateTokens(value)
+          if (result.passages && retrieval) retrieval.estimatedTokens += tokens
+          else webTokens += tokens
+        }
+      }
+    },
     toModelOutput({ toolCallId, output }: { toolCallId: string; output: unknown }) {
-      return { type: 'text' as const, value: outputs.get(toolCallId) ?? JSON.stringify(output) }
+      return { type: 'text' as const, value: outputs.get(toolCallId)?.value ?? JSON.stringify(output) }
     }
   }
 }

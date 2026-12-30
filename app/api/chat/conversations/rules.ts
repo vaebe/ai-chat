@@ -1,5 +1,6 @@
 import { getToolName, isToolUIPart, type UIMessage } from 'ai'
 import { stripCitationNumbers } from '@/app/ai/knowledge/citation-text'
+import { answerStart, answerText } from '@/app/ai/message-parts'
 import type { AiMessage, ConversationListItem } from '@/app/ai/conversation'
 import type { CitationRef } from '@/app/api/knowledge/versions'
 import type { TurnMeta } from '@/app/api/chat/turns'
@@ -17,6 +18,7 @@ export function firstTurnTitle([question, reply]: StoredMessage[]) {
   const parts = JSON.parse(question.parts) as UIMessage['parts']
   // 只看首轮记录。之后即使取消选库，也不能把当时的资料交给标题模型。
   const ask: TurnMeta | null = question.metadata && JSON.parse(question.metadata)
+  if (ask?.turnStatus === 'processing') return null
   const answer: TurnMeta | null = reply?.metadata && JSON.parse(reply.metadata)
   if (
     reply?.role === 'assistant' &&
@@ -28,12 +30,7 @@ export function firstTurnTitle([question, reply]: StoredMessage[]) {
     answer.turnStatus === 'completed' &&
     answer.answerStatus === 'answered'
   ) {
-    const text = (items: UIMessage['parts']) =>
-      items
-        .filter((part) => part.type === 'text')
-        .map((part) => part.text)
-        .join(',')
-    const dialogue = { question: text(parts), answer: text(JSON.parse(reply.parts)) }
+    const dialogue = { question: answerText(parts), answer: answerText(JSON.parse(reply.parts)) }
     return { prompt: `根据以下对话提炼简明标题（不超过18个字）和描述（不超过50字）：${JSON.stringify(dialogue)}` }
   }
   const first = parts.find((part) => part.type === 'text')
@@ -79,7 +76,7 @@ export function completedTurns(messages: StoredMessage[]) {
 
 // UI 工具片段同时包含调用和结果。查库工具整项移除，其他工具按步骤保留，正文只取最后一步。
 function replyParts(parts: UIMessage['parts'], meta: ReplyMetadata) {
-  const end = parts.findLastIndex((part) => part.type === 'step-start' || isToolUIPart(part))
+  const start = answerStart(parts)
   const last = parts.findLastIndex((part) => part.type === 'text')
   const strip = stripCitationNumbers(meta.citations, meta.webSources)
   const kept: UIMessage['parts'] = []
@@ -87,7 +84,7 @@ function replyParts(parts: UIMessage['parts'], meta: ReplyMetadata) {
     if (part.type === 'step-start') kept.push({ type: 'step-start' })
     else if (isToolUIPart(part)) {
       if (getToolName(part) !== 'search_knowledge') kept.push(part)
-    } else if (part.type === 'text' && index > end) {
+    } else if (part.type === 'text' && index >= start) {
       kept.push({ ...part, text: strip(part.text, index === last) })
     } else if (part.type === 'reasoning' && part.providerMetadata) kept.push(part)
   }

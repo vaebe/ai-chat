@@ -11,7 +11,7 @@ import type { DocumentPreview } from '@/app/ai/knowledge/types'
 import { withImportTransaction } from '@/app/api/knowledge/documents'
 import { id } from '@/app/api/knowledge/versions'
 import { knowledgeError } from '@/app/api/knowledge/response'
-import { documentStorage } from '@/app/api/knowledge/storage'
+import { downloadDocument } from '@/app/api/knowledge/storage'
 
 export async function GET(request: Request, { params }: { params: Promise<{ id: string }> }) {
   try {
@@ -35,7 +35,7 @@ async function previewDocument(userId: string, versionId: string, page: number):
   })
   if (initial.cached) return { name: initial.name, text: initial.text, pages: initial.pages }
   const { v } = initial
-  const bytes = await documentStorage.get(v.objectKey, v.size)
+  const bytes = await downloadDocument(v.objectKey, v.size)
   if (bytes.length !== v.size || hash('sha256', bytes) !== v.digest) throw new HttpError(409, '文档原件校验失败')
   const plugin = pluginFor(v.name)
   const content =

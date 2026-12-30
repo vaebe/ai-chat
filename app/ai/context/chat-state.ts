@@ -1,8 +1,8 @@
 import { ApiError } from '@/lib/request'
 import { getTurnStatus } from '@/app/ai/api'
-import { maxMessageLength } from '@/app/ai/message-parts'
+import { answerStart, maxMessageLength } from '@/app/ai/message-parts'
 import type { UIMessage } from 'ai'
-import type { ChatDraft } from '@/app/ai/conversation'
+import { DEFAULT_CONVERSATION_NAME, type ChatDraft } from '@/app/ai/conversation'
 import type { WebSource } from '@/app/ai/knowledge/citation-text'
 import type { KnowledgeScope, KnowledgeCitation, RetrievalReport, UsageDetails } from '@/app/ai/knowledge/types'
 
@@ -79,8 +79,9 @@ export function interruptedTurn(
   if (status === 'failed') metadata.notice = '未能确认保存，请先复制需要的文字。'
   // 工具结果和流式引用也可能含有出处。未确认保存时只保留已显示的文字和公开思考摘要。
   const parts: UIMessage['parts'] = []
-  for (const part of last.parts) {
-    if (part.type === 'text') parts.push({ type: 'text', text: part.text })
+  const start = answerStart(last.parts)
+  for (const [index, part] of last.parts.entries()) {
+    if (part.type === 'text' && index >= start) parts.push({ type: 'text', text: part.text })
     if (part.type === 'data-thinking-summary') parts.push(part)
   }
   return [...messages.slice(0, -1), { ...last, parts, metadata }]
@@ -123,6 +124,13 @@ export function waitingTurn(messages: UIMessage[]) {
   })
   const deadline = (pending?.metadata as ChatMetadata | undefined)?.deadline
   if (pending && deadline !== undefined) return { turnId: pending.id, deadline }
+}
+
+// 刷新打断了首次发送的收尾。只在同一个首问从等待变为结束时补发，普通打开会话不重复起标题。
+export function shouldTitleAfterReload(name: string, previous: UIMessage[], first?: ClientMessage) {
+  if (name !== DEFAULT_CONVERSATION_NAME || !first || first.id !== waitingTurn(previous)?.turnId) return false
+  const status = first.metadata.turnStatus
+  return status === 'completed' || status === 'failed' || status === 'cancelled'
 }
 
 // 只查轮次状态，结束后再取一次完整对话。单次请求慢时不叠加查询，离页后忽略未完成的响应。

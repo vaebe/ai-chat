@@ -5,6 +5,7 @@ import { test } from 'node:test'
 const { getChatTools } = await import('@/app/api/chat/tools')
 const { chatPrompt } = await import('@/app/api/chat/prompts')
 const { createTurnSources } = await import('@/app/api/chat/tools/sources')
+const { estimateMessageTokens, fitToolStep } = await import('@/app/api/chat/context')
 const { emptyScope } = await import('@/app/ai/knowledge/types')
 
 test('选库与联网独立，四种组合的提示只列出实际可用工具，GitHub 始终可用', () => {
@@ -25,6 +26,69 @@ test('选库与联网独立，四种组合的提示只列出实际可用工具�
 })
 
 const { emptySearch } = await import('@/app/api/knowledge/search/retrieval')
+
+test('同一步查库和网页超出模型窗口时只交付完整条目，来源和版本以实际交付为准', async () => {
+  const { buildSearchReport, rankPassages } = await import('@/app/api/knowledge/search/retrieval')
+  const sources = createTurnSources()
+  sources.remainingTokens = 4000
+  const hits = ['A', 'B'].map((id, index) => ({
+    documentId: id,
+    name: id,
+    versionId: 'v' + id,
+    chunkId: id,
+    headingPath: '',
+    text: '规定'.repeat(300) + id,
+    vectorRank: index + 1,
+    vector: [1],
+    score: 0.9,
+    keywordScore: 0
+  }))
+  const kb = sources.addKnowledge('k', buildSearchReport(rankPassages(hits), [], undefined, 5))
+  const pages = hits.map(({ name, text }) => ({ url: 'https://example.org/' + name, content: text }))
+  const web = sources.addWeb('w', pages)
+  const calls = [
+    { toolName: 'search_knowledge', toolCallId: 'k' },
+    { toolName: 'web_fetch', toolCallId: 'w' }
+  ]
+  const messages = [
+    { role: 'user', content: '查手册并对照网站' },
+    { role: 'assistant', content: calls.map((call) => ({ ...call, type: 'tool-call', input: {} })) },
+    {
+      role: 'tool',
+      content: calls.map((call, index) => ({
+        ...call,
+        type: 'tool-result',
+        output: sources.toModelOutput({ ...call, output: [kb, web][index] })
+      }))
+    }
+  ]
+  const fitted = fitToolStep(messages, 1800)
+  assert.ok(estimateMessageTokens(fitted) <= 1800)
+  const [knowledge, online] = fitted.at(-1).content.map((part) => JSON.parse(part.output.value))
+  assert.equal(knowledge.status, 'ready')
+  assert.deepEqual(
+    knowledge.passages.map((item) => item.text),
+    [hits[0].text]
+  )
+  assert.deepEqual(
+    online.results.map((item) => item.content),
+    [pages[0].content]
+  )
+  sources.recordStep(fitted)
+  assert.deepEqual(sources.versionIds, ['vA'])
+  assert.deepEqual(
+    sources.web.map((page) => page.url),
+    [pages[0].url]
+  )
+  assert.deepEqual(
+    sources.retrieval.items.map((item) => item.selected),
+    [true, false]
+  )
+  assert.equal(sources.retrieval.items[1].ref, undefined)
+  assert.ok(sources.webTokens >= 600 && sources.webTokens < 1200)
+  assert.ok(sources.retrieval.estimatedTokens >= 600 && sources.retrieval.estimatedTokens < 1200)
+})
+
 test('未查库没有报告，查过但未命中时模型拿到空结果，页面拿到状态和数量', () => {
   const sources = createTurnSources()
   assert.equal(sources.retrieval, undefined)
@@ -55,12 +119,32 @@ test('跨查询复用段落编号并累计用量，所有入选版本都受保�
   const sources = createTurnSources()
   const first = buildSearchReport(rankPassages(hits.slice(0, 2)), [], undefined, 10)
   const second = buildSearchReport(rankPassages(hits.slice(1)), [], undefined, 20)
-  sources.addKnowledge('q1', first)
+  const firstOutput = sources.addKnowledge('q1', first)
   const { citationStream, linkCitations } = await import('@/app/ai/knowledge/citation-text')
-  sources.addWeb('web', [{ url: 'https://example.org/a' }])
+  const webOutput = sources.addWeb('web', [{ url: 'https://example.org/a' }])
+  assert.deepEqual(sources.versionIds, [])
+  sources.recordStep([
+    {
+      role: 'tool',
+      content: [
+        {
+          type: 'tool-result',
+          toolCallId: 'q1',
+          output: sources.toModelOutput({ toolCallId: 'q1', output: firstOutput })
+        },
+        {
+          type: 'tool-result',
+          toolCallId: 'web',
+          output: sources.toModelOutput({ toolCallId: 'web', output: webOutput })
+        }
+      ]
+    }
+  ])
   const refs = citationStream(sources)
   refs.write('先找到 A [K1] [W1]，还要查一项。')
   const output = sources.addKnowledge('q2', second)
+  const result = sources.toModelOutput({ toolCallId: 'q2', output })
+  sources.recordStep([{ role: 'tool', content: [{ type: 'tool-result', toolCallId: 'q2', output: result }] }])
   refs.startStep()
   const text = refs.write('最终依据是 C [K3]。', true)
   assert.equal(text, '最终依据是 C 〔1〕。')
@@ -79,7 +163,7 @@ test('跨查询复用段落编号并累计用量，所有入选版本都受保�
   assert.equal(sources.retrieval.elapsedMs, 30)
   assert.equal(sources.retrieval.estimatedTokens, first.report.estimatedTokens + second.report.estimatedTokens)
   assert.doesNotMatch(JSON.stringify(sources.retrieval), /内部原文/)
-  const answer = JSON.parse(sources.toModelOutput({ toolCallId: 'q2', output }).value)
+  const answer = JSON.parse(result.value)
   assert.deepEqual(
     answer.passages.map((p) => [p.ref, p.text]),
     [

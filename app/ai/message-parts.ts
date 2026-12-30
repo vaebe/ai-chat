@@ -1,5 +1,18 @@
-import type { FileUIPart } from 'ai'
+import { isToolUIPart, type FileUIPart, type UIMessage } from 'ai'
 import { z } from 'zod'
+
+// 同一步可能有多个文本块。只有最后一次工具调用或新步骤之后的文字属于回答正文。
+export function answerStart(parts: UIMessage['parts']) {
+  return parts.findLastIndex((part) => part.type === 'step-start' || isToolUIPart(part)) + 1
+}
+
+export function answerText(parts: UIMessage['parts']) {
+  return parts
+    .slice(answerStart(parts))
+    .filter((part) => part.type === 'text')
+    .map((part) => part.text)
+    .join('')
+}
 
 export const maxAttachments = 20
 export const maxMessageLength = 100000

@@ -1,6 +1,7 @@
 import { Brain, ChevronRight } from 'lucide-react'
 import { useEffect, useId, useLayoutEffect, useRef, useState } from 'react'
 import { getToolName, isToolUIPart, type UIMessage } from 'ai'
+import { answerText } from '@/app/ai/message-parts'
 import type { ChatMetadata, KnowledgeStage } from '@/app/ai/context/chat-state'
 import styles from './reply-progress.module.css'
 
@@ -100,8 +101,7 @@ export function AssistantProgress({
   active: boolean
   stage?: KnowledgeStage
 }) {
-  const currentStep = message.parts.findLastIndex((part) => part.type === 'step-start' || isToolUIPart(part))
-  const answered = message.parts.slice(currentStep + 1).some((part) => part.type === 'text' && part.text.trim())
+  const answered = !!answerText(message.parts).trim()
   const summary = message.parts
     .map((part) => (part.type === 'data-thinking-summary' && typeof part.data === 'string' ? part.data : ''))
     .join('')

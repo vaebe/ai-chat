@@ -15,14 +15,24 @@ test('搜索和读取同一网址复用编号，无法读取的网页不参与�
   const sources = createTurnSources()
   const { web_fetch } = webTools(sources)
   const urls = ['https://example.org/a', 'https://example.org/b']
-  sources.addWeb('q1', [{ url: urls[0], title: '首篇' }])
+  const search = sources.addWeb('q1', [{ url: urls[0], title: '首篇' }])
+  sources.recordStep([
+    {
+      role: 'tool',
+      content: [
+        { type: 'tool-result', toolCallId: 'q1', output: sources.toModelOutput({ toolCallId: 'q1', output: search }) }
+      ]
+    }
+  ])
   const output = sources.addWeb('q2', [
     { url: urls[0], content: '网页内容' },
     { url: 'https://example.org/error', error: { code: 'failed' } },
     { url: urls[1], title: '第二篇', content: '公开正文' }
   ])
   assert.deepEqual(output, { status: 'partial', count: 2 })
-  const result = JSON.parse(web_fetch.toModelOutput({ toolCallId: 'q2', output }).value)
+  const delivered = web_fetch.toModelOutput({ toolCallId: 'q2', output })
+  sources.recordStep([{ role: 'tool', content: [{ type: 'tool-result', toolCallId: 'q2', output: delivered }] }])
+  const result = JSON.parse(delivered.value)
   assert.deepEqual(
     result.results.map((p) => p.ref),
     ['W1', undefined, 'W2']

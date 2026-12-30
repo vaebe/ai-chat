@@ -85,6 +85,7 @@ export async function chat({
       prepareStep({ messages, stepNumber }) {
         const fitted = fitToolStep(messages, budget)
         const currentTurn = fitted.slice(fitted.findLastIndex((message) => message.role === 'user'))
+        sources.recordStep(currentTurn)
         sources.remainingTokens = Math.max(0, budget - estimateMessageTokens(currentTurn) - 256)
         return { messages: fitted, toolChoice: stepNumber === maxSteps - 1 ? 'none' : 'auto' }
       },

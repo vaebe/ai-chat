@@ -12,7 +12,7 @@
     "prepare": "simple-git-hooks",
     "db:generate": "prisma contract emit",
     "test:rag": "node --conditions=react-server --test tests/rag/*.test.mjs",
-    "test:keenable": "node --test tests/keenable.test.mjs",
+    "test:keenable": "node --conditions=react-server --test tests/keenable.test.mjs",
     "typecheck": "tsc --noEmit"
   },
   "dependencies": {

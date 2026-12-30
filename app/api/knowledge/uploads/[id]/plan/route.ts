@@ -4,7 +4,8 @@ import { requireUserId } from '@/lib/auth'
 import { sendJson, sendError } from '@/lib/response'
 import { withImportTransaction } from '@/app/api/knowledge/documents'
 import { id, pendingUpload } from '@/app/api/knowledge/versions'
-import { documentStorage, planKey } from '@/app/api/knowledge/storage'
+import { planKey } from '@/app/api/knowledge/storage'
+import { getKnowledgeDocuments, signUpload } from '@/lib/object-storage'
 import { planFile } from '../../validate-plan'
 
 export async function POST(request: Request, { params }: { params: Promise<{ id: string }> }) {
@@ -14,7 +15,7 @@ export async function POST(request: Request, { params }: { params: Promise<{ id:
     const versionId = id.parse((await params).id)
     const file = planFile.parse(await readJson(request))
     const version = await withImportTransaction(userId, async (tx) => pendingUpload(await tx.version(versionId)))
-    const data = await documentStorage.sign({
+    const data = await signUpload(getKnowledgeDocuments(), {
       key: planKey(version, file.digest),
       size: file.size,
       contentType: 'application/json',

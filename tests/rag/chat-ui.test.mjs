@@ -19,6 +19,7 @@ const {
   canStopLocally,
   retryTurnStatus,
   waitingTurn,
+  shouldTitleAfterReload,
   chooseBase,
   interruptedTurn,
   restoreDraft,
@@ -262,6 +263,29 @@ test('刷新后只等待原轮次，期限从创建时算起，只有断网或 5
   assert.equal(retryTurnStatus(new Error('unknown')), false)
 })
 
+test('只在刷新等待中的首轮结束后补取标题，手动改名、普通重开和后续轮次跳过', () => {
+  const first = {
+    id: 'u',
+    role: 'user',
+    parts: [],
+    metadata: { turnId: 'u', turnStatus: 'processing', deadline: 2000 }
+  }
+  const done = { ...first, metadata: { turnId: 'u', turnStatus: 'completed' } }
+  assert.equal(shouldTitleAfterReload('New Chat', [first], done), true)
+  assert.equal(shouldTitleAfterReload('手动命名', [first], done), false)
+  assert.equal(shouldTitleAfterReload('New Chat', [first], first), false)
+  assert.equal(shouldTitleAfterReload('New Chat', [], done), false)
+  assert.equal(shouldTitleAfterReload('New Chat', [done], done), false)
+  assert.equal(
+    shouldTitleAfterReload(
+      'New Chat',
+      [done, { ...first, id: 'v', metadata: { ...first.metadata, turnId: 'v' } }],
+      done
+    ),
+    false
+  )
+})
+
 test('切换会话或 409 后，过期详情不能覆盖新结果，刷新范围不改原草稿', () => {
   const requests = latestRequest()
   const old = requests.start()
@@ -414,13 +438,18 @@ test('结束状态展示成功或失败原因', () => {
 })
 
 test('停止或保存失败时保留部分文字，移除未落库的出处，迟到取消不得影响其他轮次', () => {
+  const summary = { type: 'data-thinking-summary', data: '公开摘要' }
   const response = {
     id: 'a',
     role: 'assistant',
     parts: [
-      { type: 'text', text: '生成了一半', citations: [{ source: { url: 'https://example.invalid' } }] },
+      summary,
+      { type: 'text', text: '工具调用前的说明' },
       { type: 'source-url', sourceId: 'w', url: 'https://example.invalid' },
-      { type: 'tool-web_search', state: 'output-available', output: [{ url: 'https://example.invalid' }] }
+      { type: 'tool-web_search', state: 'output-available', output: [{ url: 'https://example.invalid' }] },
+      { type: 'step-start' },
+      { type: 'text', text: '生成了', citations: [{ source: { url: 'https://example.invalid' } }] },
+      { type: 'text', text: '一半' }
     ],
     metadata: {
       thinkingDurationMs: 4200,
@@ -432,7 +461,13 @@ test('停止或保存失败时保留部分文字，移除未落库的出处，�
   const messages = [{ id: 't', role: 'user', parts: [] }, response]
   for (const status of ['cancelled', 'failed', 'local']) {
     const interrupted = interruptedTurn(messages, 't', status)
-    assert.deepEqual(interrupted.at(-1).parts, [{ type: 'text', text: '生成了一半' }])
+    assert.deepEqual(interrupted.at(-1).parts, [
+      summary,
+      { type: 'text', text: '生成了' },
+      { type: 'text', text: '一半' }
+    ])
+    const duringTool = { ...response, parts: response.parts.slice(0, 4) }
+    assert.deepEqual(interruptedTurn([messages[0], duringTool], 't', status).at(-1).parts, [summary])
     assert.equal(interrupted.at(-1).metadata.answerStatus, status === 'local' ? undefined : status)
     assert.equal(interrupted.at(-1).metadata.thinkingDurationMs, 4200)
     assert.deepEqual(interrupted.at(-1).metadata.citations, [])

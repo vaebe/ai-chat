@@ -1,3 +1,4 @@
+import 'server-only'
 import type { UIMessage, ModelMessage } from 'ai'
 import type { CompletedTurn } from './conversations/rules.ts'
 import { HttpError } from '@/lib/http'
@@ -99,6 +100,19 @@ function shortenOutputs(messages: ModelMessage[], limit: number): ModelMessage[]
         if (part.type !== 'tool-result') return part
         const value = part.output.type === 'text' ? part.output.value : JSON.stringify(part.output)
         if (value.length <= limit) return part
+        if (
+          part.output.type === 'text' &&
+          value.startsWith('{') &&
+          ['search_knowledge', 'web_search', 'web_fetch'].includes(part.toolName)
+        ) {
+          // 只处理本站工具序列化的 JSON。超出预算时整条移除，仍让模型知道查询状态和未完整返回的原因。
+          const result = JSON.parse(value)
+          const entries = result.passages ?? result.results
+          if (!Array.isArray(entries) || !entries.length) return part
+          result.truncated = true
+          while (entries.length && JSON.stringify(result).length > limit) entries.pop()
+          return { ...part, output: { type: 'text' as const, value: JSON.stringify(result) } }
+        }
         const prefix = value.slice(0, limit).replace(/[\uD800-\uDBFF]$/, '')
         return { ...part, output: { type: 'text' as const, value: prefix + '…（工具结果已截短）' } }
       })
@@ -106,22 +120,20 @@ function shortenOutputs(messages: ModelMessage[], limit: number): ModelMessage[]
   })
 }
 
-// 先缩短旧工具输出，再按完整轮次裁剪。当前轮的多份结果共用剩余空间，调用和结果始终配对。
+// 优先整轮移除旧问答。本轮的多份结果共用剩余空间，调用和结果始终配对。
 export function fitToolStep(messages: ModelMessage[], budget: number) {
-  if (estimateMessageTokens(messages) <= budget) return messages
-  const kept = shortenOutputs(messages, 4000)
-  while (estimateMessageTokens(kept) > budget) {
+  let kept = messages
+  for (;;) {
+    if (estimateMessageTokens(kept) <= budget) return kept
     const next = kept.findIndex((m, i) => i > 0 && m.role === 'user')
     if (next < 0) break
-    kept.splice(0, next)
+    kept = kept.slice(next)
   }
-  if (estimateMessageTokens(kept) <= budget) return kept
-
   // 中英文和 JSON 转义的开销不同，按整轮估算结果寻找能保留的最大截取长度。
   let best = shortenOutputs(kept, 0)
   if (estimateMessageTokens(best) > budget) throw new HttpError(400, '本轮内容超出模型上下文，请减少附件或缩小提问范围')
   let low = 1
-  let high = 4000
+  let high = budget * 3
   while (low <= high) {
     const limit = Math.floor((low + high) / 2)
     const next = shortenOutputs(kept, limit)
