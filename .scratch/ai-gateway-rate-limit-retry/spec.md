@@ -1,6 +1,8 @@
 # AI Gateway 限流时自动重试，准确反馈最终结果
 
-Status: ready-for-agent
+Status: resolved
+
+[六张工单](./issues/)已在 `refactor/unify-json-api` 实现。勾选表示实现和适用检查已完成。真实请求未自然触发 HTTP 429，实测范围和未覆盖分支见[验收与复审记录](./acceptance.md)。
 
 ## Problem Statement
 
