@@ -1,5 +1,5 @@
 import { knowledgeError } from '@/app/ai/knowledge/server/response'
-import { readCandidate } from '@/app/ai/knowledge/server/citations'
+import { readExcerpt } from '@/app/api/knowledge/citations'
 import { requireUserId } from '@/lib/auth'
 import { sendJson, sendError } from '@/lib/response'
 
@@ -7,7 +7,7 @@ export async function GET(_request: Request, { params }: { params: Promise<{ mes
   try {
     const userId = await requireUserId()
     const { messageId, chunkId } = await params
-    const data = await readCandidate(userId, messageId, chunkId)
+    const data = await readExcerpt(userId, messageId, { chunkId })
     return sendJson({ data })
   } catch (error) {
     return sendError(knowledgeError(error))

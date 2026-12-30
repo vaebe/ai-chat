@@ -1,12 +1,11 @@
 import { z } from 'zod'
 import { requireUserId } from '@/lib/auth'
-import { sql } from '@/lib/db'
 import { HttpError, readJson, requireSameOrigin } from '@/lib/http'
 import { db } from '@/lib/prisma'
 import { sendError, sendJson } from '@/lib/response'
 import { readConversation } from '@/app/api/chat/conversations'
 import { toClientMessage } from '@/app/api/chat/client-messages'
-import { restoreCitations } from '@/app/ai/knowledge/server/citations'
+import { restoreCitations } from '@/app/api/knowledge/citations'
 
 export async function GET(_request: Request, { params }: { params: Promise<{ id: string }> }) {
   try {
@@ -15,7 +14,7 @@ export async function GET(_request: Request, { params }: { params: Promise<{ id:
     if (!id.trim() || id.length > 128) throw new HttpError(400, '对话参数错误')
     const { conversation, scope } = await readConversation(userId, id)
     const messages = conversation.messages.map(toClientMessage)
-    await restoreCitations(sql, userId, messages)
+    await restoreCitations(userId, messages)
     return sendJson({ data: { ...conversation, ...scope, messages } })
   } catch (error) {
     return sendError(error)

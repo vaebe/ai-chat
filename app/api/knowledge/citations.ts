@@ -1,7 +1,8 @@
+import 'server-only'
 import { sql, type Query } from '@/lib/db'
 import { missing } from '@/lib/http'
-import type { ClientMessage } from '@/app/ai/context/chat-state'
-import type { KnowledgeCitation, RetrievalItem, RetrievalReport } from '../types.ts'
+import type { ChatMetadata, ClientMessage } from '@/app/ai/context/chat-state'
+import type { KnowledgeCitation, RetrievalReport } from '@/app/ai/knowledge/types'
 import { passageText } from '@/app/api/knowledge/search/retrieval'
 
 export function citationIds(citations: KnowledgeCitation[]) {
@@ -52,62 +53,51 @@ export async function availableVersions(q: Query, userId: string, baseId: string
 }
 
 // 数据库存不可变 ID。回放时按账号批量补标题，失效时保留原回答及编号。
-export async function restoreCitations(q: Query, userId: string, messages: ClientMessage[]) {
-  const refs = new Map<string, (KnowledgeCitation | RetrievalItem)[]>()
-  for (const { role, metadata } of messages) {
-    if (role !== 'assistant') continue
-    for (const ref of [...(metadata.citations ?? []), ...(metadata.retrieval?.items ?? [])]) {
-      const entries = refs.get(ref.chunkId) ?? []
-      entries.push(ref)
-      refs.set(ref.chunkId, entries)
-    }
-  }
-  if (!refs.size) return
-  const rows = await q<Omit<KnowledgeCitation, 'order' | 'ref'>>(
+export async function restoreCitations(userId: string, messages: ClientMessage[]) {
+  const refs = messages.flatMap(({ role, metadata }) => {
+    const { baseId, turnStatus, answerStatus, citations, retrieval } = metadata
+    if (role !== 'assistant' || !baseId || turnStatus !== 'completed') return []
+    const cited = answerStatus === 'answered' ? (citations ?? []) : []
+    return [...cited, ...(retrieval?.items ?? [])].map((ref) => ({ baseId, ref }))
+  })
+  if (!refs.length) return
+  const chunkIds = new Set(refs.map(({ ref }) => ref.chunkId))
+  const rows = await sql<Omit<KnowledgeCitation, 'order' | 'ref'> & { baseId: string }>(
     `
-    SELECT v.name,c."headingPath",c.page,c.paragraph,c.id AS "chunkId",d.id AS "documentId",v.id AS "versionId"
+    SELECT v.name,c."headingPath",c.page,c.paragraph,c.id AS "chunkId",d.id AS "documentId",v.id AS "versionId",d."baseId"
     FROM document_chunk c JOIN document_version v ON v.id=c."versionId" ${liveVersions}
     AND c.id=ANY($2::text[])`,
-    [userId, [...refs.keys()]]
+    [userId, [...chunkIds]]
   )
   const labels = new Map(rows.map((row) => [row.chunkId, row]))
-  for (const [id, entries] of refs)
-    for (const ref of entries) {
-      const label = labels.get(id)
-      const found = label && label.documentId === ref.documentId && label.versionId === ref.versionId
-      ref.name = found ? label.name : '来源不可用'
-      ref.headingPath = found ? label.headingPath : ''
-      ref.page = found ? (label.page ?? undefined) : undefined
-      ref.paragraph = found ? (label.paragraph ?? undefined) : undefined
-    }
+  for (const { baseId, ref } of refs) {
+    const label = labels.get(ref.chunkId)
+    const found = label?.baseId === baseId && label.documentId === ref.documentId && label.versionId === ref.versionId
+    ref.name = found ? label.name : '来源不可用'
+    ref.headingPath = found ? label.headingPath : ''
+    ref.page = found ? (label.page ?? undefined) : undefined
+    ref.paragraph = found ? (label.paragraph ?? undefined) : undefined
+  }
 }
 
-export function readCitation(userId: string, messageId: string, ref: string, q: Query = sql) {
-  return excerpt(q, userId, messageId, { ref })
-}
-export function readCandidate(userId: string, messageId: string, chunkId: string, q: Query = sql) {
-  return excerpt(q, userId, messageId, { chunkId })
-}
-async function excerpt(q: Query, userId: string, messageId: string, target: { ref: string } | { chunkId: string }) {
-  if ('ref' in target ? !/^K[1-5]$/.test(target.ref) : !/^[\w-]{1,128}$/.test(target.chunkId)) missing()
-  const [message] = await q<{ metadata: string }>(
+export async function readExcerpt(userId: string, messageId: string, target: { ref: string } | { chunkId: string }) {
+  if ('ref' in target ? !/^K[1-9]\d*$/.test(target.ref) : !/^[\w-]{1,128}$/.test(target.chunkId)) missing()
+  const [message] = await sql<{ metadata: string }>(
     `
     SELECT m.metadata FROM ai_message m JOIN ai_conversation c ON c.id=m."conversationId" AND c."userId"=m."userId"
     WHERE m.id=$1 AND m."userId"=$2 AND m.role='assistant' AND m."deletedAt" IS NULL AND c."deletedAt" IS NULL `,
     [messageId, userId]
   )
   if (!message) missing()
-  const meta = JSON.parse(message.metadata ?? '{}')
+  const meta: ChatMetadata = JSON.parse(message.metadata ?? '{}')
   if (!meta?.baseId || meta.turnStatus !== 'completed') missing()
   const citation =
     'ref' in target
-      ? meta.answerStatus === 'answered' &&
-        Array.isArray(meta.citations) &&
-        meta.citations.find((c: KnowledgeCitation) => c.ref === target.ref)
-      : Array.isArray(meta.retrieval?.items) &&
-        meta.retrieval.items.find((c: RetrievalItem) => c.chunkId === target.chunkId)
+      ? meta.answerStatus === 'answered' && meta.citations?.find((c) => c.ref === target.ref)
+      : meta.retrieval?.items.find((c) => c.chunkId === target.chunkId)
   if (!citation) missing()
-  const [source] = await q<{
+  // 打开原文时再次确认原消息仍在，且文档、版本和段落属于当时的库。
+  const [source] = await sql<{
     text: string
     tableHeader?: string | null
     name: string

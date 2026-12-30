@@ -14,7 +14,8 @@ import {
 } from 'ai'
 import { HttpError } from '@/lib/http'
 import { modelMessage } from '@/app/ai/server/attachments'
-import { storedReport } from '@/app/ai/knowledge/server/citations'
+import { citationStream } from '@/app/ai/knowledge/citation-text'
+import { citationIds, storedReport } from '@/app/api/knowledge/citations'
 import { isRateLimited, reserveUsage, settleUsage } from '@/app/api/_shared/usage'
 import { estimateTokens } from '@/app/api/_shared/token-budget'
 import { withoutProviderMetadata } from './client-messages.ts'
@@ -68,6 +69,7 @@ export async function chat(
   let finishReason: FinishReason
   let reply: UIMessage | undefined
   const summary = thinkingSummary(writer)
+  const refs = citationStream(sources)
   if (turn.scope.baseId)
     await reserveUsage(key, systemTokens + toolTokens + estimateMessageTokens(messages) + maxAnswerTokens)
   try {
@@ -106,7 +108,8 @@ export async function chat(
         steps.push(usage)
       }
     })
-    reply = await streamReply(result.stream, tools, start, writer, summary)
+    const parts = result.stream.pipeThrough(convertCitations(refs))
+    reply = await streamReply(parts, tools, start, writer, summary)
     finishReason = await result.finishReason
   } finally {
     // 后续步骤被拒绝时，仍需结算先前已完成的步骤。
@@ -124,6 +127,7 @@ export async function chat(
   else if (finishReason === 'content-filter') notices.push('部分回答被过滤，内容未完成。')
   else if (finishReason !== 'stop') notices.push('回答提前结束，内容未完成。')
   const { retrieval, versionIds } = sources
+  const citations = finishReason === 'stop' ? refs.citations : []
   const metadata = {
     ...start,
     ...summary.metadata(),
@@ -131,6 +135,8 @@ export async function chat(
     finishReason,
     answerStatus: finishReason === 'stop' ? 'answered' : 'partial',
     documentVersionIds: versionIds,
+    citations: citationIds(citations),
+    webSources: finishReason === 'stop' ? refs.webSources : [],
     retrieval: retrieval && storedReport(retrieval),
     usageDetails: retrieval && {
       system: systemTokens,
@@ -146,7 +152,40 @@ export async function chat(
     ...(notices.length ? { notice: notices.join('') } : {}),
     endAt: Date.now()
   }
-  return { reply, metadata, displayMetadata: { ...metadata, retrieval }, dependencies: versionIds, finishReason }
+  return {
+    reply,
+    metadata,
+    displayMetadata: { ...metadata, citations, retrieval },
+    dependencies: versionIds,
+    finishReason
+  }
+}
+
+// 先改正文，再由同一条流生成页面增量和待保存的回复。与页面一样，工具前的文字不参与最终引用。
+function convertCitations(refs: ReturnType<typeof citationStream>) {
+  type Part = TextStreamPart<ToolSet>
+  let end: Extract<Part, { type: 'text-end' }> | undefined
+  return new TransformStream<Part, Part>({
+    transform(part, controller) {
+      const reset = part.type === 'start-step' || part.type === 'reset-step' || part.type === 'tool-call'
+      // 同一步的两个文本块可能分别写出「[K」和「6]」，等到步骤结束才冲掉残留字符。
+      if (end && (reset || part.type === 'text-start' || part.type === 'finish-step' || part.type === 'finish')) {
+        if (part.type !== 'text-start') {
+          const tail = refs.write('', true)
+          if (tail) controller.enqueue({ type: 'text-delta', id: end.id, text: tail })
+        }
+        controller.enqueue(end)
+        end = undefined
+      }
+      if (reset) refs.startStep()
+      if (part.type === 'text-delta') {
+        const text = refs.write(part.text)
+        if (text) controller.enqueue({ ...part, text })
+      } else if (part.type === 'text-end') {
+        end = { type: part.type, id: part.id, providerMetadata: part.providerMetadata }
+      } else controller.enqueue(part)
+    }
+  })
 }
 
 async function streamReply(

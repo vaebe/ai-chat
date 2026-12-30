@@ -2,6 +2,7 @@
 
 import { CopyIcon } from 'lucide-react'
 import { useState } from 'react'
+import { defaultComponents } from 'streamdown'
 import type { KnowledgeCitation } from '@/app/ai/knowledge/types'
 import { linkCitations, webSourcesForTurn } from '@/app/ai/knowledge/citation-text'
 import type { ChatMetadata, KnowledgeStage } from '@/app/ai/context/chat-state'
@@ -116,8 +117,10 @@ const IMessage = ({ message, isDone, isLastMessage, messageIndex }: IMessageProp
   const [source, setSource] = useState<KnowledgeCitation>()
   const info = message.role === 'assistant' ? (message.metadata as ChatMetadata | undefined) : undefined
   const completed = !isLastMessage || isDone
-  const citations = completed && info?.answerStatus === 'answered' ? (info.citations ?? []) : []
-  const web = completed && info?.answerStatus === 'answered' ? webSourcesForTurn(info.webSources) : []
+  const saved = completed && info?.turnStatus === 'completed'
+  const answered = saved && info.answerStatus === 'answered'
+  const citations = answered ? (info.citations ?? []) : []
+  const web = answered ? webSourcesForTurn(info.webSources) : []
   const scopedAnswer = !!info?.baseId
   const files = message.parts.filter(isFileUIPart)
   // 同一步可能拆成多个文本块。展示和复制都只取最后一次工具调用后的完整正文。
@@ -132,7 +135,7 @@ const IMessage = ({ message, isDone, isLastMessage, messageIndex }: IMessageProp
   if (!showText && !files.length && !info?.answerStatus) return null
 
   const showCopyAction = showText && (isLastMessage ? isDone : message.role === 'assistant')
-  const showReport = completed && info?.turnStatus === 'completed' && info.retrieval
+  const showReport = saved && info.retrieval
   return (
     <>
       <Message from={message.role}>
@@ -151,7 +154,7 @@ const IMessage = ({ message, isDone, isLastMessage, messageIndex }: IMessageProp
                 scopedAnswer || citations.length || web.length
                   ? {
                       // 选库回答不自动加载模型拼出的远程图片，链接只认已核对的引用。
-                      img: ({ alt }) => <span>{alt}</span>,
+                      img: scopedAnswer ? ({ alt }) => <span>{alt}</span> : defaultComponents.img,
                       a: (props) => {
                         const page = web.find((item) => props.href === `#web-source-${item.order}`)
                         if (page)
@@ -167,7 +170,8 @@ const IMessage = ({ message, isDone, isLastMessage, messageIndex }: IMessageProp
                             </a>
                           )
                         const citation = citations.find((item) => props.href === `#source-${item.ref}`)
-                        if (!citation) return <span>{props.children}</span>
+                        if (!citation)
+                          return scopedAnswer ? <span>{props.children}</span> : <defaultComponents.a {...props} />
                         return (
                           <button
                             type="button"

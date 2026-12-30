@@ -6,7 +6,7 @@ import { HttpError, missing } from '@/lib/http'
 import type { KnowledgeScope } from '@/app/ai/knowledge/types'
 import { sql, transaction, type Query } from '@/lib/db'
 import { lockImports, checkRevision, lockConversation, readScope } from '@/app/api/_shared/conversation-knowledge'
-import { availableVersions } from '@/app/ai/knowledge/server/citations'
+import { availableVersions } from '@/app/api/knowledge/citations'
 
 export type TurnStatus = 'processing' | 'completed' | 'cancelled' | 'failed'
 export type TurnKey = { userId: string; id: string; turnId: string }

@@ -2,21 +2,53 @@ import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { citationStream, linkCitations, webSourcesForTurn } from '../../app/ai/knowledge/citation-text.ts'
 
-test('回放过滤无效网页，保留旧记录原位置和已保存的独立编号', () => {
+test('没有检索来源时，普通回答里的文号和变量原样返回', () => {
+  const refs = citationStream({ knowledge: [], web: [] })
+  const text = '按〔2026〕7 号文件，把 [K1] 改为 [K2]。'
+  assert.equal(refs.write(text, true), text)
+  assert.deepEqual(refs.citations, [])
+  assert.deepEqual(refs.webSources, [])
+})
+
+test('同轮多次检索只链接确实存在的 K6、W7，重复引用不多列来源，缺号或伪造编号单独标记', () => {
+  const sixth = { ref: 'K6', name: '手册', documentId: 'doc', chunkId: 'C', versionId: 'v2', headingPath: '待遇' }
+  const seventh = { order: 7, url: 'https://example.org/7', title: '公开资料' }
+  const refs = citationStream({ knowledge: [sixth], web: [seventh] })
+  const text = ['依据[K', '6]、[W7]，重复[K6][W', '7]。错号[K1][W1][W07]〔1〕'].map((s) => refs.write(s)).join('')
+  assert.equal(
+    text,
+    '依据〔1〕、〔网7〕，重复〔1〕〔网7〕。错号〔来源未核实〕〔来源未核实〕〔来源未核实〕〔来源未核实〕'
+  )
+  assert.deepEqual(refs.citations, [{ ...sixth, order: 1, page: undefined, paragraph: undefined }])
+  assert.deepEqual(refs.webSources, [seventh])
+  assert.equal(
+    linkCitations(text, refs.citations, refs.webSources),
+    '依据[〔1〕](#source-K6)、[〔网7〕](#web-source-7)，重复[〔1〕](#source-K6)[〔网7〕](#web-source-7)。错号〔来源未核实〕〔来源未核实〕〔来源未核实〕〔来源未核实〕'
+  )
+})
+
+test('回放仅按本轮实际编号定位，过滤无效地址、重复网址和缺号，不限于一次搜索的六条', () => {
   const web = webSourcesForTurn([
-    { url: 'https://' },
-    { url: 'https://example.org/second', title: '第二页' },
-    { url: 'https://example.org/sixth', order: 6 }
+    { url: 'https://example.org/unknown' },
+    { url: 'https://example.org/second', title: '第二页', order: 2 },
+    { url: 'https://', order: 3 },
+    { url: 'https://example.org/seventh', order: 7 },
+    { url: 'https://example.org/seventh', order: 8 }
   ])
   assert.deepEqual(
     web.map(({ order }) => order),
-    [2, 6]
+    [2, 7]
   )
   assert.equal(
-    linkCitations('〔网1〕〔网2〕〔网6〕', [], web),
-    '〔网1〕[〔网2〕](#web-source-2)[〔网6〕](#web-source-6)'
+    linkCitations('〔网1〕〔网2〕〔网7〕', [], web),
+    '〔网1〕[〔网2〕](#web-source-2)[〔网7〕](#web-source-7)'
   )
 })
+
+const sources = {
+  knowledge: [{ ref: 'K1', name: '手册' }],
+  web: [{ order: 1, url: 'https://example.org', title: '网页' }]
+}
 
 test('代码和引用跨分片到达时，服务端与页面只处理正文编号', () => {
   const code = [
@@ -28,16 +60,15 @@ test('代码和引用跨分片到达时，服务端与页面只处理正文编�
     '数组[K1]〔网1〕',
     '  ~~~'
   ].join('\n')
-  const refs = citationStream([{ ref: 'K1', name: '手册' }], 1)
+  const refs = citationStream(sources)
   const stream = (text) => [...text].map((char) => refs.write(char)).join('')
   assert.equal(stream(code + '\n'), code + '\n')
-  assert.equal(refs.invalid, false)
   assert.equal(refs.citations.length, 0)
-  assert.equal(refs.citedPages.size, 0)
+  assert.equal(refs.webSources.length, 0)
   const after = stream('正文[K1]网页[W1]') + refs.write('', true)
   assert.equal(after, '正文〔1〕网页〔网1〕')
   assert.equal(refs.citations.length, 1)
-  assert.deepEqual([...refs.citedPages], [1])
+  assert.deepEqual(refs.webSources, sources.web)
   const linked = linkCitations(code + '\n' + after, refs.citations, [{ order: 1 }])
   assert.equal(linked, code + '\n正文[〔1〕](#source-K1)网页[〔网1〕](#web-source-1)')
 })
@@ -46,11 +77,11 @@ test('空行后缩进代码不改写、不计为引用，恢复普通段落时�
   for (const indent of ['    ', '\t', '  \t']) {
     const code = '示例\n\n' + indent + 'map[K1]\n' + indent + 'map[W1] 〔1〕\n\n'
     for (const parts of [[code], [...code]]) {
-      const refs = citationStream([{ ref: 'K1', name: '手册' }], 1)
+      const refs = citationStream(sources)
       const out = parts.map((s) => refs.write(s)).join('')
       assert.equal(out, code)
       assert.equal(refs.citations.length, 0)
-      assert.equal(refs.citedPages.size, 0)
+      assert.equal(refs.webSources.length, 0)
       assert.equal(refs.write('正文[K1]', true), '正文〔1〕')
       assert.equal(linkCitations(code + '正文〔1〕', refs.citations), code + '正文[〔1〕](#source-K1)')
     }
