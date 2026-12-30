@@ -1,7 +1,13 @@
 import { z } from 'zod'
 import { estimateTokens } from '@/app/api/_shared/token-budget'
 import { tokenize } from './profile.ts'
-import type { KnowledgeCitation, RetrievalItem, RetrievalPreview, RetrievalReport } from '@/app/ai/knowledge/types'
+import type {
+  KnowledgeCitation,
+  RetrievalItem,
+  RetrievalPreview,
+  RetrievalReason,
+  RetrievalReport
+} from '@/app/ai/knowledge/types'
 
 export const searchQuery = z
   .string()
@@ -23,6 +29,7 @@ type SearchStatus = 'empty' | 'indexing' | 'failed' | 'ready'
 export type SearchDocument = { id: string; name: string; versionId: string; totalChunks: number }
 export type SearchResult = {
   status: SearchStatus
+  reason?: RetrievalReason
   selected: Evidence[]
   report: RetrievalReport
   preview: RetrievalPreview['items']
@@ -89,6 +96,7 @@ export function rankPassages(hits: SourceHit[], options: { budget?: number; targ
   const reasons = new Map<string, string>()
   const chosen: SourceHit[] = []
   const budget = Math.min(6000, options.budget ?? 6000)
+  let excludedByBudget = false
   let estimatedTokens = 0
   while (chosen.length < 5) {
     let best: (typeof candidates)[number] | undefined
@@ -101,6 +109,7 @@ export function rankPassages(hits: SourceHit[], options: { budget?: number; targ
         continue
       }
       if (cost + estimatedTokens > budget) {
+        excludedByBudget = true
         reasons.set(hit.chunkId, '超出上下文预算')
         continue
       }
@@ -148,7 +157,7 @@ export function rankPassages(hits: SourceHit[], options: { budget?: number; targ
     const { hit, relevance } = candidates[index]
     return { ...item, text: hit.text, ordinal: hit.ordinal, relevance }
   })
-  return { selected, items, preview, estimatedTokens, missingTargets: [...remaining] }
+  return { selected, items, preview, estimatedTokens, excludedByBudget, missingTargets: [...remaining] }
 }
 
 const comparison = /对比|比较|区别|差异|不同|异同|分别|各自|\bvs\b/i
@@ -239,10 +248,11 @@ export function buildSearchReport(
     scope.every((doc) => selected.filter((item) => item.versionId === doc.versionId).length === doc.totalChunks)
   return {
     status: 'ready',
+    reason: selected.length ? undefined : ranked.excludedByBudget ? 'context_budget' : 'no_match',
     report: { items, estimatedTokens, elapsedMs },
     preview,
     selected,
     allChunksSelected,
-    notice: missing ? '部分比较资料没有找到依据，只能回答有原文支持的部分。' : undefined
+    notice: missing && selected.length ? '部分比较资料没有找到依据，只能回答有原文支持的部分。' : undefined
   }
 }

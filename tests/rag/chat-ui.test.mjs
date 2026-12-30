@@ -494,6 +494,47 @@ test('停止或保存失败时保留部分文字，移除未落库的出处，�
   assert.equal(interruptedTurn(messages, 'other', 'cancelled'), messages)
 })
 
+test('同轮检索明细和历史回放按每次查询显示标题与徽标，旧记录不推断零入选原因', async () => {
+  const { retrievalStatus } = await import('@/app/ai/knowledge/retrieval-status')
+  const parts = [
+    { status: 'ready', count: 0, reason: 'no_match' },
+    { status: 'ready', count: 0, reason: 'context_budget' },
+    { status: 'ready', count: 0 },
+    { status: 'ready', count: 2 },
+    { status: 'failed', count: 0 },
+    { status: 'clarification', count: 0 }
+  ].map((output, id) => ({
+    type: 'tool-search_knowledge',
+    toolCallId: String(id),
+    state: 'output-available',
+    input: {},
+    output
+  }))
+  const [saved] = replayMessages([
+    toClientMessage({
+      id: 'answer',
+      role: 'assistant',
+      createdAt: new Date(0),
+      parts: JSON.stringify(parts),
+      metadata: '{}'
+    })
+  ])
+  for (const calls of [parts, saved.parts]) {
+    assert.deepEqual(
+      calls.map(({ state, output }) => retrievalStatus(state, output)),
+      [
+        { title: '本次检索未找到相关段落', badge: '无匹配' },
+        { title: '找到相关段落，上下文空间不足，未选中片段', badge: '空间不足' },
+        { title: '本次检索未选中片段', badge: '未选中' },
+        { title: '知识库检索选中 2 段', badge: '已选中' },
+        { title: '知识库检索失败', badge: '失败' },
+        { title: '需要确认要比较的文档', badge: '待确认' }
+      ]
+    )
+  }
+  assert.equal(retrievalStatus('input-available').title, '正在检索知识库')
+})
+
 test('历史消息使用本轮检索排序、用量和网页序号', () => {
   const pdf = { name: '课程.pdf', headingPath: '', page: 4, chunkId: 'chunk-1', versionId: 'v1' }
   const docx = { name: '课程.docx', headingPath: '第一课', paragraph: 8, chunkId: 'chunk-2', versionId: 'v2' }

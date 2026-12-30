@@ -21,6 +21,8 @@ export type KnowledgeCitation = {
   paragraph?: number
 }
 
+export type RetrievalReason = 'no_match' | 'context_budget'
+
 export type RetrievalItem = Omit<KnowledgeCitation, 'order' | 'ref'> & {
   score: number
   keywordScore: number

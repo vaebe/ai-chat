@@ -2,7 +2,14 @@ import { ApiError, request } from '@/lib/request'
 import type { BaseConfirmation, BaseInput, DocumentConfirmation } from '@/app/api/knowledge/bases'
 import type { CloudSource } from './import/pdf'
 import type { Excerpt } from './excerpts'
-import type { ChunkPage, DocumentPreview, KnowledgeBase, KnowledgeDocument, RetrievalPreview } from './types'
+import type {
+  ChunkPage,
+  DocumentPreview,
+  KnowledgeBase,
+  KnowledgeDocument,
+  RetrievalPreview,
+  RetrievalReason
+} from './types'
 
 const bases = '/api/knowledge/bases'
 
@@ -51,7 +58,7 @@ export function readExcerpt(type: 'citations' | 'candidates', messageId: string,
   return request.get<Excerpt>(`/api/knowledge/${type}/${encodeURIComponent(messageId)}/${encodeURIComponent(ref)}`)
 }
 
-export type RetrievalTestResult = { report: RetrievalPreview; notice?: string }
+export type RetrievalTestResult = { report: RetrievalPreview; reason?: RetrievalReason; notice?: string }
 
 export function testRetrieval(input: { baseId: string; query: string }, signal: AbortSignal) {
   return request.post<RetrievalTestResult>('/api/knowledge/search', input, { signal })

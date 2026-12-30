@@ -9,6 +9,7 @@ import { linkCitations, webSourcesForTurn } from '@/app/ai/knowledge/citation-te
 import type { ChatMetadata, KnowledgeStage } from '@/app/ai/context/chat-state'
 import { KnowledgeSources, CitationPreview, WebSources } from './knowledge-sources'
 import { TurnReport } from '@/app/ai/knowledge/retrieval-report'
+import { retrievalStatus } from '@/app/ai/knowledge/retrieval-status'
 import { Brand } from '@/components/brand'
 import { Conversation, ConversationContent, ConversationScrollButton } from '@/components/ai-elements/conversation'
 import {
@@ -220,39 +221,43 @@ const IMessage = ({ message, isDone, isLastMessage, messageIndex }: IMessageProp
 
 function toolTitle(name: string, output: unknown) {
   const labels: Record<string, string> = {
-    search_knowledge: '检索知识库',
     web_search: '搜索网页',
     web_fetch: '读取网页'
   }
   const title = labels[name] ?? name
   if (!output || typeof output !== 'object' || !('count' in output) || typeof output.count !== 'number') return title
   const { status } = output as { status?: string }
-  if (status === 'clarification') return '需要确认要比较的文档'
-  if (status === 'indexing') return '知识库正在建立索引'
-  if (status === 'empty') return '知识库暂无文档'
   if (status === 'failed') return title + '失败'
-  if (name === 'search_knowledge') return output.count ? `知识库检索到 ${output.count} 段` : '知识库未找到相关段落'
   return `${title} · ${output.count} 条`
 }
 
 function ToolsInfo({ message }: { message: UIMessage }) {
-  const tools = message.parts.filter(isToolUIPart)
+  const tools = message.parts.filter(isToolUIPart).map((item) => {
+    const name = getToolName(item)
+    const display =
+      name === 'search_knowledge'
+        ? retrievalStatus(item.state, item.output)
+        : { title: toolTitle(name, item.output), badge: undefined }
+    return { item, name, ...display }
+  })
   const lastTool = tools.at(-1)
   if (!lastTool) return null
 
-  const title = toolTitle(getToolName(lastTool), lastTool.output)
   return (
     <Tool defaultOpen={false}>
-      <ToolHeader state={lastTool.state} type={`tool-${getToolName(lastTool)}`} title={title} />
+      <ToolHeader
+        state={lastTool.item.state}
+        type={`tool-${lastTool.name}`}
+        title={lastTool.title}
+        badge={lastTool.badge}
+      />
       <ToolContent>
         <ul>
-          {tools.map((item) => (
+          {tools.map(({ item, title, badge }) => (
             <li key={item.toolCallId}>
               <div className="flex items-center justify-between gap-3 px-4 pt-4">
-                <p className="min-w-0 text-sm wrap-anywhere text-secondary-foreground">
-                  {toolTitle(getToolName(item), item.output)}
-                </p>
-                {getStatusBadge(item.state)}
+                <p className="min-w-0 text-sm wrap-anywhere text-secondary-foreground">{title}</p>
+                {getStatusBadge(item.state, badge)}
               </div>
               <ToolInput input={item.input} />
             </li>

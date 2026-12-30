@@ -34,6 +34,47 @@ test('选库与联网独立，四种组合的提示只列出实际可用工具�
 
 const { emptySearch } = await import('@/app/api/knowledge/search/retrieval')
 
+test('同轮多次查库的原因各自保留，后续裁剪至空也不改变原有入选结果', async () => {
+  const { buildSearchReport, rankPassages } = await import('@/app/api/knowledge/search/retrieval')
+  const sources = createTurnSources()
+  const hit = {
+    documentId: 'd',
+    versionId: 'v',
+    chunkId: 'c',
+    name: '手册',
+    headingPath: '',
+    text: '年假'.repeat(800),
+    vectorRank: 1,
+    vector: [1],
+    score: 0.9,
+    keywordScore: 0
+  }
+  const add = (id, hits, budget) =>
+    sources.addKnowledge(id, buildSearchReport(rankPassages(hits, { budget }), [], undefined, 5))
+  const outputs = [add('a', [hit], 6000), add('b', [{ ...hit, score: 0.1 }], 0), add('c', [hit], 0)]
+  assert.deepEqual(outputs, [
+    { status: 'ready', count: 1 },
+    { status: 'ready', count: 0, reason: 'no_match' },
+    { status: 'ready', count: 0, reason: 'context_budget' }
+  ])
+  const content = ['a', 'b', 'c'].map((toolCallId, i) => ({
+    type: 'tool-result',
+    toolName: 'search_knowledge',
+    toolCallId,
+    output: sources.toModelOutput({ toolCallId, output: outputs[i] })
+  }))
+  const fitted = fitToolStep([{ role: 'tool', content }], 500)
+  const results = fitted[0].content.map(({ output }) => JSON.parse(output.value))
+  assert.deepEqual(results, [
+    { status: 'ready', truncated: true, passages: [] },
+    { status: 'ready', reason: 'no_match', passages: [] },
+    { status: 'ready', reason: 'context_budget', passages: [] }
+  ])
+  sources.recordStep(fitted)
+  assert.deepEqual(sources.knowledge, [])
+  assert.deepEqual(outputs[0], { status: 'ready', count: 1 })
+})
+
 test('同一步查库和网页超出模型窗口时只交付完整条目，来源和版本以实际交付为准', async () => {
   const { buildSearchReport, rankPassages } = await import('@/app/api/knowledge/search/retrieval')
   const sources = createTurnSources()
@@ -110,6 +151,8 @@ test('比较对象不明确时提示澄清，只有实际查询后才显示检�
   const { search_knowledge: search } = getChatTools(turn, false, sources, new AbortController())
   const answer = JSON.parse(search.toModelOutput({ toolCallId: 'q1', output }).value)
   assert.equal(answer.clarification, '请指明要比较的两份文件。')
+  assert.equal(answer.status, 'clarification')
+  assert.equal(answer.reason, undefined)
   assert.deepEqual(answer.passages, [])
   assert.deepEqual(sources.addKnowledge('q2', emptySearch('ready', undefined, 12)), { status: 'ready', count: 0 })
   assert.deepEqual(sources.retrieval, { items: [], elapsedMs: 12, estimatedTokens: 0 })

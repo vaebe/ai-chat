@@ -8,6 +8,7 @@ import { Input } from '@/components/ui/input'
 import { ChunkList } from './document-viewer'
 import { ResourceStatus, useResource } from '@/app/ai/components/resource'
 import { documentLocation, excerptUnavailable } from './excerpts'
+import { unselectedStatus } from './retrieval-status'
 
 function Candidate({ messageId, chunkId }: { messageId: string; chunkId: string }) {
   const load = useCallback(() => readExcerpt('candidates', messageId, chunkId), [messageId, chunkId])
@@ -46,7 +47,7 @@ function Report({
   return (
     <section className="min-h-0 space-y-3 overflow-y-auto pr-2">
       <header className="flex flex-wrap items-baseline gap-2 text-xs text-muted-foreground">
-        <span>找到 {report.items.length} 段</span>
+        <span>候选 {report.items.length} 段</span>
         <span>
           {citations ? '送入模型' : '预计选用'} {selected} 段
         </span>
@@ -56,7 +57,6 @@ function Report({
           {report.elapsedMs} ms · 约 {report.estimatedTokens} tokens
         </span>
       </header>
-      {!report.items.length && <p className="py-5 text-center text-muted-foreground">没有找到相关段落</p>}
       <ol className="divide-y border-y">
         {report.items.map((item: RetrievalReport['items'][number] | RetrievalPreview['items'][number], index) => {
           const preview = 'text' in item ? item : undefined
@@ -274,7 +274,9 @@ export function RetrievalTest({ baseId, onClose }: { baseId: string; onClose: ()
         {result && (
           <>
             <p role="status" className="text-xs text-muted-foreground">
-              {result.notice ?? '检索完成'}
+              {result.report.items.some((item) => item.selected)
+                ? (result.notice ?? '检索完成')
+                : unselectedStatus(result.reason).title}
             </p>
             <Report report={result.report} onLocate={setLocation} />
           </>

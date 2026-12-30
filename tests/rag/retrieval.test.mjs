@@ -67,6 +67,21 @@ test('资料未就绪或需要明确比较对象时，报告保留原因和已�
   }
 })
 
+test('只有排序后零入选才说明原因，预算再小也不把低相关候选算成上下文不足', () => {
+  const low = hit(0, { score: 0.2 })
+  const relevant = hit(1, { score: 0.2, keywordRank: 1, keywordScore: 0.5 })
+  const report = (hits, budget) => buildSearchReport(rankPassages(hits, { budget }), documents, undefined, 1)
+  assert.equal(report([], 0).reason, 'no_match')
+  assert.equal(report([low], 0).reason, 'no_match')
+  const limited = report([low, relevant], 0)
+  assert.equal(limited.status, 'ready')
+  assert.equal(limited.reason, 'context_budget')
+  assert.equal(limited.preview.length, 2)
+  assert.equal(limited.selected.length, 0)
+  assert.equal(report([relevant, hit(0, { text: '长文'.repeat(5000) })], 6000).reason, undefined)
+  assert.equal(emptySearch('ready', '请明确文档').reason, undefined)
+})
+
 test('同一文件的两种写法不能当作两份资料比较', () => {
   const result = prepareSearch('对比《员工手册》和《员工手册.pdf》的年假', documents)
   assert.match(result.clarification, /两份不同的文档/)
@@ -89,6 +104,9 @@ test('同库比较保留内容相同的两份出处，只选到一侧时提示�
   assert.equal(partial.report.elapsedMs, 75)
   assert.equal(partial.preview[0].text, '年假五天')
   assert.equal('text' in partial.report.items[0], false)
+  const limited = buildSearchReport(rankPassages([a, b], { targetIds, budget: 0 }), documents, targetIds, 75)
+  assert.equal(limited.reason, 'context_budget')
+  assert.equal(limited.notice, undefined)
 })
 
 test('两份文档中只有一份可查时，即使选中它的全文也不算覆盖两份', () => {

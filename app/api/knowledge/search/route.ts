@@ -40,7 +40,7 @@ export async function POST(request: Request) {
     await checkPreview(userId, baseId, result.preview)
     const items = result.preview.map((item) => ({ ...item, reason: item.selected ? '预计选用' : item.reason }))
     const report = { ...result.report, items, allChunksSelected: result.allChunksSelected }
-    return sendJson({ data: { report, notice: result.notice } })
+    return sendJson({ data: { report, reason: result.reason, notice: result.notice } })
   } catch (error) {
     if (request.signal.aborted) return sendError(new HttpError(499, '检索已取消'))
     const response = sendError(knowledgeError(error, '资料检索失败，请稍后重试'))

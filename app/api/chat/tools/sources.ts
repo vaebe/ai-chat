@@ -32,18 +32,19 @@ export function createTurnSources() {
       )
       return { ...retrieval, items }
     },
-    addKnowledge(toolCallId: string, { status, selected, report, clarification, notice }: SearchResult) {
+    addKnowledge(toolCallId: string, result: SearchResult) {
+      const { selected, report, clarification, notice, reason } = result
+      const status = result.status === 'ready' && clarification ? 'clarification' : result.status
       const passages = selected.map(({ text, ...source }) => {
         const ref = knowledge.get(source.chunkId)?.ref ?? 'K' + (knowledge.size + 1)
         knowledge.set(source.chunkId, { ...source, ref })
         const { name, headingPath, page, paragraph } = source
         return { ref, name, headingPath, page, paragraph, text }
       })
-      const value = JSON.stringify({ status, clarification, notice, passages })
+      const value = JSON.stringify({ status, reason, clarification, notice, passages })
       outputs.set(toolCallId, { value, tokens: report.estimatedTokens })
       // 库不可用或比较对象不明确时尚未检索段落，不能把这次调用记为零命中。
       if (status !== 'ready') return { status, count: 0 }
-      if (clarification) return { status: 'clarification', count: 0 }
       // 后续查询可能选中之前的候选，反过来不能抹掉已经送给模型的段落。
       for (const item of report.items) {
         if (candidates.get(item.chunkId)?.selected) continue
@@ -55,7 +56,7 @@ export function createTurnSources() {
         estimatedTokens: retrieval?.estimatedTokens ?? 0
       }
       this.remainingTokens = Math.max(0, this.remainingTokens - report.estimatedTokens)
-      return { status, count: selected.length }
+      return { status, count: selected.length, ...(reason && { reason }) }
     },
     get web() {
       return [...web.values()].filter((page) => delivered.has('W' + page.order))
