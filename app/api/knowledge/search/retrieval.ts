@@ -1,9 +1,17 @@
-import { estimateTokens } from '../../token-budget.ts'
+import { z } from 'zod'
+import { estimateTokens } from '@/app/ai/token-budget'
 import { tokenize } from './profile.ts'
-import type { KnowledgeCitation, RetrievalItem, RetrievalPreview, RetrievalReport } from '../types.ts'
+import type { KnowledgeCitation, RetrievalItem, RetrievalPreview, RetrievalReport } from '@/app/ai/knowledge/types'
+
+export const searchQuery = z
+  .string()
+  .trim()
+  .min(1)
+  .max(1800)
+  .refine((value) => !value.includes('\0'))
 
 export type Evidence = Omit<KnowledgeCitation, 'order'> & { text: string }
-export type Passage = Omit<Evidence, 'ref'> & { score: number; tableHeader?: string | null }
+type Passage = Omit<Evidence, 'ref'> & { score: number; tableHeader?: string | null }
 export type SourceHit = Passage & {
   ordinal?: number
   keywordScore: number
@@ -12,32 +20,7 @@ export type SourceHit = Passage & {
   keywordRank?: number
 }
 type SearchStatus = 'empty' | 'indexing' | 'failed' | 'ready'
-type Document = { id: string; name: string; versionId: string; totalChunks: number }
-type Previous = { text: string; titles: string[] }
-export type QueryGuard = {
-  check: () => Promise<void>
-  signal?: AbortSignal
-}
-export type SearchInput = {
-  guard?: QueryGuard
-  userId: string
-  baseIds: string[]
-  query: string
-  requestId: string
-  budget?: number
-  previous?: Previous
-}
-export type SearchServices = {
-  corpus: (userId: string, baseIds: string[]) => Promise<{ status: SearchStatus; documents: Document[] }>
-  embed: (userId: string, query: string, requestId: string, guard?: QueryGuard) => Promise<number[]>
-  candidates: (input: {
-    userId: string
-    baseIds: string[]
-    vector: number[]
-    terms: string[]
-    documentId?: string
-  }) => Promise<SourceHit[]>
-}
+export type SearchDocument = { id: string; name: string; versionId: string; totalChunks: number }
 export type SearchResult = {
   status: SearchStatus
   selected: Evidence[]
@@ -48,24 +31,12 @@ export type SearchResult = {
   clarification?: string
 }
 
-export function emptySearch(status: SearchStatus, clarification?: string): SearchResult {
-  return { status, selected: [], report: { items: [], elapsedMs: 0, estimatedTokens: 0 }, preview: [], clarification }
+export function emptySearch(status: SearchStatus, clarification?: string, elapsedMs = 0): SearchResult {
+  return { status, selected: [], report: { items: [], elapsedMs, estimatedTokens: 0 }, preview: [], clarification }
 }
 
 export function passageText({ text, tableHeader }: Pick<Passage, 'text' | 'tableHeader'>) {
   return tableHeader ? tableHeader + '\n' + text : text
-}
-
-const followUp = /^(?:那|它|此时|这个|这些|该文档|上面|上述|前者|后者|两者|如果失败|还有呢)/
-const ambiguous =
-  /^(?:它|这个|该文档|那(?:么)?[，,\s]*(?:失败|怎么办|怎么做|然后|还有|其他|剩下|这个|那个|呢)|如果失败|上面|上述|前者|后者|两者|还有呢)/
-
-// 上一轮只提供同范围的用户问题和已核验标题。旧回复不作为新证据。
-export function expandQuestion(question: string, previous?: Previous) {
-  const current = question.trim()
-  if (!previous || !followUp.test(current)) return current
-  const context = [previous.text.slice(0, 300), ...previous.titles.slice(0, 3)].join('\n')
-  return [context.slice(0, Math.max(0, 1799 - current.length)), current].join('\n').trim()
 }
 
 function source(hit: SourceHit): Omit<KnowledgeCitation, 'order' | 'ref'> {
@@ -180,30 +151,21 @@ export function rankPassages(hits: SourceHit[], options: { budget?: number; targ
   return { selected, items, preview, estimatedTokens, missingTargets: [...remaining] }
 }
 
-// 仅有向量候选时仍按第一阶段的规则取前 20 条，再共用筛选、去重和编号。
-export function selectEvidence(candidates: Passage[], budget = 6000) {
-  const hits = [...candidates]
-    .sort((a, b) => b.score - a.score)
-    .slice(0, 20)
-    .map((hit, i) => ({ ...hit, vectorRank: i + 1, keywordScore: 0, vector: [] }))
-  return rankPassages(hits, { budget }).selected
-}
-
 const comparison = /对比|比较|区别|差异|不同|异同|分别|各自|\bvs\b/i
 const normalize = (name: string) => name.normalize('NFKC').toLowerCase()
 const stem = (name: string) => normalize(name).replace(/\.(?:md|txt|docx|pdf)$/, '')
 
-function documentLabels(documents: Document[]) {
+function documentLabels(documents: SearchDocument[]) {
   const labels = new Set(documents.flatMap((d) => [normalize(d.name), stem(d.name)]))
   return [...labels].filter(Boolean).sort((a, b) => b.length - a.length)
 }
 
-function comparisonTargets(query: string, documents: Document[], previous?: Previous) {
+function comparisonTargets(query: string, documents: SearchDocument[]) {
   if (!comparison.test(query)) return
   const text = normalize(query)
   // 书名号明确指定资料。普通引号也常用于标注概念，仅在匹配库内文件名时限定检索范围。
   const labels = documentLabels(documents)
-  let names: string[] = []
+  const names: string[] = []
   let unmatched = text.replace(/《([^》]+)》|“([^”]+)”/g, (_, book, quoted) => {
     if (book || labels.includes(quoted) || stem(quoted) !== quoted) names.push(book ?? quoted)
     return ' '
@@ -218,17 +180,18 @@ function comparisonTargets(query: string, documents: Document[], previous?: Prev
       unmatched = unmatched.replaceAll(name, ' ')
     }
   }
-  if (!names.length && followUp.test(query)) names = [...new Set(previous?.titles)]
   if (!names.length && !/两份|两篇|两个文档/.test(query)) return
-  const targets: Document[] = []
+  if (names.length > 2 || !names.length) return { clarification: '请明确要比较的两份文档名称。' }
+  const targets: SearchDocument[] = []
   for (const name of names) {
     const exact = documents.filter((d) => normalize(d.name) === normalize(name))
     const matches =
       exact.length || normalize(name) !== stem(name) ? exact : documents.filter((d) => stem(d.name) === stem(name))
-    if (matches.length > 1) return { clarification: '所选范围内有同名资料，请缩小知识库范围或指定完整文件名。' }
-    if (matches.length && !targets.some((d) => d.id === matches[0].id)) targets.push(matches[0])
+    if (matches.length > 1) return { clarification: '库中有同名资料，请指定完整文件名。' }
+    if (!matches.length) continue
+    if (targets.some((d) => d.id === matches[0].id)) return { clarification: '请选择两份不同的文档进行比较。' }
+    targets.push(matches[0])
   }
-  if (names.length > 2 || !names.length) return { clarification: '请明确要比较的两份文档名称。' }
   return { targets }
 }
 
@@ -238,11 +201,9 @@ const stopWords = new Set(
   )
 )
 
-function keywords(query: string, previous?: Previous, targets?: Document[]) {
-  // 向量保留前文，关键词优先用本轮实词。历史文件后缀、次数量词和比较对象的标题不能单独作为依据。
+function keywords(query: string, targets?: SearchDocument[]) {
+  // 比较对象的文件名只用于限定文档，不能单独作为关键词命中依据。
   let text = normalize(query)
-  if (previous && ambiguous.test(query))
-    text = [previous.text.slice(0, 300), ...previous.titles.map(stem), text].join(' ')
   if (targets) {
     text = text.replace(/《[^》]+》/g, ' ')
     for (const label of documentLabels(targets)) text = text.replaceAll(label, ' ')
@@ -255,48 +216,32 @@ function keywords(query: string, previous?: Previous, targets?: Document[]) {
   return [...terms].slice(-48)
 }
 
-export async function retrieve(input: SearchInput, services: SearchServices): Promise<SearchResult> {
-  const start = Date.now()
-  const { userId, baseIds, requestId, previous } = input
-  const { status, documents } = await services.corpus(userId, baseIds)
-  const query = input.query.trim()
-  const empty = (clarification?: string) => {
-    const result = emptySearch(status, clarification)
-    result.report.elapsedMs = Date.now() - start
-    return result
-  }
-  if (status !== 'ready') return empty()
-  if (
-    ambiguous.test(query) &&
-    (!previous?.text.trim() || (/^(它(?!们)|这个|该文档)/.test(query) && new Set(previous.titles).size > 1))
-  ) {
-    return empty('请说明指的是哪份资料或哪个问题。')
-  }
-  const compare = comparisonTargets(query, documents, previous)
-  if (compare?.clarification) return empty(compare.clarification)
+export function prepareSearch(question: string, documents: SearchDocument[]) {
+  const compare = comparisonTargets(question, documents)
+  if (compare?.clarification) return { clarification: compare.clarification }
   const targets = compare?.targets
-  if (targets && !targets.length) return empty('在所选范围内未找到要比较的文档，请核对名称。')
-  const question = expandQuestion(query, previous)
-  const vector = await services.embed(userId, question, requestId, input.guard)
-  const terms = keywords(query, previous, targets)
-  const opts = { userId, baseIds, vector, terms }
-  // 指定两份资料时分开查找，避免高分片段挤掉另一侧。两路补查共用同一个问题向量。
-  const hits = targets
-    ? (await Promise.all(targets.map((d) => services.candidates({ ...opts, documentId: d.id })))).flat()
-    : await services.candidates(opts)
-  const ranked = rankPassages(hits, { targetIds: targets?.map((d) => d.id), budget: input.budget })
-  const report = { items: ranked.items, estimatedTokens: ranked.estimatedTokens, elapsedMs: Date.now() - start }
-  const preview = ranked.preview
-  const missing = targets && (targets.length < 2 || ranked.missingTargets.length > 0)
-  // 候选只取前几名，全部入选也不代表覆盖全文。按本轮检索范围内的生效版本核对段数。
-  const allChunksSelected = (targets ?? documents).every(
-    (doc) => ranked.selected.filter((item) => item.versionId === doc.versionId).length === doc.totalChunks
-  )
+  if (targets && !targets.length) return { clarification: '在所选库中未找到要比较的文档，请核对名称。' }
+  return { question, terms: keywords(question, targets), targetIds: targets?.map((doc) => doc.id) }
+}
+
+export function buildSearchReport(
+  ranked: ReturnType<typeof rankPassages>,
+  documents: SearchDocument[],
+  targetIds: string[] | undefined,
+  elapsedMs: number
+): SearchResult {
+  const { selected, items, estimatedTokens, preview, missingTargets } = ranked
+  const missing = targetIds && (targetIds.length < 2 || missingTargets.length > 0)
+  // 全部候选入选也不代表覆盖全文，按本次查询范围内的生效版本核对段数。
+  const scope = targetIds ? documents.filter((doc) => targetIds.includes(doc.id)) : documents
+  const allChunksSelected =
+    !missing &&
+    scope.every((doc) => selected.filter((item) => item.versionId === doc.versionId).length === doc.totalChunks)
   return {
-    status,
-    report,
+    status: 'ready',
+    report: { items, estimatedTokens, elapsedMs },
     preview,
-    selected: ranked.selected,
+    selected,
     allChunksSelected,
     notice: missing ? '部分比较资料没有找到依据，只能回答有原文支持的部分。' : undefined
   }

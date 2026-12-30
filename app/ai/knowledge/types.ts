@@ -35,6 +35,7 @@ export type RetrievalReport = {
 }
 export type RetrievalPreview = Omit<RetrievalReport, 'items'> & {
   items: (RetrievalItem & { text: string; relevance: number; ordinal?: number })[]
+  allChunksSelected?: boolean
 }
 export type UsageDetails = {
   system: number

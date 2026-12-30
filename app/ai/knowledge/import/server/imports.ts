@@ -10,7 +10,7 @@ import { sourceText } from '@/app/ai/knowledge/import/split'
 import { planBytes, fileBytes, PlanError } from '@/app/ai/knowledge/import/limits'
 import { pdfCloudDisabled, pluginFor, validateUpload } from '@/app/ai/knowledge/import/formats'
 import { validatePlan } from './validate-plan.ts'
-import { dimensions, indexProfile } from '@/app/ai/knowledge/search/profile'
+import { dimensions, indexProfile } from '@/app/api/knowledge/search/profile'
 import {
   id,
   metadata,
@@ -25,7 +25,7 @@ import {
 } from '@/app/ai/knowledge/server/versions'
 import { maxPages, type CloudPdfParser } from '@/app/ai/knowledge/import/pdf'
 import { documentStore, type ImportStore, type ImportTx } from '@/app/ai/knowledge/server/documents'
-import { embedDocuments } from '@/app/ai/knowledge/search/embedding'
+import { embedDocuments } from '@/app/api/knowledge/search/embedding'
 import { cloudPdf, processCloudPdf, recognitionFailure, UnconfirmedSubmission } from './cloud.ts'
 import { documentStorage, originalKey, temporaryKey, planKey, type FileStore } from '@/app/ai/knowledge/server/storage'
 

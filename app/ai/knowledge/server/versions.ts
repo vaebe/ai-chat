@@ -5,7 +5,7 @@ import { z } from 'zod'
 import { HttpError } from '@/lib/http'
 import type { CloudSource, PdfSelection } from '@/app/ai/knowledge/import/pdf'
 import type { KnowledgeCitation, VersionProgress } from '@/app/ai/knowledge/types'
-import { indexProfile } from '@/app/ai/knowledge/search/profile'
+import { indexProfile } from '@/app/api/knowledge/search/profile'
 
 export const id = z
   .string()

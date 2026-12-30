@@ -2,10 +2,20 @@ import 'server-only'
 import { gateway } from '@ai-sdk/gateway'
 import { embedMany } from 'ai'
 import { embeddingModel, dimensions } from './profile.ts'
-import { isRateLimited, RateLimitError, reserveUsage, settleUsage, type UsageKey } from '../server/usage.ts'
-import type { QueryGuard } from './retrieval.ts'
+import {
+  isRateLimited,
+  RateLimitError,
+  reserveUsage,
+  settleUsage,
+  type UsageKey
+} from '@/app/ai/knowledge/server/usage'
 import { retryDatabase } from '@/lib/db'
 import { HttpError, retryDelay } from '@/lib/http'
+
+export type QueryGuard = {
+  check: () => Promise<void>
+  signal?: AbortSignal
+}
 
 export function normalizeVectors(vectors: number[][], count: number, size = dimensions) {
   if (vectors.length !== count) throw new Error('向量数量不符')
@@ -31,7 +41,7 @@ async function embedBatch(key: UsageKey, values: string[], guard?: QueryGuard) {
   let rejected = false
   let submitted = false
   try {
-    // 等待额度期间可能已停止，或补全追问所用的历史来源已删除。
+    // 等待额度期间可能已停止，或本轮依赖的资料已删除。
     guard?.signal?.throwIfAborted()
     if (guard) await guard.check()
     guard?.signal?.throwIfAborted()

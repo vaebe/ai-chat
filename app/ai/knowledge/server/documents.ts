@@ -9,7 +9,7 @@ import { pluginFor } from '@/app/ai/knowledge/import/formats'
 import { previewPageSize } from '@/app/ai/knowledge/import/limits'
 import { maxPages } from '@/app/ai/knowledge/import/pdf'
 import { documentStorage, type FileStore } from './storage.ts'
-import { tokenize } from '@/app/ai/knowledge/search/profile'
+import { tokenize } from '@/app/api/knowledge/search/profile'
 import { transaction, type Query } from '@/lib/db'
 
 type Replay = { fingerprint: string; versionId: string }
