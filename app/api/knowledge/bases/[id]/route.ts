@@ -5,7 +5,7 @@ import { sendError, sendJson } from '@/lib/response'
 import { availableCloudSource } from '@/app/api/config/llamaparse'
 import { baseDetails, baseInput } from '@/app/api/knowledge/bases'
 import { knowledgeError } from '@/app/api/knowledge/response'
-import { id } from '@/app/ai/knowledge/server/versions'
+import { id } from '@/app/api/knowledge/versions'
 
 export async function GET(_request: Request, { params }: { params: Promise<{ id: string }> }) {
   try {

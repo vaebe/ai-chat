@@ -6,7 +6,7 @@ import { sendError, sendJson } from '@/lib/response'
 import { documentChunks } from '@/app/ai/knowledge/import/limits'
 import type { Chunk } from '@/app/ai/knowledge/import/split'
 import type { ChunkPage } from '@/app/ai/knowledge/types'
-import { id } from '@/app/ai/knowledge/server/versions'
+import { id } from '@/app/api/knowledge/versions'
 import { knowledgeError } from '@/app/api/knowledge/response'
 
 export async function GET(request: Request, { params }: { params: Promise<{ id: string }> }) {

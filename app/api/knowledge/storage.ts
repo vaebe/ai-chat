@@ -1,7 +1,7 @@
 import 'server-only'
 import { hash } from 'node:crypto'
 import { pluginFor } from '@/app/ai/knowledge/import/formats'
-import type { Version } from '@/app/ai/knowledge/server/versions'
+import type { Version } from '@/app/api/knowledge/versions'
 import { HttpError } from '@/lib/http'
 import { getKnowledgeDocuments, signUpload, type UploadOptions } from '@/lib/object-storage'
 

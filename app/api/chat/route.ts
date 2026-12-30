@@ -16,7 +16,7 @@ import { pickDisplayMetadata } from '@/app/api/chat/client-messages'
 import { ChatRequestSchema, validateQuestion } from './request.ts'
 import { estimateMessageTokens, inputBudget } from './context.ts'
 import { chat } from './chat.ts'
-import { knowledgeChat } from './knowledge.ts'
+import { createTurnSources } from './tools/sources.ts'
 
 export const maxDuration = 300
 
@@ -43,12 +43,12 @@ function watchTurn(turn: Turn) {
   const { signal } = controller
   const timeout = setTimeout(() => controller.abort(), 270000)
   let pending = false
-  let versions: string[] = []
+  const sources = createTurnSources()
   const timer = setInterval(async () => {
     if (pending || signal.aborted) return
     pending = true
     try {
-      await checkActive(turn, versions)
+      await checkActive(turn, sources.versionIds)
     } catch (error) {
       controller.abort(error)
     } finally {
@@ -56,10 +56,8 @@ function watchTurn(turn: Turn) {
     }
   }, 2000)
   return {
-    signal,
-    track(ids: string[]) {
-      versions = ids
-    },
+    controller,
+    sources,
     close() {
       clearInterval(timer)
       clearTimeout(timeout)
@@ -74,7 +72,7 @@ export async function POST(request: Request) {
     const input = ChatRequestSchema.parse(await readJson(request))
     const { id, message, model } = input
     const { history, scope } = await loadChatHistory(userId, id)
-    const question = validateQuestion(input, scope)
+    validateQuestion(input, scope)
     const budget = inputBudget(model, message.parts, await getModelContextWindow(model))
     if (message.parts.some((part) => part.type === 'file') && estimateMessageTokens(message.parts) > budget)
       throw new HttpError(400, '本轮内容超出模型上下文，请减少附件或缩小提问范围')
@@ -96,18 +94,17 @@ export async function POST(request: Request) {
       async execute({ writer }: { writer: UIMessageStreamWriterWithOutcome }) {
         const monitor = watchTurn(turn)
         try {
-          const context = { writer, input, turn, history, budget, signal: monitor.signal }
-          const answer =
-            scope.baseId === null ? await chat(context, current) : await knowledgeChat(context, question, monitor.track)
-          monitor.signal.throwIfAborted()
+          const answer = await chat({ writer, input, turn, history, budget, ...monitor }, current)
+          monitor.controller.signal.throwIfAborted()
           await saveTurnReply(turn, answer)
           const visible = pickDisplayMetadata(answer.displayMetadata)
           writer.write({ type: 'finish', finishReason: answer.finishReason, messageMetadata: visible })
         } catch (error) {
+          const cause = monitor.controller.signal.reason ?? error
           await failRecordedTurn(turn).catch(() => undefined)
           writer.write({
             type: 'error',
-            errorText: error instanceof HttpError ? error.message : '生成回复失败，未能确认保存，请重试'
+            errorText: cause instanceof HttpError ? cause.message : '生成回复失败，未能确认保存，请重试'
           })
         } finally {
           monitor.close()

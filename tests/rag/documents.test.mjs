@@ -60,3 +60,82 @@ test('正常版权条款可检索，独立版权年份仍按页脚处理', () =>
     assert.ok(!chunks.some((c) => c.text.includes('©')))
   }
 })
+
+const { indexProfile } = await import('@/app/api/knowledge/search/profile')
+const { indexBatchSize, advanceIndexBatch, interruptIndexBatch } = await import('@/app/api/knowledge/versions')
+
+test('续跑按已提交的段数领取一批，迟到的请求只读进度，不能跳过未处理的段', () => {
+  const v = { status: 'indexing', uploaded: true, indexProfile, completedChunks: 16, totalChunks: 35 }
+  assert.equal(indexBatchSize(v, 0, true), 0)
+  assert.equal(indexBatchSize(v, 16, true), 16)
+  assert.throws(() => indexBatchSize(v, 32, true), { status: 409 })
+})
+
+test('失败后由用户主动续跑末批，缺少已确认分段或索引配置变更时拒绝续跑', () => {
+  const v = { status: 'failed', uploaded: true, indexProfile, completedChunks: 32, totalChunks: 35 }
+  assert.equal(indexBatchSize(v, 32, false), 0)
+  assert.equal(indexBatchSize(v, 32, true), 3)
+  assert.throws(() => indexBatchSize({ ...v, uploaded: false }, 32, true), { status: 409 })
+  assert.throws(() => indexBatchSize({ ...v, indexProfile: 'old' }, 32, true), { status: 409 })
+})
+
+test('只提交完整的一批，末批完成才就绪，处理权随每次提交一起释放', () => {
+  const batch = {
+    status: 'indexing',
+    uploaded: true,
+    indexProfile,
+    completedChunks: 16,
+    totalChunks: 35,
+    leaseId: 'second',
+    leaseUntil: new Date(1000)
+  }
+  const partial = advanceIndexBatch(batch, batch, 16, 500)
+  assert.equal(partial.status, 'indexing')
+  assert.equal(partial.completedChunks, 32)
+  assert.equal(partial.leaseId, null)
+  assert.equal(partial.leaseUntil, null)
+  const last = { ...batch, completedChunks: 32, leaseId: 'last' }
+  assert.throws(() => advanceIndexBatch(last, last, 2, 500), { status: 409 })
+  const ready = advanceIndexBatch(last, last, 3, 500)
+  assert.equal(ready.status, 'ready')
+  assert.equal(ready.completedChunks, 35)
+  assert.equal(ready.leaseId, null)
+  assert.equal(ready.leaseUntil, null)
+  assert.equal(indexBatchSize(ready, 35, true), 0)
+})
+
+test('过期或已转交的批次不能提交向量，段数变化时也不能发布', () => {
+  const batch = {
+    status: 'indexing',
+    uploaded: true,
+    indexProfile,
+    completedChunks: 16,
+    totalChunks: 32,
+    leaseId: 'original',
+    leaseUntil: new Date(1000)
+  }
+  assert.throws(() => advanceIndexBatch(batch, batch, 16, 1000), { status: 409 })
+  assert.throws(() => advanceIndexBatch({ ...batch, leaseId: 'new' }, batch, 16, 500), { status: 409 })
+  assert.throws(() => advanceIndexBatch({ ...batch, totalChunks: 33 }, batch, 16, 500), { status: 409 })
+})
+
+test('超时释放原处理权并保留续跑位置，限流可重试，迟到的失败不能覆盖新批次', () => {
+  const batch = {
+    status: 'indexing',
+    uploaded: true,
+    indexProfile,
+    completedChunks: 16,
+    totalChunks: 32,
+    leaseId: 'original',
+    leaseUntil: new Date(1000)
+  }
+  const failed = interruptIndexBatch(batch, batch, 'failed', '向量服务超时')
+  assert.equal(failed.leaseId, null)
+  assert.equal(failed.leaseUntil, null)
+  assert.equal(failed.errorCode, '向量服务超时')
+  assert.equal(failed.completedChunks, 16)
+  assert.equal(indexBatchSize(failed, 16, true), 16)
+  const limited = interruptIndexBatch(batch, batch, 'pending', '限流')
+  assert.equal(indexBatchSize(limited, 16, false), 16)
+  assert.equal(interruptIndexBatch({ ...batch, leaseId: 'new' }, batch, 'failed', '超时'), null)
+})

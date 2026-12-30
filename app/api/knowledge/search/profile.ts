@@ -1,5 +1,6 @@
 export const embeddingModel = 'google/gemini-embedding-001'
 export const dimensions = 768
+export const embeddingBatchSize = 16
 export const indexProfile = embeddingModel + ':' + dimensions + ':text-v1:chunk-v1'
 
 // 文档和问题共用分词，额外保留 K-043、api.search 和 v1.2.3 等完整标识符。

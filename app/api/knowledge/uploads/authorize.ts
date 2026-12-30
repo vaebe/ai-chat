@@ -18,8 +18,8 @@ import {
   unconfirmedCloudMessage,
   uploadLifetime,
   type Version
-} from '@/app/ai/knowledge/server/versions'
-import { withImportTransaction, type ImportTx } from '@/app/ai/knowledge/server/documents'
+} from '@/app/api/knowledge/versions'
+import { withImportTransaction, type ImportTx } from '@/app/api/knowledge/documents'
 import { documentStorage, originalKey, temporaryKey } from '@/app/api/knowledge/storage'
 import { cloudCredentials, type CloudCredentials } from './cloud'
 
@@ -138,7 +138,7 @@ async function renewCloud(tx: ImportTx, v: Version): Promise<UploadTicket> {
   v.status = 'uploading'
   v.uploadUntil = new Date(Math.min(now + 30 * 60_000, +v.createdAt + uploadLifetime))
   v.errorCode = null
-  await tx.save(v)
+  await tx.saveProgress(v)
   return { ...importResult(v, true), reuseUpload: true }
 }
 
@@ -214,7 +214,7 @@ export async function authorizeUpload(userId: string, input: unknown): Promise<U
     current.status = 'uploading'
     current.uploadUntil = new Date(Date.now() + ttl * 1000)
     current.errorCode = null
-    await tx.save(current)
+    await tx.saveProgress(current)
     return { ...importResult(current, unchanged), maxBytes, ...signed }
   })
 }

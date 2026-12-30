@@ -3,7 +3,7 @@ import { createHash } from 'node:crypto'
 import type { UIMessage } from 'ai'
 import { sql, transaction } from '@/lib/db'
 import { lockImports, lockConversation, readScope } from '@/app/api/_shared/conversation-knowledge'
-import { activeVersions, citationTitles, type CitationRef } from '@/app/ai/knowledge/server/versions'
+import { activeVersions, citationTitles, type CitationRef } from '@/app/api/knowledge/versions'
 import type { Turn, TurnMeta } from '@/app/api/chat/turns'
 
 type Pair = [UIMessage, UIMessage]

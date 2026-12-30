@@ -23,8 +23,8 @@ export type TurnMeta = {
 type Stored = { metadata: string | null; role: string }
 
 // 重发时客户端时间会改变，只有原消息和发送设置决定两次请求是否相同。
-export function fingerprint({ message, model, scopeRevision = 0, reasoningEffort, publicQuery, userTools }: ChatInput) {
-  const request = { message, model, scopeRevision, reasoningEffort, publicQuery, userTools }
+export function fingerprint({ message, model, scopeRevision = 0, reasoningEffort, userTools }: ChatInput) {
+  const request = { message, model, scopeRevision, reasoningEffort, userTools }
   return createHash('sha256').update(JSON.stringify(request)).digest('hex')
 }
 

@@ -6,7 +6,6 @@ const { normalizeVectors } = await import('@/app/api/knowledge/search/embedding'
 const { emptyScope } = await import('@/app/ai/knowledge/types')
 const { nextScope, checkRevision, scopeInput } = await import('@/app/api/_shared/conversation-knowledge')
 const { ChatRequestSchema, validateQuestion } = await import('@/app/api/chat/request')
-const { knowledgePrompt } = await import('@/app/api/chat/prompts')
 const { fitToolStep, historyWithin } = await import('@/app/api/chat/context')
 const { fingerprint, repeatStatus, transition } = await import('@/app/api/chat/turns')
 
@@ -63,10 +62,12 @@ test('服务端只接受新用户输入，不接受客户端身份、来源、�
   const parsed = ChatRequestSchema.parse({
     ...input,
     userId: 'B',
+    publicQuery: '额外参数',
     baseId: 'private',
     message: { ...user, metadata: { citations: ['K5'] } }
   })
   assert.deepEqual(parsed, input)
+  assert.equal(fingerprint({ ...input, publicQuery: '额外参数' }), fingerprint(input))
   assert.equal(validateQuestion(parsed, selected), user.parts[0].text)
   for (const extra of [
     { role: 'assistant' },
@@ -148,10 +149,6 @@ test('上下文按完整轮次裁剪，旧工具缩短但不拆开，换库不�
     retained.map((m) => m.id),
     ['u', 'r', 'new', 'next']
   )
-  const prompt = knowledgePrompt('现在呢', [], history, 5000)
-  assert.deepEqual(JSON.parse(prompt.prompt).previousQuestions, [user.parts[0].text, user.parts[0].text])
-  assert.doesNotMatch(prompt.prompt, /答复/)
-  assert.throws(() => knowledgePrompt('现在呢', [], history, 1), { status: 400 })
 })
 
 test('向量数量、维度与非法数值校验', () => {

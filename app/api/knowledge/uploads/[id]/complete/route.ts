@@ -7,7 +7,7 @@ import { z } from 'zod'
 import { pluginFor } from '@/app/ai/knowledge/import/formats'
 import { PlanError } from '@/app/ai/knowledge/import/limits'
 import { sourceText } from '@/app/ai/knowledge/import/split'
-import { withImportTransaction } from '@/app/ai/knowledge/server/documents'
+import { withImportTransaction } from '@/app/api/knowledge/documents'
 import {
   id,
   claim,
@@ -16,7 +16,7 @@ import {
   importResult,
   uploadLifetime,
   type Version
-} from '@/app/ai/knowledge/server/versions'
+} from '@/app/api/knowledge/versions'
 import { documentStorage, originalKey, temporaryKey, planKey, readOriginal } from '@/app/api/knowledge/storage'
 import { planFile, validatePlan, validateRecognition } from '../../validate-plan'
 
@@ -64,7 +64,7 @@ async function complete(userId: string, versionId: string, payload: unknown) {
       throw new HttpError(409, '未收到识别结果，请检查原任务')
     claim(v, now)
     v.status = 'uploading'
-    await tx.save(v)
+    await tx.saveProgress(v)
     return { v, claimed: true }
   })
   const { v } = reserved
@@ -95,7 +95,7 @@ async function complete(userId: string, versionId: string, payload: unknown) {
       current.uploaded = true
       current.status = 'pending'
       release(current)
-      await tx.save(current)
+      await tx.saveProgress(current)
       return importResult(current, false)
     })
   } catch (error) {
@@ -113,7 +113,7 @@ async function complete(userId: string, versionId: string, payload: unknown) {
       current.errorCode = cause.message
       // 原件存储暂时不可用时，同一请求补传仍可使用已确认的识别结果。
       if (current.preparation === 'worker-cloud' && cause.status !== 503) await tx.pdf.clearRecognition(v.id)
-      await tx.save(current)
+      await tx.saveProgress(current)
     })
     throw cause
   }

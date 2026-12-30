@@ -1,8 +1,8 @@
 import 'server-only'
 import { pluginFor } from '@/app/ai/knowledge/import/formats'
 import { cloudSourceLabels } from '@/app/ai/knowledge/import/pdf'
-import { withImportTransaction, type ImportTx } from '@/app/ai/knowledge/server/documents'
-import { id, pendingUpload, unconfirmedCloudMessage, type Version } from '@/app/ai/knowledge/server/versions'
+import { withImportTransaction, type ImportTx } from '@/app/api/knowledge/documents'
+import { id, pendingUpload, unconfirmedCloudMessage, type Version } from '@/app/api/knowledge/versions'
 import { readOriginal, temporaryKey } from '@/app/api/knowledge/storage'
 import { HttpError } from '@/lib/http'
 import { retryDatabase } from '@/lib/db'
@@ -87,7 +87,7 @@ export async function recognizeUpload(userId: string, versionId: string) {
         current.errorCode = error.message
         // 只有云端已明确结束且结果不可用时才清空任务号。密钥变化、限流或断线仍保留原任务。
         if (error instanceof CloudParseError) await tx.pdf.clearRecognition(version.id)
-        await tx.save(current)
+        await tx.saveProgress(current)
         return result
       }
       if (result.status === 'pending') {

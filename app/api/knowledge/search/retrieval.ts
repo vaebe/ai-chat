@@ -1,5 +1,5 @@
 import { z } from 'zod'
-import { estimateTokens } from '@/app/ai/token-budget'
+import { estimateTokens } from '@/app/api/_shared/token-budget'
 import { tokenize } from './profile.ts'
 import type { KnowledgeCitation, RetrievalItem, RetrievalPreview, RetrievalReport } from '@/app/ai/knowledge/types'
 

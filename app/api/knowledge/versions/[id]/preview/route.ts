@@ -8,8 +8,8 @@ import { previewPageSize } from '@/app/ai/knowledge/import/limits'
 import { maxPages } from '@/app/ai/knowledge/import/pdf'
 import { decodeText, sourceText } from '@/app/ai/knowledge/import/split'
 import type { DocumentPreview } from '@/app/ai/knowledge/types'
-import { withImportTransaction } from '@/app/ai/knowledge/server/documents'
-import { id } from '@/app/ai/knowledge/server/versions'
+import { withImportTransaction } from '@/app/api/knowledge/documents'
+import { id } from '@/app/api/knowledge/versions'
 import { knowledgeError } from '@/app/api/knowledge/response'
 import { documentStorage } from '@/app/api/knowledge/storage'
 
@@ -17,12 +17,8 @@ export async function GET(request: Request, { params }: { params: Promise<{ id: 
   try {
     const userId = await requireUserId()
     const versionId = id.parse((await params).id)
-    const page = z
-      .number()
-      .int()
-      .min(1)
-      .max(maxPages)
-      .parse(Number(new URL(request.url).searchParams.get('page') ?? 1))
+    const query = new URL(request.url).searchParams
+    const page = z.coerce.number().int().min(1).max(maxPages).parse(query.get('page') ?? 1)
     return sendJson({ data: await previewDocument(userId, versionId, page) })
   } catch (error) {
     return sendError(knowledgeError(error))

@@ -39,9 +39,6 @@ function createChat(conversationId: string, onStage: (stage?: KnowledgeStage) =>
   return new Chat<UIMessage>({
     id: conversationId,
     transport: createChatTransport((active) => onStage(active ? 'uploading' : undefined)),
-    onData(part) {
-      if (part.type === 'data-knowledge') onStage((part.data as { stage: KnowledgeStage }).stage)
-    },
     onFinish() {
       onStage()
     }

@@ -106,7 +106,7 @@ test('确认分片时按原页码核对识别正文，拒绝未识别、缺页�
 })
 
 test('云端已发送但尚未收到任务号，上传过期后仍不引导重新上传或重试', async () => {
-  const { progress } = await import('@/app/ai/knowledge/server/versions')
+  const { progress } = await import('@/app/api/knowledge/versions')
   const version = {
     preparation: 'worker-cloud',
     status: 'uploading',

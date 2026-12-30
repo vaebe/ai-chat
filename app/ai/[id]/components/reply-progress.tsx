@@ -7,8 +7,7 @@ import styles from './reply-progress.module.css'
 const stages = {
   uploading: '正在上传附件',
   searching: '正在查找资料',
-  answering: '正在思考',
-  verifying: '正在核对引用'
+  answering: '正在思考'
 }
 
 export function ReplyProgress({ stage = 'answering' }: { stage?: KnowledgeStage }) {
@@ -101,7 +100,8 @@ export function AssistantProgress({
   active: boolean
   stage?: KnowledgeStage
 }) {
-  const answered = message.parts.some((part) => part.type === 'text' && part.text.trim())
+  const currentStep = message.parts.findLastIndex((part) => part.type === 'step-start' || isToolUIPart(part))
+  const answered = message.parts.slice(currentStep + 1).some((part) => part.type === 'text' && part.text.trim())
   const summary = message.parts
     .map((part) => (part.type === 'data-thinking-summary' && typeof part.data === 'string' ? part.data : ''))
     .join('')
@@ -112,7 +112,7 @@ export function AssistantProgress({
       (part) =>
         isToolUIPart(part) &&
         (part.state === 'input-streaming' || part.state === 'input-available') &&
-        ['web_search', 'web_fetch'].includes(getToolName(part))
+        ['search_knowledge', 'web_search', 'web_fetch'].includes(getToolName(part))
     )
   const current = searching ? 'searching' : stage
   if (!summary.trim()) return thinking ? <ReplyProgress stage={current} /> : null

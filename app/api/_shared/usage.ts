@@ -1,3 +1,4 @@
+import 'server-only'
 import { transaction, sql } from '@/lib/db'
 import { HttpError } from '@/lib/http'
 

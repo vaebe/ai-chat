@@ -3,7 +3,7 @@ import { z } from 'zod'
 import { HttpError, missing } from '@/lib/http'
 import type { KnowledgeBase, KnowledgeDocument } from '@/app/ai/knowledge/types'
 import { sql, transaction, type Query } from '@/lib/db'
-import { id, progress, type Version } from '@/app/ai/knowledge/server/versions'
+import { id, progress, type Version } from '@/app/api/knowledge/versions'
 import { lockImports, invalidateBase } from '@/app/api/_shared/conversation-knowledge'
 
 export const baseInput = z.strictObject({
@@ -136,15 +136,16 @@ export async function removeResource(userId: string, resourceId: string, target:
       AND "deletedAt" IS NULL AND ($3::text IS NULL OR id=$3) RETURNING id`,
       [userId, baseId, documentId]
     )
+    const documentIds = docs.map((doc) => doc.id)
     await q(
       `DELETE FROM conversation_summary WHERE "userId"=$1 AND "versionIds" &&
       ARRAY(SELECT id FROM document_version WHERE "userId"=$1 AND "documentId"=ANY($2::text[]))`,
-      [userId, docs.map((doc) => doc.id)]
+      [userId, documentIds]
     )
     await q(
       `UPDATE document_version SET "deletedAt"=now(),"purgeAt"=GREATEST(now(),"leaseUntil")
       WHERE "userId"=$1 AND "documentId"=ANY($2::text[]) AND "deletedAt" IS NULL`,
-      [userId, docs.map((d) => d.id)]
+      [userId, documentIds]
     )
   })
 }
