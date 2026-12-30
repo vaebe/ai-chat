@@ -1,7 +1,8 @@
 import { useCallback } from 'react'
 import { BookOpenText, ChevronDown, Globe } from 'lucide-react'
 import type { KnowledgeCitation } from '@/app/ai/knowledge/types'
-import { documentLocation, readExcerpt } from '@/app/ai/knowledge/excerpts'
+import { readExcerpt } from '@/app/ai/knowledge/api'
+import { documentLocation, excerptUnavailable } from '@/app/ai/knowledge/excerpts'
 import type { WebSource } from '@/app/ai/knowledge/citation-text'
 import { Dialog, DialogContent, DialogTitle, DialogDescription, DialogHeader } from '@/components/ui/dialog'
 import { Source, Sources, SourcesContent, SourcesTrigger } from '@/components/ai-elements/sources'
@@ -94,7 +95,7 @@ export function CitationPreview({
               {data.text}
             </pre>
           </>
-        ) : error === '来源不可用' ? (
+        ) : excerptUnavailable(error) ? (
           <p className="py-8 text-center text-muted-foreground" role="alert">
             来源不可用
           </p>

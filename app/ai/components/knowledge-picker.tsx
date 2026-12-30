@@ -1,7 +1,7 @@
 import { useState } from 'react'
 import Link from 'next/link'
 import { BookOpenText, Check, LibraryBig } from 'lucide-react'
-import { listKnowledgeBases } from '@/app/ai/knowledge/actions'
+import { listKnowledgeBases } from '@/app/ai/knowledge/api'
 import {
   Dialog,
   DialogContent,

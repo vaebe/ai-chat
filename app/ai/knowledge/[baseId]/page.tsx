@@ -6,7 +6,7 @@ import dayjs from 'dayjs'
 import { FileText, Plus, Search, Trash2 } from 'lucide-react'
 import { RetrievalTest } from '../retrieval-report'
 import { toast } from 'sonner'
-import { deleteKnowledgeDocument, getKnowledgeBase } from '@/app/ai/knowledge/actions'
+import { deleteKnowledgeDocument, getKnowledgeBase, isDeleteConflict } from '@/app/ai/knowledge/api'
 import { Preview, ChunkList } from '../document-viewer'
 import { Button } from '@/components/ui/button'
 import {
@@ -112,24 +112,19 @@ function Library({ baseId }: { baseId: string }) {
     if (!deleting || busy) return
     setBusy(true)
     try {
-      const res = await deleteKnowledgeDocument({
-        id: deleting.id,
+      await deleteKnowledgeDocument(deleting.id, {
         name: deleting.name,
         activeVersionId: deleting.active?.id ?? null,
         pendingVersionId: deleting.pending?.id ?? null
       })
-      if (res.code === 409 || res.code === 404) {
-        setDeleting(undefined)
-        await refresh()
-      }
-      if (res.code !== 0) throw new Error(res.msg)
-      setDeleting(undefined)
-      await refresh()
     } catch (error) {
       toast.error(error instanceof Error ? error.message : '删除失败')
+      if (!isDeleteConflict(error)) return
     } finally {
       setBusy(false)
     }
+    setDeleting(undefined)
+    await refresh()
   }
 
   return (
