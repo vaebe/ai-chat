@@ -7,7 +7,6 @@ export const DEFAULT_CONVERSATION_NAME = 'New Chat'
 export type AiConversation = FieldOutputTypes['public']['AiConversation']
 export type AiMessage = FieldOutputTypes['public']['AiMessage']
 export type ChatDraft = PromptInputMessage & {
-  publicQuery?: string
   model: string
   reasoningEffort?: ReasoningEffort
   webSearchEnabled: boolean

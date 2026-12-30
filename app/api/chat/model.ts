@@ -11,6 +11,7 @@ import {
 } from 'ai'
 import { getReasoningEfforts } from '@/app/ai/reasoning'
 import type { Turn } from '@/app/api/chat/turns'
+import type { TurnSources } from './tools/sources.ts'
 import type { ChatInput } from './request.ts'
 import { summaryProvider } from './thinking-summary.ts'
 
@@ -20,7 +21,8 @@ export type ChatContext = {
   turn: Turn
   history: UIMessage[]
   budget: number
-  signal: AbortSignal
+  controller: AbortController
+  sources: TurnSources
 }
 
 // 同一条回答可能有多个文本块。只暂存可能是标签开头的几个字符，其余正文立即返回。
@@ -95,4 +97,22 @@ export function modelSettings(
     // SDK 默认错误日志可能包含请求体，错误转换成用户可读信息后再发送。
     onError: () => {}
   }
+}
+
+// SDK 合并多步用量时可能把某一步的缺项当成 0。逐步核对，断流或缺项时保留未知。
+export function answerUsage(submitted: number, steps: { inputTokens?: number; outputTokens?: number }[]) {
+  function total(key: 'inputTokens' | 'outputTokens') {
+    if (!submitted || steps.length !== submitted) return
+    let sum = 0
+    for (const step of steps) {
+      const value = step[key]
+      if (value === undefined || !Number.isInteger(value) || value < 0) return
+      sum += value
+    }
+    return sum
+  }
+  const inputTokens = total('inputTokens')
+  const outputTokens = total('outputTokens')
+  const totalTokens = inputTokens !== undefined && outputTokens !== undefined ? inputTokens + outputTokens : undefined
+  return { inputTokens, outputTokens, totalTokens }
 }

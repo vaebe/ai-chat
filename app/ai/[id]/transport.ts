@@ -77,7 +77,6 @@ export function createChatTransport(onUploading: (active: boolean) => void): Cha
           model: body?.model,
           reasoningEffort: body?.reasoningEffort,
           scopeRevision: body?.scopeRevision,
-          publicQuery: body?.publicQuery,
           userTools: body?.userTools
         }
       }

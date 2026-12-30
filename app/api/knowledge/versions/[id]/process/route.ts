@@ -1,4 +1,4 @@
-import { RateLimitError } from '@/app/ai/knowledge/server/usage'
+import { RateLimitError } from '@/app/api/_shared/usage'
 import { knowledgeError } from '@/app/ai/knowledge/server/response'
 import { z } from 'zod'
 import { readJson } from '@/lib/http'

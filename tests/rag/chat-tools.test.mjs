@@ -1,0 +1,90 @@
+import './paths.mjs'
+import assert from 'node:assert/strict'
+import { test } from 'node:test'
+
+const { getChatTools } = await import('@/app/api/chat/tools')
+const { chatPrompt } = await import('@/app/api/chat/prompts')
+const { createTurnSources } = await import('@/app/api/chat/tools/sources')
+const { emptyScope } = await import('@/app/ai/knowledge/types')
+
+test('选库与联网独立，四种组合的提示只列出实际可用工具，GitHub 始终可用', () => {
+  for (const [baseId, web, expected] of [
+    [null, false, []],
+    [null, true, ['web_search', 'web_fetch']],
+    ['a', false, ['search_knowledge']],
+    ['a', true, ['web_search', 'web_fetch', 'search_knowledge']]
+  ]) {
+    const turn = { id: 'c', userId: 'u', turnId: 't', scope: { ...emptyScope(), baseId } }
+    const tools = getChatTools(turn, web, createTurnSources(), new AbortController())
+    const names = Object.keys(tools)
+    assert.ok(names.includes('github_get_commit'))
+    assert.deepEqual(names.filter((name) => !name.startsWith('github_')).sort(), expected.sort())
+    const prompt = chatPrompt('2026-12-28 00:00:00', 1798416000000, tools)
+    assert.deepEqual(prompt.match(/(?:github|web|search)_\w+/g), names)
+  }
+})
+
+const { emptySearch } = await import('@/app/api/knowledge/search/retrieval')
+test('未查库没有报告，查过但未命中时模型拿到空结果，页面拿到状态和数量', () => {
+  const sources = createTurnSources()
+  assert.equal(sources.retrieval, undefined)
+  const output = sources.addKnowledge('q1', emptySearch('ready', '请指明要比较的两份文件。', 8))
+  assert.deepEqual(output, { status: 'ready', count: 0 })
+  assert.deepEqual(sources.retrieval, { items: [], elapsedMs: 8, estimatedTokens: 0 })
+  const turn = { id: 'c', userId: 'u', turnId: 't', scope: { ...emptyScope(), baseId: 'a' } }
+  const { search_knowledge: search } = getChatTools(turn, false, sources, new AbortController())
+  const answer = JSON.parse(search.toModelOutput({ toolCallId: 'q1', output }).value)
+  assert.equal(answer.clarification, '请指明要比较的两份文件。')
+  assert.deepEqual(answer.passages, [])
+})
+
+test('跨查询复用段落编号并累计用量，所有入选版本都受保护，公开结果与候选清单不含原文', async () => {
+  const { buildSearchReport, rankPassages } = await import('@/app/api/knowledge/search/retrieval')
+  const hits = ['A', 'B', 'C'].map((id, i) => ({
+    documentId: id,
+    name: id + '.txt',
+    versionId: 'v' + id,
+    chunkId: 'chunk' + id,
+    headingPath: '',
+    text: '内部原文' + id,
+    vectorRank: i + 1,
+    vector: [1],
+    score: 0.9,
+    keywordScore: 0
+  }))
+  const sources = createTurnSources()
+  const first = buildSearchReport(rankPassages(hits.slice(0, 2)), [], undefined, 10)
+  const second = buildSearchReport(rankPassages(hits.slice(1)), [], undefined, 20)
+  sources.addKnowledge('q1', first)
+  const output = sources.addKnowledge('q2', second)
+  assert.deepEqual(output, { status: 'ready', count: 2 })
+  assert.deepEqual(sources.versionIds, ['vA', 'vB', 'vC'])
+  assert.deepEqual(
+    sources.retrieval.items.map((item) => item.ref),
+    ['K1', 'K2', 'K3']
+  )
+  assert.equal(sources.retrieval.elapsedMs, 30)
+  assert.equal(sources.retrieval.estimatedTokens, first.report.estimatedTokens + second.report.estimatedTokens)
+  assert.doesNotMatch(JSON.stringify(sources.retrieval), /内部原文/)
+  const answer = JSON.parse(sources.toModelOutput({ toolCallId: 'q2', output }).value)
+  assert.deepEqual(
+    answer.passages.map((p) => [p.ref, p.text]),
+    [
+      ['K2', '内部原文B'],
+      ['K3', '内部原文C']
+    ]
+  )
+  assert.equal('versionId' in answer.passages[0], false)
+})
+
+test('多步回答用量按整轮相加，未提交或明确拒绝的调用不计，已提交但缺用量时不能把部分数字当总数', async () => {
+  const { answerUsage } = await import('@/app/api/chat/model')
+  const first = { inputTokens: 100, outputTokens: 7 }
+  const second = { inputTokens: 300, outputTokens: 20 }
+  assert.deepEqual(answerUsage(2, [first, second]), { inputTokens: 400, outputTokens: 27, totalTokens: 427 })
+  assert.equal(answerUsage(0, []).totalTokens, undefined)
+  assert.equal(answerUsage(1, [first]).totalTokens, 107)
+  assert.equal(answerUsage(2, [first]).totalTokens, undefined)
+  assert.equal(answerUsage(2, [first, { inputTokens: 70 }]).totalTokens, undefined)
+  assert.equal(answerUsage(2, [first, { ...second, inputTokens: NaN }]).totalTokens, undefined)
+})
