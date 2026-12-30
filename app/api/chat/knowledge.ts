@@ -5,8 +5,8 @@ import type { UsageDetails } from '@/app/ai/knowledge/types'
 import { citationStream } from '@/app/ai/knowledge/citation-text'
 import { citationIds, storedReport } from '@/app/ai/knowledge/server/citations'
 import { isRateLimited, reserveUsage, settleUsage } from '@/app/ai/knowledge/server/usage'
-import { searchKnowledge } from '@/app/ai/knowledge/search/query'
-import { emptySearch, type SearchResult } from '@/app/ai/knowledge/search/retrieval'
+import { searchKnowledge } from '@/app/api/knowledge/search/query'
+import { emptySearch, type SearchResult } from '@/app/api/knowledge/search/retrieval'
 import { estimateTokens } from '@/app/ai/token-budget'
 import { conversationContext } from '@/app/ai/server/history'
 import { checkActive } from '@/app/api/chat/turns'
@@ -106,6 +106,7 @@ export async function knowledgeChat(chat: ChatContext, question: string, track: 
     signal
   } = chat
   const { knowledgeMode, baseIds, scopeRevision } = turn.scope
+  if (baseIds.length !== 1) throw new HttpError(409, '请重新选择一个知识库')
   const messageId = createMessageId()
   const stage = (stage: string) => writer.write({ type: 'data-knowledge', data: { stage }, transient: true })
   const start = { model, availableTools: [], createdAt: Date.now(), turnId: turn.turnId, scopeRevision, knowledgeMode }
@@ -120,10 +121,9 @@ export async function knowledgeChat(chat: ChatContext, question: string, track: 
     const overhead = estimateTokens(JSON.stringify({ question, web: web.pages })) + 640
     result = await searchKnowledge({
       userId: turn.userId,
-      baseIds,
+      baseId: baseIds[0],
       query: question,
       requestId: turn.turnId,
-      previous: context.previous,
       guard: { signal, check: () => checkActive(turn, context.versionIds) },
       budget: Math.max(0, budget - overhead)
     })

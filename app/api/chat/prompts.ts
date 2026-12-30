@@ -2,7 +2,7 @@ import type { UIMessage } from 'ai'
 import { HttpError } from '@/lib/http'
 import type { KnowledgeScope, UsageDetails } from '@/app/ai/knowledge/types'
 import { estimateTokens } from '@/app/ai/token-budget'
-import type { Evidence } from '@/app/ai/knowledge/search/retrieval'
+import type { Evidence } from '@/app/api/knowledge/search/retrieval'
 import { sameScopeHistory } from '@/app/ai/server/history'
 import type { PublicPage } from '@/app/api/chat/context'
 

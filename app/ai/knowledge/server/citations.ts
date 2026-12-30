@@ -1,7 +1,7 @@
 import { sql, type Query } from '@/lib/db'
 import { missing } from '@/lib/http'
 import type { KnowledgeCitation, RetrievalItem, RetrievalReport } from '../types.ts'
-import { passageText } from '../search/retrieval.ts'
+import { passageText } from '@/app/api/knowledge/search/retrieval'
 
 export function citationIds(citations: KnowledgeCitation[]) {
   return citations.map(({ ref, order, documentId, versionId, chunkId }) => ({

@@ -1,13 +1,12 @@
 import { useCallback, useState } from 'react'
 import { ChevronRight, ListFilter, Search } from 'lucide-react'
-import { testRetrieval } from './actions'
+import { testRetrieval, type RetrievalTestResult } from './api'
 import type { KnowledgeCitation, RetrievalPreview, RetrievalReport, UsageDetails } from '@/app/ai/knowledge/types'
 import { Button } from '@/components/ui/button'
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from '@/components/ui/dialog'
 import { Input } from '@/components/ui/input'
 import { ChunkList } from './document-viewer'
 import { ResourceStatus, useResource } from '@/app/ai/components/resource'
-import { resultOf } from '@/lib/http'
 import { documentLocation, readExcerpt } from './excerpts'
 
 function Candidate({ messageId, chunkId }: { messageId: string; chunkId: string }) {
@@ -50,6 +49,7 @@ function Report({
           {citations ? '送入模型' : '预计选用'} {selected} 段
         </span>
         {citations && <span>引用 {citations.length} 段</span>}
+        {'allChunksSelected' in report && <span>{report.allChunksSelected ? '覆盖全部分片' : '未覆盖全部分片'}</span>}
         <span className="ml-auto">
           {report.elapsedMs} ms · 约 {report.estimatedTokens} tokens
         </span>
@@ -195,8 +195,7 @@ export function TurnReport({
 export function RetrievalTest({ baseId, onClose }: { baseId: string; onClose: () => void }) {
   const [location, setLocation] = useState<ChunkLocation>()
   const [query, setQuery] = useState('')
-  const [result, setResult] = useState<RetrievalPreview>()
-  const [notice, setNotice] = useState('')
+  const [result, setResult] = useState<RetrievalTestResult>()
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
   async function search() {
@@ -205,9 +204,8 @@ export function RetrievalTest({ baseId, onClose }: { baseId: string; onClose: ()
     setError('')
     setResult(undefined)
     try {
-      const response = await testRetrieval({ baseIds: [baseId], query: query.trim() })
-      setResult(resultOf(response))
-      setNotice(response.msg)
+      const { data } = await testRetrieval({ baseId, query: query.trim() })
+      setResult(data)
     } catch (error) {
       setError(error instanceof Error ? error.message : '检索失败，请重试')
     } finally {
@@ -259,12 +257,14 @@ export function RetrievalTest({ baseId, onClose }: { baseId: string; onClose: ()
             {error}
           </p>
         )}
-        {result && notice && (
-          <p role="status" className="text-xs text-muted-foreground">
-            {notice}
-          </p>
+        {result && (
+          <>
+            <p role="status" className="text-xs text-muted-foreground">
+              {result.notice ?? '检索完成'}
+            </p>
+            <Report report={result.report} onLocate={setLocation} />
+          </>
         )}
-        {result && <Report report={result} onLocate={setLocation} />}
       </DialogContent>
       {location && <ChunkList baseId={baseId} {...location} onClose={() => setLocation(undefined)} />}
     </Dialog>

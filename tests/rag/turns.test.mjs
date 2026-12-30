@@ -2,7 +2,7 @@ import './paths.mjs'
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 
-const { normalizeVectors } = await import('@/app/ai/knowledge/search/embedding')
+const { normalizeVectors } = await import('@/app/api/knowledge/search/embedding')
 const { emptyScope, nextScope, checkRevision, scopeInput } = await import('@/app/ai/knowledge/server/scope')
 const { ChatRequestSchema, validateQuestion } = await import('@/app/api/chat/request')
 const { knowledgePrompt } = await import('@/app/api/chat/prompts')
