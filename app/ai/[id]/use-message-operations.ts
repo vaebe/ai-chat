@@ -31,8 +31,9 @@ async function generateTitle(id: string, accountId?: string) {
     if (accountId === store.accountId && data) {
       store.renameConversation(id, data.name, DEFAULT_CONVERSATION_NAME)
     }
-  } catch {
-    if (accountId === useConversationStore.getState().accountId) toast.error('自动生成标题失败')
+  } catch (error) {
+    if (accountId !== useConversationStore.getState().accountId) return
+    toast.error(error instanceof ApiError && error.code === 429 ? error.message : '自动生成标题失败')
   }
 }
 

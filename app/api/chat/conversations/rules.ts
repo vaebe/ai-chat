@@ -7,6 +7,7 @@ import type { CitationRef } from '@/app/api/knowledge/versions'
 import type { TurnMeta } from '@/app/api/chat/turns'
 
 export const conversationPageSize = 10
+export const titleRetry = { maxRetries: 2, maxTotalWaitMs: 21_000 }
 
 export function conversationId(id: string) {
   if (!id.trim() || id.length > 128) throw new HttpError(400, '对话参数错误')

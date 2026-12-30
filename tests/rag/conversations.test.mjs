@@ -2,7 +2,9 @@ import './paths.mjs'
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 
-const { conversationId, conversationPage, firstTurnTitle } = await import('@/app/api/chat/conversations/rules')
+const { conversationId, conversationPage, firstTurnTitle, titleRetry } =
+  await import('@/app/api/chat/conversations/rules')
+const { retryBudget, retryDecision } = await import('@/lib/rate-limit')
 
 test('会话地址保留原 ID，空白或超过 128 个字符时拒绝', () => {
   const id = 'a'.repeat(128)
@@ -18,6 +20,14 @@ test('第 11 条只用来判断还有下一页，恰好 10 条时不再翻页', 
   assert.deepEqual(conversationPage([...ten, next]), { list: ten, hasMore: true })
   assert.deepEqual(conversationPage(ten), { list: ten, hasMore: false })
   assert.deepEqual(conversationPage([next]), { list: [next], hasMore: false })
+})
+
+test('标题生成最多重试两次，第一次等待 10 秒后只剩 11 秒', () => {
+  const remainingMs = retryBudget(titleRetry) - 10_000
+  const next = { maxRetries: titleRetry.maxRetries, attempt: 2, remainingMs, random: 0 }
+  assert.equal(retryDecision(next).delayMs, 11_000)
+  assert.equal(retryDecision({ ...next, hintMs: 11_001 }).stop, 'wait_budget_exceeded')
+  assert.equal(retryDecision({ ...next, attempt: 3 }).stop, 'retries_exhausted')
 })
 
 const question = {

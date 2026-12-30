@@ -7,6 +7,7 @@
 ## 会话、选库和检索
 
 - [创建会话](../app/api/chat/conversations/route.ts)传 `{ baseId }`，值为一个库的 ID 或 `null`。[换库或取消](../app/api/chat/conversations/%5Bid%5D/knowledge/route.ts)另传 `expectedRevision`。发消息和申请附件上传时带上 `scopeRevision`。选库版本过期返回 409，刷新后确认选择再发送。
+- [自动标题](../app/api/chat/conversations/%5Bid%5D/title/route.ts)在后台处理。选库首轮直接截取首问。需要模型生成时，只有标题模型明确返回 429 才重试，每次请求最多额外尝试 2 次，累计等待最多 21 秒。取消请求会中断等待和生成。最终受限时返回 HTTP 429，页面只提示一次「自动标题生成受限，可手动改名」，已完成的回答仍可阅读。写入只执行一次，且仅更新仍为默认名称的会话。
 - [发送消息](../app/api/chat/route.ts)用 `POST /api/chat`。开始发送消息流前出错可返回 HTTP 错误状态和纯文本，流内失败发 `error`，回复保存成功才发 `finish`。刷新等待和停止用 `{ id, turnId }` 标识原轮次，分别查状态或取消。
 - [回答模型](../app/api/chat/chat.ts)在建立当前步骤的流时明确返回 429，服务端才自动重试。所有步骤共享每轮 5 次额外尝试和 90 秒等待额度。等待期间页面保持生成状态，主动停止可中断等待，浏览器断开后服务端仍继续处理。最终受限时通过 SSE 发一次 `error`，提示「回答模型限流，请稍后重试」。模型一旦返回流，即使首个事件就报错，也不会重放当前步骤。
 - [手动检索](../app/api/knowledge/search/route.ts)用 `POST /api/knowledge/search`，传 `{ baseId, query }`。[聊天工具](../app/api/chat/tools/knowledge.ts)只让模型提供 `query`，从会话取库，直接调用 [searchKnowledge](../app/api/knowledge/search/query.ts)。1,800 字的上限只适用于查询词。
