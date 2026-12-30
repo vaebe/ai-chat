@@ -1,0 +1,127 @@
+import { HttpError, retryDelay } from './http.ts'
+import { ApiError } from './request.ts'
+
+export class RateLimitError extends HttpError {
+  readonly retryAfterMs?: number
+
+  constructor(message: string, retryAfterMs?: number) {
+    super(429, message)
+    if (retryAfterMs !== undefined && Number.isFinite(retryAfterMs) && retryAfterMs > 0)
+      this.retryAfterMs = retryAfterMs
+  }
+}
+
+export function isRateLimited(error: unknown) {
+  if (error instanceof HttpError) return error.status === 429
+  if (error instanceof ApiError) return error.code === 429 || error.statusCode === 429
+  return typeof error === 'object' && error !== null && 'statusCode' in error && error.statusCode === 429
+}
+
+// Gateway 可能只在 cause 中保留原始响应头。
+export function retryAfterMs(error: unknown, now = Date.now()) {
+  type Failure = { responseHeaders?: Record<string, string> }
+  const sdk = error as (Failure & { cause?: Failure }) | null
+  let longest = error instanceof RateLimitError ? (error.retryAfterMs ?? 0) : 0
+  const client = error instanceof ApiError ? error.headers : undefined
+  for (const headers of [client, sdk?.responseHeaders, sdk?.cause?.responseHeaders]) {
+    if (!headers) continue
+    for (const [name, value] of headers instanceof Headers ? headers : Object.entries(headers)) {
+      if (typeof value !== 'string') continue
+      const key = name.toLowerCase()
+      if (key === 'retry-after') longest = Math.max(longest, retryDelay(value, now) ?? 0)
+      if (key === 'retry-after-ms' && /^\d+$/.test(value.trim()) && Number.isSafeInteger(Number(value)))
+        longest = Math.max(longest, Number(value))
+    }
+  }
+  return longest || undefined
+}
+
+export type RateLimitRetryOptions = {
+  maxRetries: number
+  maxTotalWaitMs?: number
+  signal?: AbortSignal
+  onRetry?: (info: { attempt: number; delayMs: number }) => void
+  diagnostics?: { entry: string; model: string; requestId: string; source: string }
+}
+
+export function retryBudget({ maxRetries, maxTotalWaitMs }: RateLimitRetryOptions) {
+  if (!Number.isSafeInteger(maxRetries) || maxRetries < 0) throw new RangeError('重试次数无效')
+  const budget =
+    maxTotalWaitMs === undefined ? 2500 * maxRetries * (maxRetries + 1) + 3000 * maxRetries : maxTotalWaitMs
+  if (!Number.isSafeInteger(budget) || budget < 0) throw new RangeError('累计等待上限无效')
+  return budget
+}
+
+export function retryDecision(input: {
+  attempt: number
+  maxRetries: number
+  remainingMs: number
+  random: number
+  hintMs?: number
+}) {
+  if (input.attempt > input.maxRetries) return { stop: 'retries_exhausted' }
+  const backoff = input.attempt * 5000 + 1000 + Math.floor(input.random * 2001)
+  const delayMs = Math.max(backoff, input.hintMs ?? 0)
+  if (delayMs > input.remainingMs) return { stop: 'wait_budget_exceeded' }
+  return { delayMs }
+}
+
+function waitForRetry(delayMs: number, signal?: AbortSignal) {
+  signal?.throwIfAborted()
+  return new Promise<void>((resolve, reject) => {
+    const timer = setTimeout(() => {
+      signal?.removeEventListener('abort', abort)
+      resolve()
+    }, delayMs)
+    function abort() {
+      clearTimeout(timer)
+      reject(signal?.reason)
+    }
+    signal?.addEventListener('abort', abort, { once: true })
+  })
+}
+
+export async function withRateLimitRetry<T>(run: () => Promise<T>, options: RateLimitRetryOptions): Promise<T> {
+  const { signal, maxRetries, diagnostics } = options
+  let remainingMs = retryBudget(options)
+  let attempt = 0
+  let outcome = 'failed'
+  function log(result: string, delayMs = 0) {
+    if (!diagnostics) return
+    const { entry, model, requestId, source } = diagnostics
+    console.info('限流处理', JSON.stringify({ entry, model, requestId, source, attempt, delayMs, result }))
+  }
+
+  try {
+    while (true) {
+      signal?.throwIfAborted()
+      try {
+        const result = await run()
+        outcome = 'success'
+        return result
+      } catch (error) {
+        signal?.throwIfAborted()
+        if (!isRateLimited(error)) throw error
+        const decision = retryDecision({
+          maxRetries,
+          remainingMs,
+          attempt: attempt + 1,
+          random: Math.random(),
+          hintMs: retryAfterMs(error)
+        })
+        if (decision.stop !== undefined) {
+          outcome = decision.stop
+          throw error
+        }
+        const { delayMs } = decision
+        attempt++
+        remainingMs -= delayMs
+        log('retry', delayMs)
+        options.onRetry?.({ attempt, delayMs })
+        await waitForRetry(delayMs, signal)
+      }
+    }
+  } finally {
+    log(signal?.aborted ? 'cancelled' : outcome)
+  }
+}

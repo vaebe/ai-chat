@@ -1,4 +1,4 @@
-import { RateLimitError, isRateLimited } from '@/app/api/_shared/usage'
+import { RateLimitError, isRateLimited } from '@/lib/rate-limit'
 import { knowledgeError } from '@/app/api/knowledge/response'
 import { z } from 'zod'
 import { readJson, HttpError, requireSameOrigin } from '@/lib/http'

@@ -9,6 +9,7 @@
 - [创建会话](../app/api/chat/conversations/route.ts)传 `{ baseId }`，值为一个库的 ID 或 `null`。[换库或取消](../app/api/chat/conversations/%5Bid%5D/knowledge/route.ts)另传 `expectedRevision`。发消息和申请附件上传时带上 `scopeRevision`。选库版本过期返回 409，刷新后确认选择再发送。
 - [发送消息](../app/api/chat/route.ts)用 `POST /api/chat`。开始发送消息流前出错可返回 HTTP 错误状态和纯文本，流内失败发 `error`，回复保存成功才发 `finish`。刷新等待和停止用 `{ id, turnId }` 标识原轮次，分别查状态或取消。
 - [手动检索](../app/api/knowledge/search/route.ts)用 `POST /api/knowledge/search`，传 `{ baseId, query }`。[聊天工具](../app/api/chat/tools/knowledge.ts)只让模型提供 `query`，从会话取库，直接调用 [searchKnowledge](../app/api/knowledge/search/query.ts)。1,800 字的上限只适用于查询词。
+- 手动检索每次提交只发一个 HTTP 请求。问题向量化明确收到 429 且用量预占已释放后，服务端复用同一请求标识，最多额外尝试 5 次，累计等待最多 90 秒。每次向量请求单独限时 30 秒。关闭弹窗会取消等待和进行中的请求。最终仍受限时返回 HTTP 429 和 `{ code: 429, msg: '向量服务限流（HTTP 429），请稍后重试' }`，有等待提示时设置 `Retry-After`（向上取整到秒）。页面恢复检索按钮，不自动重发。
 
 ## 新增一个接口
 

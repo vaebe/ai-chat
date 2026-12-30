@@ -1,6 +1,7 @@
 import 'server-only'
 import { sql } from '@/lib/db'
 import { missing } from '@/lib/http'
+import { withRateLimitRetry, type RateLimitRetryOptions } from '@/lib/rate-limit'
 import { embedQuery, type QueryGuard } from './embedding.ts'
 import { indexProfile } from './profile.ts'
 import {
@@ -19,6 +20,7 @@ type SearchInput = {
   query: string
   requestId: string
   guard?: QueryGuard
+  retry?: RateLimitRetryOptions
   budget?: number
 }
 
@@ -33,7 +35,13 @@ export async function searchKnowledge(input: SearchInput): Promise<SearchResult>
   if (search.clarification !== undefined) return empty(search.clarification)
 
   // 比较时分别取候选，避免一份文档挤掉另一份。两份共用同一个问题向量。
-  const vector = await embedQuery(userId, search.question, requestId, guard)
+  const retry = input.retry ?? { maxRetries: 0 }
+  const signal = guard?.signal ?? retry.signal
+  const vector = await withRateLimitRetry(() => embedQuery(userId, search.question, requestId, { ...guard, signal }), {
+    ...retry,
+    signal
+  })
+  signal?.throwIfAborted()
   const { terms, targetIds } = search
   const hits = targetIds
     ? (await Promise.all(targetIds.map((id) => findCandidates(input, vector, terms, id)))).flat()

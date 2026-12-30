@@ -1,23 +1,9 @@
 import 'server-only'
 import { transaction, sql } from '@/lib/db'
 import { HttpError } from '@/lib/http'
+import { RateLimitError } from '@/lib/rate-limit'
 
 export type UsageKey = { userId: string; operation: 'import' | 'query' | 'answer'; requestId: string }
-
-export class RateLimitError extends HttpError {
-  readonly retryAfterMs?: number
-
-  constructor(message: string, retryAfterMs?: number) {
-    super(429, message)
-    if (retryAfterMs !== undefined && Number.isFinite(retryAfterMs) && retryAfterMs > 0)
-      this.retryAfterMs = retryAfterMs
-  }
-}
-
-export function isRateLimited(error: unknown) {
-  if (error instanceof HttpError) return error.status === 429
-  return typeof error === 'object' && error !== null && 'statusCode' in error && error.statusCode === 429
-}
 
 // 仅导入需要跨实例协调并发。查询和回答直接登记用量，不等待导入批次。
 export async function reserveUsage(key: UsageKey, amount: number) {
@@ -47,8 +33,11 @@ export async function settleUsage(key: UsageKey, tokens: number | undefined, rej
       ? tokens
       : null
   const status = rejected ? 'released' : actual === null ? 'unknown' : 'settled'
-  await sql(
-    `UPDATE usage_reservation SET status=$4,actual=$5 WHERE "userId"=$1 AND operation=$2 AND "requestId"=$3 AND status='reserved'`,
+  const rows = await sql(
+    `UPDATE usage_reservation SET status=$4,actual=$5 WHERE "userId"=$1 AND operation=$2 AND "requestId"=$3 AND status='reserved' RETURNING status`,
     [key.userId, key.operation, key.requestId, status, actual]
   )
+  // 不能确认本次预占已结算或释放时，停止查询，避免重复提交。
+  if (key.operation === 'query' && !rows.length) throw new HttpError(503, '无法确认本次检索用量，请稍后核对')
+  return status
 }

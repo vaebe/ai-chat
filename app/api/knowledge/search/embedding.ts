@@ -2,12 +2,13 @@ import 'server-only'
 import { gateway } from '@ai-sdk/gateway'
 import { embedMany } from 'ai'
 import { embeddingModel, dimensions, embeddingBatchSize } from './profile.ts'
-import { isRateLimited, RateLimitError, reserveUsage, settleUsage, type UsageKey } from '@/app/api/_shared/usage'
+import { isRateLimited, RateLimitError, retryAfterMs } from '@/lib/rate-limit'
+import { reserveUsage, settleUsage, type UsageKey } from '@/app/api/_shared/usage'
 import { retryDatabase } from '@/lib/db'
-import { HttpError, retryDelay } from '@/lib/http'
+import { HttpError } from '@/lib/http'
 
 export type QueryGuard = {
-  check: () => Promise<void>
+  check?: () => Promise<void>
   signal?: AbortSignal
 }
 
@@ -21,12 +22,8 @@ export function normalizeVectors(vectors: number[][], count: number, size = dime
   })
 }
 
-// Gateway 将原始 HTTP 错误放进 cause。只提取供应商返回的等待提示。
-function retryAfterMs(error: unknown) {
-  type HttpError = { responseHeaders?: Record<string, string> }
-  const failure = error as HttpError & { cause?: HttpError }
-  return retryDelay(failure.responseHeaders?.['retry-after'] ?? failure.cause?.responseHeaders?.['retry-after'])
-}
+// 仅当实际提交的问题向量化收到 429 时，才向聊天工具标明这个阶段。
+export class QueryEmbeddingRateLimitError extends RateLimitError {}
 
 async function embedBatch(key: UsageKey, values: string[], guard?: QueryGuard) {
   if (values.length < 1 || values.length > embeddingBatchSize || values.some((v) => !v.trim()))
@@ -38,7 +35,7 @@ async function embedBatch(key: UsageKey, values: string[], guard?: QueryGuard) {
   try {
     // 等待额度期间可能已停止，或本轮依赖的资料已删除。
     guard?.signal?.throwIfAborted()
-    if (guard) await guard.check()
+    await guard?.check?.()
     guard?.signal?.throwIfAborted()
     const timeout = AbortSignal.timeout(30000)
     const taskType = key.operation === 'import' ? 'RETRIEVAL_DOCUMENT' : 'RETRIEVAL_QUERY'
@@ -59,8 +56,12 @@ async function embedBatch(key: UsageKey, values: string[], guard?: QueryGuard) {
     if (!submitted) throw error
     if (isRateLimited(error)) {
       rejected = true
-      throw new RateLimitError('向量服务繁忙，请稍后重试', retryAfterMs(error))
+      const hint = retryAfterMs(error)
+      if (key.operation === 'query')
+        throw new QueryEmbeddingRateLimitError('向量服务限流（HTTP 429），请稍后重试', hint)
+      throw new RateLimitError('向量服务繁忙，请稍后重试', hint)
     }
+    guard?.signal?.throwIfAborted()
     // SDK 异常可能包含分片原文，只记录错误类型和状态码。
     const causes = []
     for (let cause = error; cause instanceof Error && causes.length < 4; cause = cause.cause) {
@@ -73,7 +74,12 @@ async function embedBatch(key: UsageKey, values: string[], guard?: QueryGuard) {
     console.error('向量请求失败', key.operation, JSON.stringify(causes))
     throw new HttpError(503, '向量服务暂不可用')
   } finally {
-    await retryDatabase(() => settleUsage(key, tokens, !submitted || rejected))
+    const status = await retryDatabase(() => settleUsage(key, tokens, !submitted || rejected))
+    if (key.operation === 'query')
+      console.info(
+        '检索向量用量',
+        JSON.stringify({ requestId: key.requestId, model: embeddingModel, submitted, rejected, status })
+      )
   }
 }
 

@@ -53,6 +53,6 @@ export function readExcerpt(type: 'citations' | 'candidates', messageId: string,
 
 export type RetrievalTestResult = { report: RetrievalPreview; notice?: string }
 
-export function testRetrieval(input: { baseId: string; query: string }) {
-  return request.post<RetrievalTestResult>('/api/knowledge/search', input)
+export function testRetrieval(input: { baseId: string; query: string }, signal: AbortSignal) {
+  return request.post<RetrievalTestResult>('/api/knowledge/search', input, { signal })
 }

@@ -5,6 +5,8 @@ import { id } from '@/app/api/knowledge/versions'
 import { requireUserId } from '@/lib/auth'
 import { HttpError, readJson, requireSameOrigin } from '@/lib/http'
 import { sendError, sendJson } from '@/lib/response'
+import { QueryEmbeddingRateLimitError } from './embedding'
+import { embeddingModel } from './profile'
 import { checkPreview, searchKnowledge } from './query'
 import { searchQuery } from './retrieval'
 
@@ -19,7 +21,19 @@ export async function POST(request: Request) {
     if (!parsed.success) throw new HttpError(400, '请选择一个知识库并输入 1 至 1800 字的查询词')
 
     const { baseId, query } = parsed.data
-    const result = await searchKnowledge({ userId, baseId, query, requestId: randomUUID() })
+    const requestId = randomUUID()
+    const result = await searchKnowledge({
+      userId,
+      baseId,
+      query,
+      requestId,
+      retry: {
+        maxRetries: 5,
+        maxTotalWaitMs: 90_000,
+        signal: request.signal,
+        diagnostics: { entry: 'manual_search', source: 'gateway', model: embeddingModel, requestId }
+      }
+    })
     const reason = result.status === 'ready' ? result.clarification : unavailable[result.status]
     if (reason) return sendError(new HttpError(409, reason), { report: result.report })
 
@@ -28,6 +42,10 @@ export async function POST(request: Request) {
     const report = { ...result.report, items, allChunksSelected: result.allChunksSelected }
     return sendJson({ data: { report, notice: result.notice } })
   } catch (error) {
-    return sendError(knowledgeError(error, '资料检索失败，请稍后重试'))
+    if (request.signal.aborted) return sendError(new HttpError(499, '检索已取消'))
+    const response = sendError(knowledgeError(error, '资料检索失败，请稍后重试'))
+    if (error instanceof QueryEmbeddingRateLimitError && error.retryAfterMs)
+      response.headers.set('Retry-After', String(Math.ceil(error.retryAfterMs / 1000)))
+    return response
   }
 }

@@ -55,6 +55,9 @@ export async function readJson(request: Request): Promise<unknown> {
 export function retryDelay(value: string | null | undefined, now = Date.now()) {
   const text = value?.trim()
   if (!text) return
-  const ms = /^\d+$/.test(text) ? Number(text) * 1000 : Date.parse(text) - now
+  // Date.parse 会把 -45 等非法秒数解析成年份。HTTP 日期以星期开头。
+  const seconds = /^\d+$/.test(text)
+  if (!seconds && !/^(Mon|Tue|Wed|Thu|Fri|Sat|Sun)[a-z]*,? /i.test(text)) return
+  const ms = seconds ? Number(text) * 1000 : Date.parse(text) - now
   if (ms > 0 && Number.isFinite(new Date(now + ms).getTime())) return ms
 }

@@ -1,4 +1,4 @@
-import { useCallback, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import { ChevronRight, ListFilter, Search } from 'lucide-react'
 import { readExcerpt, testRetrieval, type RetrievalTestResult } from './api'
 import type { KnowledgeCitation, RetrievalPreview, RetrievalReport, UsageDetails } from '@/app/ai/knowledge/types'
@@ -200,18 +200,27 @@ export function RetrievalTest({ baseId, onClose }: { baseId: string; onClose: ()
   const [result, setResult] = useState<RetrievalTestResult>()
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
+  const active = useRef<AbortController | null>(null)
+  useEffect(() => () => active.current?.abort(), [])
+
   async function search() {
-    if (busy || !query.trim()) return
+    if (active.current || !query.trim()) return
+    const controller = new AbortController()
+    active.current = controller
+    const { signal } = controller
     setBusy(true)
     setError('')
     setResult(undefined)
     try {
-      const { data } = await testRetrieval({ baseId, query: query.trim() })
-      setResult(data)
+      const { data } = await testRetrieval({ baseId, query: query.trim() }, signal)
+      if (!signal.aborted) setResult(data)
     } catch (error) {
-      setError(error instanceof Error ? error.message : '检索失败，请重试')
+      if (!signal.aborted) setError(error instanceof Error ? error.message : '检索失败，请重试')
     } finally {
-      setBusy(false)
+      if (!signal.aborted) {
+        active.current = null
+        setBusy(false)
+      }
     }
   }
 
@@ -219,7 +228,10 @@ export function RetrievalTest({ baseId, onClose }: { baseId: string; onClose: ()
     <Dialog
       open
       onOpenChange={(open) => {
-        if (!open) onClose()
+        if (!open) {
+          active.current?.abort()
+          onClose()
+        }
       }}
     >
       <DialogContent className="flex max-h-[85vh] max-w-3xl flex-col gap-4 p-6 data-nested-dialog-open:invisible">
