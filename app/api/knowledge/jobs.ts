@@ -3,7 +3,9 @@ import { sql, transaction } from '@/lib/db'
 import { lockImports } from '@/app/api/_shared/conversation-knowledge'
 import { discardObject, discardUnusedCopies, documentPrefix, temporaryKey } from '@/app/api/knowledge/storage'
 
-const expired = `("cleanedAt" IS NULL AND "purgeAt"<=now() AND ("leaseUntil" IS NULL OR "leaseUntil"<=now()))`
+// 生效版只清理临时副本。删除文档时版本会先标记删除，之后才可回收原件和索引。
+const expired = `("cleanedAt" IS NULL AND "purgeAt"<=now() AND (status<>'ready' OR "deletedAt" IS NOT NULL)
+  AND ("leaseUntil" IS NULL OR "leaseUntil"<=now()))`
 const staleTemp = `("tempCleanedAt" IS NULL
   AND "createdAt" <= now()-interval '24 hours' AND ("uploadUntil" IS NULL OR "uploadUntil"<=now())
   AND ("leaseUntil" IS NULL OR "leaseUntil"<=now()))`
@@ -56,7 +58,7 @@ async function clean({ id, userId }: ExpiredVersion) {
   await sql('UPDATE document_version SET "cleanupAfter"=NULL WHERE id=$1 AND "userId"=$2', [id, userId])
 }
 
-export async function runMaintenance() {
+export async function runKnowledgeMaintenance() {
   const cleanup = await sql<ExpiredVersion>(
     `SELECT id,"userId" FROM document_version WHERE ${due} ORDER BY "createdAt" LIMIT 8`
   )

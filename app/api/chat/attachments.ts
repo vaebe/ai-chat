@@ -8,13 +8,7 @@ import { sql } from '@/lib/db'
 import { checkRevision, readScope } from '@/app/api/_shared/conversation-knowledge'
 import { HttpError, missing } from '@/lib/http'
 import { attachmentLimit, attachmentReference, type AttachmentUpload } from '@/app/ai/message-parts'
-
-// 由账号、会话、消息和完整文件信息推导路径。不能用另一条消息的引用访问原件。
-export function chatObjectKey(userId: string, id: string, turnId: string, part: FileUIPart) {
-  if (attachmentReference(part.url)?.turnId !== turnId) return
-  const digest = hash('sha256', JSON.stringify([userId, id, part.url, part.mediaType, part.filename]))
-  return `messages/${turnId}/${digest}`
-}
+import { chatObjectKey } from './attachments/keys.ts'
 
 export async function authorizeAttachments(userId: string, input: AttachmentUpload) {
   const conversation = await db.orm.public.AiConversation.where({ userId, id: input.id, deletedAt: null })

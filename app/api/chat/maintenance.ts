@@ -2,9 +2,8 @@ import 'server-only'
 import { FilesError } from 'files-sdk'
 import { sql } from '@/lib/db'
 import { db } from '@/lib/prisma'
-import { chatObjectKey } from './attachments.ts'
-import { chatParts } from '@/app/ai/message-parts'
 import { getChatAttachments } from '@/lib/object-storage'
+import { expiredChatAttachments, orphanedChatAttachments } from './attachments/keys.ts'
 
 // 进度存在私有桶，跨 Vercel 实例接着扫。浏览器签名只允许写入 messages/ 下的指定对象。
 const cursorKey = 'maintenance/chat-attachments.cursor'
@@ -19,7 +18,8 @@ async function liveMessages(ids: string[]) {
     .all()
 }
 
-export async function cleanChatAttachments(files = getChatAttachments(), read = liveMessages, now = Date.now()) {
+async function cleanChatAttachments() {
+  const files = getChatAttachments()
   let cursor: string | undefined
   try {
     cursor = await (await files.download(cursorKey, { timeout })).text()
@@ -33,44 +33,9 @@ export async function cleanChatAttachments(files = getChatAttachments(), read = 
     if (!cursor) throw error
     return files.list(options)
   })
-  const candidates = new Map<string, Set<string>>()
-  for (const { key, lastModified } of page.items) {
-    const turnId = /^messages\/([\w-]{1,128})\/[a-f0-9]{64}$/.exec(key)?.[1]
-    // 新请求仅接受近一小时签发的引用，再给上传中断或消息提交留足余量。
-    if (
-      !turnId ||
-      !lastModified ||
-      lastModified <= 0 ||
-      !Number.isSafeInteger(lastModified) ||
-      lastModified >= now - 86_400_000
-    )
-      continue
-    const keys = candidates.get(turnId) ?? new Set<string>()
-    keys.add(key)
-    candidates.set(turnId, keys)
-  }
-
-  let skipped = 0
-  if (candidates.size) {
-    const records = await read([...candidates.keys()])
-    for (const { id, userId, conversationId, conversation, parts } of records) {
-      // 同一轮可能有多次上传，只保留实际落库的引用。记录异常时整轮留待复查。
-      try {
-        if (conversation?.userId !== userId) throw new Error('消息归属异常')
-        for (const part of chatParts.parse(JSON.parse(parts))) {
-          if (part.type !== 'file') continue
-          const key = chatObjectKey(userId, conversationId, id, part)
-          if (!key) throw new Error('附件引用异常')
-          candidates.get(id)?.delete(key)
-        }
-      } catch {
-        candidates.delete(id)
-        skipped++
-      }
-    }
-  }
-
-  const keys = [...candidates.values()].flatMap((set) => [...set])
+  const candidates = expiredChatAttachments(page.items, Date.now())
+  const records = candidates.size ? await liveMessages([...candidates.keys()]) : []
+  const { keys, skipped } = orphanedChatAttachments(candidates, records)
   const results = await Promise.allSettled(keys.map((key) => files.delete(key, { timeout })))
   const failed = results.filter((r) => r.status === 'rejected').length
   // 删除失败的对象留到下一轮全量扫描，避免某个对象阻塞后续页面。
