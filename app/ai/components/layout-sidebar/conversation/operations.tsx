@@ -32,15 +32,22 @@ export function ConversationOperations({ className, conversation }: Conversation
   const [editing, setEditing] = useState(false)
   const inputRef = useRef<HTMLInputElement>(null)
   const [invalid, setInvalid] = useState(false)
+  const [saving, setSaving] = useState(false)
 
-  function handleSave() {
+  async function handleSave() {
+    if (saving) return
     const name = inputRef.current?.value.trim()
     if (!name) {
       setInvalid(true)
       inputRef.current?.focus()
       return
     }
-    if (name !== conversation.name) void updateConversation(conversation, name)
+    if (name !== conversation.name) {
+      setSaving(true)
+      const saved = await updateConversation(conversation.id, name)
+      setSaving(false)
+      if (!saved) return
+    }
     setEditing(false)
   }
 
@@ -90,8 +97,8 @@ export function ConversationOperations({ className, conversation }: Conversation
         </DropdownMenuContent>
       </DropdownMenu>
 
-      <Dialog open={editing} onOpenChange={setEditing}>
-        <DialogContent className="max-w-100" initialFocus={inputRef} finalFocus={triggerRef}>
+      <Dialog open={editing} onOpenChange={saving ? undefined : setEditing}>
+        <DialogContent className="max-w-100" initialFocus={inputRef} finalFocus={triggerRef} showCloseButton={!saving}>
           <DialogHeader>
             <DialogTitle>编辑对话名称</DialogTitle>
           </DialogHeader>
@@ -101,9 +108,10 @@ export function ConversationOperations({ className, conversation }: Conversation
               aria-label="对话名称"
               aria-invalid={invalid}
               defaultValue={conversation.name}
+              readOnly={saving}
               onChange={() => setInvalid(false)}
               onKeyDown={(event) => {
-                if (event.key === 'Enter' && !event.nativeEvent.isComposing) handleSave()
+                if (event.key === 'Enter' && !event.nativeEvent.isComposing) void handleSave()
               }}
             />
             <DialogDescription
@@ -114,10 +122,12 @@ export function ConversationOperations({ className, conversation }: Conversation
             </DialogDescription>
           </div>
           <DialogFooter>
-            <Button type="button" variant="secondary" onClick={() => setEditing(false)}>
+            <Button type="button" variant="secondary" disabled={saving} onClick={() => setEditing(false)}>
               取消
             </Button>
-            <Button onClick={handleSave}>确认</Button>
+            <Button onClick={handleSave} disabled={saving}>
+              {saving ? '保存中…' : '确认'}
+            </Button>
           </DialogFooter>
         </DialogContent>
       </Dialog>

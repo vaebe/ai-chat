@@ -25,16 +25,18 @@ export function useOperations() {
     }
   }
 
-  async function updateConversation(conversation: ConversationListItem, name: string) {
+  async function updateConversation(conversationId: string, name: string) {
     const { accountId } = useConversationStore.getState()
-    renameConversation(conversation.id, name)
-
     try {
-      await updateAiConversation(conversation.id, { name })
+      await updateAiConversation(conversationId, { name })
+      if (accountId !== useConversationStore.getState().accountId) return false
+      renameConversation(conversationId, name)
+      return true
     } catch (error) {
-      if (accountId !== useConversationStore.getState().accountId) return
-      renameConversation(conversation.id, conversation.name, name)
-      toast.error(error instanceof Error ? error.message : '更新对话失败')
+      if (accountId === useConversationStore.getState().accountId) {
+        toast.error(error instanceof Error ? error.message : '更新对话失败')
+      }
+      return false
     }
   }
 
