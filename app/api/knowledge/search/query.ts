@@ -1,6 +1,7 @@
 import 'server-only'
 import { sql } from '@/lib/db'
 import { missing } from '@/lib/http'
+import { importPaused } from '@/app/api/knowledge/versions'
 import { withRateLimitRetry, type RateLimitRetryOptions } from '@/lib/rate-limit'
 import { embedQuery, type QueryGuard } from './embedding.ts'
 import { indexProfile } from './profile.ts'
@@ -50,11 +51,21 @@ export async function searchKnowledge(input: SearchInput): Promise<SearchResult>
   return buildSearchReport(ranked, documents, targetIds, Date.now() - startedAt)
 }
 
+type DocumentRow = (SearchDocument | { id: string | null; versionId: null }) & { pending: boolean; paused: boolean }
+
+export function documentStatus(rows: DocumentRow[]): SearchResult['status'] {
+  if (!rows.length) missing()
+  if (rows.some((row) => row.versionId !== null)) return 'ready'
+  if (rows.some((row) => row.pending && !row.paused)) return 'indexing'
+  if (rows.some((row) => row.paused)) return 'paused'
+  return rows[0].id ? 'failed' : 'empty'
+}
+
 async function readDocuments(userId: string, baseId: string) {
   // 从库开始左连接，区分空库（文档 ID 为空）与无权访问的库（没有行）。
-  type Row = (SearchDocument | { id: string | null; versionId: null }) & { pending: boolean }
-  const rows = await sql<Row>(
-    `SELECT d.id,v.name,v.id AS "versionId",v."totalChunks",p.id IS NOT NULL AS pending
+  const rows = await sql<DocumentRow>(
+    `SELECT d.id,v.name,v.id AS "versionId",v."totalChunks",p.id IS NOT NULL AS pending,
+      COALESCE(p.status='pending' AND p."errorCode"=$4, false) AS paused
     FROM knowledge_base b
     LEFT JOIN knowledge_document d ON d."baseId"=b.id AND d."userId"=b."userId" AND d."deletedAt" IS NULL
     LEFT JOIN document_version v ON v.id=d."activeVersionId" AND v."documentId"=d.id AND v."userId"=d."userId"
@@ -63,19 +74,13 @@ async function readDocuments(userId: string, baseId: string) {
       AND p."deletedAt" IS NULL AND (p.status IN ('pending','indexing')
         OR (p.status='uploading' AND GREATEST(p."leaseUntil",p."uploadUntil")>now()))
     WHERE b."userId"=$1 AND b.id=$2 AND b."deletedAt" IS NULL ORDER BY d.id`,
-    [userId, baseId, indexProfile]
+    [userId, baseId, indexProfile, importPaused]
   )
-  if (!rows.length) missing()
   const documents: SearchDocument[] = []
   for (const row of rows) {
     if (row.versionId !== null) documents.push(row)
   }
-  let status: SearchResult['status'] = 'ready'
-  if (!documents.length) {
-    if (!rows[0].id) status = 'empty'
-    else status = rows.some((row) => row.pending) ? 'indexing' : 'failed'
-  }
-  return { documents, status }
+  return { documents, status: documentStatus(rows) }
 }
 
 // 两路取前 20 条和预览原文前，都必须限定到当前账号、所选库与已发布的版本。

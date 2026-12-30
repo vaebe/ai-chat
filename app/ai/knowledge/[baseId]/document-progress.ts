@@ -9,9 +9,16 @@ export function documentProgress(
   if (live) return { text, inactive: false }
   if (task && !task.endedAt) return { text: task.stage === 'cloud' ? '云端识别中' : '正在导入', inactive: false }
   if (task?.error && task.stage === 'cloud') return { text: '云端识别失败 · ' + task.error, inactive: false }
+  if (version.status === 'paused') {
+    const message = task?.paused && task.error ? task.error : '导入已暂停'
+    return { text: message + ' · ' + text, inactive: !!version.resume && !refreshing }
+  }
   if (version.resume) {
     if (refreshing) return { text: '正在更新文档状态', inactive: false }
-    return { text: [task?.error ?? version.error, text].filter(Boolean).join(' · '), inactive: true }
+    return {
+      text: [(task?.paused ? undefined : task?.error) ?? version.error, text].filter(Boolean).join(' · '),
+      inactive: true
+    }
   }
   if (task?.error) return { text: task.error, inactive: false }
   if (version.status === 'failed') return { text: version.error || '处理失败', inactive: false }

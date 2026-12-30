@@ -4,7 +4,7 @@ import { makePlan, type Section } from './split.ts'
 import { mergePdfPages, pdfPageSequence, type CloudSource, type PdfInspection } from './pdf.ts'
 import { planBytes, PlanError } from './limits.ts'
 import type { ImportResult, PageCounts } from '../types.ts'
-import { indexBatches, type BatchProgress, type Checkpoint } from './index-batches.ts'
+import { indexBatches, type ImportStop, type Checkpoint } from './index-batches.ts'
 import { MAX_BODY_SIZE } from '@/lib/http'
 import { ApiError } from '@/lib/request'
 import {
@@ -32,12 +32,13 @@ export type ImportUpdate = {
   stage: 'read' | 'prepare' | 'upload' | 'cloud' | 'split' | 'submit' | 'index'
   pages?: PageCounts
   usage?: CloudUsage
-  progress?: BatchProgress
+  progress?: Checkpoint
   documentId?: string
   versionId?: string
   retryCloud?: CloudCheckpoint
 }
-export type ImportEvent = ImportUpdate | { done: true } | { error: string }
+export type ImportError = { error: string } & Partial<ImportStop>
+export type ImportEvent = ImportUpdate | { done: true } | ImportError
 export type WorkerInput = ImportInput | CloudCheckpoint | { resume: Checkpoint }
 type Notify = (update: ImportUpdate) => void
 
@@ -78,7 +79,7 @@ function recognitionDetails(pages: PdfInspection['needsRecognition']) {
 }
 
 export async function importFile(input: WorkerInput, notify: Notify) {
-  const onBatch = (progress: BatchProgress) => notify({ stage: 'index', progress })
+  const onBatch = (progress: Checkpoint) => notify({ stage: 'index', progress })
   if ('resume' in input) return indexBatches(input.resume, onBatch, true)
   const { target, mode, cloudSource } = input
   const size = 'file' in input ? input.file.size : input.size
@@ -127,7 +128,7 @@ export async function importFile(input: WorkerInput, notify: Notify) {
     await uploadFile({ url: ticket.url, headers: ticket.headers }, input.file)
   } else if (!ticket.reuseUpload) {
     if (ticket.status === 'ready') return
-    if (ticket.totalChunks && ['failed', 'indexing', 'pending'].includes(ticket.status))
+    if (ticket.totalChunks && ['failed', 'indexing', 'pending', 'paused'].includes(ticket.status))
       return indexBatches(
         {
           id: ticket.versionId,

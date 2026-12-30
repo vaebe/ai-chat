@@ -1,6 +1,6 @@
 import { RateLimitError, isRateLimited } from '@/lib/rate-limit'
 import { knowledgeError } from '@/app/api/knowledge/response'
-import { z } from 'zod'
+import type { z } from 'zod'
 import { readJson, HttpError, requireSameOrigin } from '@/lib/http'
 import { requireUserId } from '@/lib/auth'
 import { sendJson, sendError } from '@/lib/response'
@@ -10,35 +10,50 @@ import {
   id,
   claim,
   progress,
-  indexBatchSize,
+  claimBatchSize,
+  processInput,
   advanceIndexBatch,
   interruptIndexBatch,
   type Version
 } from '@/app/api/knowledge/versions'
-import { embeddingBatchSize } from '@/app/api/knowledge/search/profile'
-import { embedDocuments } from '@/app/api/knowledge/search/embedding'
-
-const input = z.object({ offset: z.number().int().nonnegative(), resume: z.boolean().optional() })
+import { embeddingBatchSize, embeddingModel } from '@/app/api/knowledge/search/profile'
+import { DocumentEmbeddingRateLimitError, embedDocuments } from '@/app/api/knowledge/search/embedding'
 
 export async function POST(request: Request, { params }: { params: Promise<{ id: string }> }) {
+  let requestId: string | undefined
   try {
     requireSameOrigin(request)
     const userId = await requireUserId()
     const versionId = id.parse((await params).id)
-    const { offset, resume } = input.parse(await readJson(request))
-    const batch = await claimIndexBatch(userId, versionId, offset, resume)
+    const input = processInput.parse(await readJson(request))
+    requestId = versionId + '/' + input.offset
+    const batch = await claimIndexBatch(userId, versionId, input)
     if (!batch.texts) return sendJson({ data: progress(batch.version) })
 
     // 向量请求放在两次事务之间，数据库重试时只重做读写。
+    let data
     try {
       if (batch.texts.length !== batch.count) throw new HttpError(409, '文档片段不完整，请重新导入')
       const vectors = await embedDocuments(userId, batch.texts, batch.usageId)
-      return sendJson({ data: await commitIndexBatch(batch.version, vectors) })
+      data = await commitIndexBatch(batch.version, vectors)
     } catch (error) {
-      return sendJson({ data: await recordIndexFailure(batch.version, error) })
+      data = await recordIndexFailure(batch.version, error)
     }
+    console.info(
+      '导入批次',
+      JSON.stringify({ requestId, usageId: batch.usageId, status: data.status, completedChunks: data.completedChunks })
+    )
+    return sendJson({ data })
   } catch (error) {
-    const response = sendError(knowledgeError(error))
+    if (!isRateLimited(error)) return sendError(knowledgeError(error))
+    const source =
+      error instanceof DocumentEmbeddingRateLimitError
+        ? 'gateway'
+        : error instanceof RateLimitError
+          ? 'local'
+          : undefined
+    console.info('导入限流', JSON.stringify({ requestId, source, model: embeddingModel }))
+    const response = sendError(knowledgeError(error), { source, model: embeddingModel })
     if (error instanceof RateLimitError && error.retryAfterMs) {
       response.headers.set('Retry-After', String(Math.ceil(error.retryAfterMs / 1000)))
     }
@@ -46,25 +61,25 @@ export async function POST(request: Request, { params }: { params: Promise<{ id:
   }
 }
 
-function claimIndexBatch(userId: string, versionId: string, offset: number, resume = false) {
+function claimIndexBatch(userId: string, versionId: string, input: z.infer<typeof processInput>) {
+  const usagePrefix = versionId + ':' + Math.floor(input.offset / embeddingBatchSize) + ':'
   return retryDatabase(() =>
     withImportTransaction(userId, async (tx) => {
       const version = await tx.version(versionId)
-      const count = indexBatchSize(version, offset, resume)
-      if (!count) return { version }
+      // 过期租约不能证明上次没有计费。只在原偏移重发时查本批最近的预占。
+      const lastUsage =
+        !input.resume && input.offset === version.completedChunks && (input.autoRetry || version.leaseId)
+          ? await tx.latestBatchUsage(usagePrefix)
+          : null
       const now = Date.now()
-      if (version.leaseUntil && +version.leaseUntil > now) {
-        // 刷新前的请求可能仍在写入。等租约到期后再查原偏移，避免重复计算。
-        if (resume) throw new RateLimitError('当前批次仍在处理中，请稍后重试', +version.leaseUntil - now)
-        return { version }
-      }
+      const count = claimBatchSize(version, input, now, lastUsage)
+      if (!count) return { version }
       if ((await tx.running(new Date(now))) >= 2) throw new RateLimitError('同时最多处理两份文档，请稍后重试')
       claim(version, now)
       version.status = 'indexing'
       await tx.saveProgress(version)
       const texts = await tx.batch(version, count)
-      const usageId = `${version.id}:${Math.floor(offset / embeddingBatchSize)}:${version.leaseId}`
-      return { version, texts, count, usageId }
+      return { version, texts, count, usageId: usagePrefix + version.leaseId }
     })
   )
 }
@@ -90,12 +105,12 @@ async function recordIndexFailure(claimed: Version, error: unknown) {
   const saved = await retryDatabase(() =>
     withImportTransaction(claimed.userId, async (tx) => {
       const current = await tx.version(claimed.id)
-      const next = interruptIndexBatch(current, claimed, limited ? 'pending' : 'failed', message)
+      const next = interruptIndexBatch(current, claimed, limited ? 'pending' : 'failed', limited ? null : message)
       return next ? tx.saveProgress(next) : progress(current)
     })
   )
   // 限流时先提交租约释放和原偏移，再向浏览器返回 429。等待期间不占用并发名额。
-  if (limited && saved.completedChunks === claimed.completedChunks)
+  if (limited && saved.status === 'pending' && saved.completedChunks === claimed.completedChunks)
     throw error instanceof HttpError ? error : new RateLimitError(message)
   return saved
 }

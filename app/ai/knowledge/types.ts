@@ -94,7 +94,7 @@ export type PageCounts = { total: number; cloud: number }
 export type VersionProgress = {
   id: string
   version: number
-  status: 'uploading' | 'pending' | 'indexing' | 'ready' | 'failed' | 'superseded'
+  status: 'uploading' | 'pending' | 'paused' | 'indexing' | 'ready' | 'failed' | 'superseded'
   completedChunks: number
   totalChunks: number
   canReplace: boolean

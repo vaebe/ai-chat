@@ -3,6 +3,7 @@ import type { Query } from '@/lib/db'
 import { randomUUID } from 'node:crypto'
 import { z } from 'zod'
 import { HttpError } from '@/lib/http'
+import { RateLimitError } from '@/lib/rate-limit'
 import type { CloudSource, PdfSelection } from '@/app/ai/knowledge/import/pdf'
 import type { ImportResult, KnowledgeCitation, VersionProgress } from '@/app/ai/knowledge/types'
 import { embeddingBatchSize, indexProfile } from '@/app/api/knowledge/search/profile'
@@ -25,8 +26,17 @@ export const metadata = z.object({
   documentId: id.optional()
 })
 
+export const processInput = z
+  .strictObject({
+    offset: z.number().int().nonnegative(),
+    resume: z.boolean().optional(),
+    autoRetry: z.boolean().optional()
+  })
+  .refine(({ resume, autoRetry }) => !(resume && autoRetry))
+
 export const preparation = z.enum(['worker', 'worker-cloud'])
-export type Version = Pick<VersionProgress, 'id' | 'version' | 'status' | 'totalChunks' | 'completedChunks'> & {
+export type Version = Pick<VersionProgress, 'id' | 'version' | 'totalChunks' | 'completedChunks'> & {
+  status: Exclude<VersionProgress['status'], 'paused'>
   userId: string
   documentId: string
   name: string
@@ -48,11 +58,16 @@ export type Version = Pick<VersionProgress, 'id' | 'version' | 'status' | 'total
 }
 
 export const uploadLifetime = 24 * 60 * 60_000
+export const importPaused = 'import_paused'
+function isPaused(v: Version) {
+  return v.status === 'pending' && v.errorCode === importPaused
+}
+
 export function importResult(v: Version, unchanged: boolean): ImportResult {
   return {
     documentId: v.documentId,
     versionId: v.id,
-    status: v.status,
+    status: isPaused(v) ? 'paused' : v.status,
     unchanged,
     totalChunks: v.totalChunks,
     completedChunks: v.completedChunks
@@ -104,9 +119,33 @@ export function indexBatchSize(v: Version, offset: number, resume = false) {
   if (offset < v.completedChunks || v.status === 'ready' || v.status === 'superseded') return 0
   if (!v.uploaded || !v.totalChunks) throw new HttpError(409, '请重新上传原件')
   if (v.indexProfile !== indexProfile) throw new HttpError(409, '索引配置已变更，请重新导入')
-  if (v.status === 'failed' && !resume) return 0
+  if ((v.status === 'failed' || isPaused(v)) && !resume) return 0
   if (!canResume(v)) throw new HttpError(409, '无法继续处理该版本')
   return Math.min(embeddingBatchSize, v.totalChunks - offset)
+}
+
+export function claimBatchSize(v: Version, input: z.infer<typeof processInput>, now: number, lastUsage: string | null) {
+  const count = indexBatchSize(v, input.offset, input.resume)
+  if (!count) return 0
+  if (v.leaseUntil && +v.leaseUntil > now) {
+    if (input.resume || input.autoRetry) throw new RateLimitError('当前批次仍在处理中，请稍后重试', +v.leaseUntil - now)
+    return 0
+  }
+  if (!input.resume && lastUsage !== null && lastUsage !== 'released')
+    throw new HttpError(409, '本批次已提交或用量待核对，请刷新文档列表')
+  return count
+}
+
+export function pauseIndexBatch(v: Version, offset: number, now: number): Version | null {
+  if (
+    !canResume(v) ||
+    v.completedChunks !== offset ||
+    v.status === 'failed' ||
+    isPaused(v) ||
+    (v.leaseUntil && +v.leaseUntil > now)
+  )
+    return null
+  return { ...v, status: 'pending', errorCode: importPaused, leaseId: null, leaseUntil: null }
 }
 
 export function advanceIndexBatch(current: Version, claimed: Version, count: number, now: number) {
@@ -129,7 +168,7 @@ export function interruptIndexBatch(
   current: Version,
   claimed: Version,
   status: 'pending' | 'failed',
-  errorCode: string
+  errorCode: string | null
 ) {
   if (!claimed.leaseId || current.leaseId !== claimed.leaseId || current.completedChunks !== claimed.completedChunks)
     return null
@@ -154,7 +193,7 @@ export function progress(
   return {
     id: v.id,
     version: v.version,
-    status: interrupted ? 'failed' : v.status,
+    status: interrupted ? 'failed' : isPaused(v) ? 'paused' : v.status,
     completedChunks: v.completedChunks,
     totalChunks: v.totalChunks,
     canReplace: replaceable && !awaitingJob,
@@ -169,7 +208,9 @@ export function progress(
         ? { name: v.name, mode: v.pdfSelection ? 'auto' : 'cloud', source: v.cloudSource ?? 'site' }
         : undefined,
     resume: canResume(v) ? { name: v.name, pages } : undefined,
-    error: v.errorCode ?? (interrupted ? (awaitingJob ? unconfirmedCloudMessage : '上传中断，请重新选择原件') : null)
+    error: isPaused(v)
+      ? null
+      : (v.errorCode ?? (interrupted ? (awaitingJob ? unconfirmedCloudMessage : '上传中断，请重新选择原件') : null))
   }
 }
 

@@ -24,6 +24,7 @@ export function normalizeVectors(vectors: number[][], count: number, size = dime
 
 // 仅当实际提交的问题向量化收到 429 时，才向聊天工具标明这个阶段。
 export class QueryEmbeddingRateLimitError extends RateLimitError {}
+export class DocumentEmbeddingRateLimitError extends RateLimitError {}
 
 async function embedBatch(key: UsageKey, values: string[], guard?: QueryGuard) {
   if (values.length < 1 || values.length > embeddingBatchSize || values.some((v) => !v.trim()))
@@ -59,7 +60,7 @@ async function embedBatch(key: UsageKey, values: string[], guard?: QueryGuard) {
       const hint = retryAfterMs(error)
       if (key.operation === 'query')
         throw new QueryEmbeddingRateLimitError('向量服务限流（HTTP 429），请稍后重试', hint)
-      throw new RateLimitError('向量服务繁忙，请稍后重试', hint)
+      throw new DocumentEmbeddingRateLimitError('向量服务繁忙，请稍后重试', hint)
     }
     guard?.signal?.throwIfAborted()
     // SDK 异常可能包含分片原文，只记录错误类型和状态码。
@@ -75,11 +76,10 @@ async function embedBatch(key: UsageKey, values: string[], guard?: QueryGuard) {
     throw new HttpError(503, '向量服务暂不可用')
   } finally {
     const status = await retryDatabase(() => settleUsage(key, tokens, !submitted || rejected))
-    if (key.operation === 'query')
-      console.info(
-        '检索向量用量',
-        JSON.stringify({ requestId: key.requestId, model: embeddingModel, submitted, rejected, status })
-      )
+    console.info(
+      key.operation === 'query' ? '检索向量用量' : '导入向量用量',
+      JSON.stringify({ requestId: key.requestId, model: embeddingModel, submitted, rejected, status })
+    )
   }
 }
 

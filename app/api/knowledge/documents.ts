@@ -27,6 +27,7 @@ export type ImportTx = {
   saveProgress: (version: Version) => Promise<VersionProgress>
   publishVersion: (version: Version) => Promise<VersionProgress>
   persistChunks: (version: Version, chunks: Chunk[]) => Promise<void>
+  latestBatchUsage: (prefix: string) => Promise<string | null>
   batch: (version: Version, count: number) => Promise<string[]>
   persistBatch: (version: Version, vectors: number[][]) => Promise<void>
   running: (now: Date) => Promise<number>
@@ -230,6 +231,15 @@ function importTx(userId: string, q: Query): ImportTx {
           [v.id, v.indexProfile, JSON.stringify(rows)]
         )
       }
+    },
+    async latestBatchUsage(prefix) {
+      const [row] = await q<{ status: string }>(
+        `SELECT status FROM usage_reservation
+         WHERE "userId"=$1 AND operation='import' AND starts_with("requestId",$2)
+         ORDER BY "createdAt" DESC LIMIT 1`,
+        [userId, prefix]
+      )
+      return row?.status ?? null
     },
     async batch(v, count) {
       const chunks = await q<{ input: string }>(

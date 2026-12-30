@@ -243,3 +243,13 @@ test('多步回答用量按整轮相加，未提交或明确拒绝的调用不�
   assert.equal(answerUsage(2, [first, { inputTokens: 70 }]).totalTokens, undefined)
   assert.equal(answerUsage(2, [first, { ...second, inputTokens: NaN }]).totalTokens, undefined)
 })
+
+test('导入暂停时模型和页面都提示继续导入，不归因于本次限流或零命中', async () => {
+  const { retrievalStatus } = await import('@/app/ai/knowledge/retrieval-status')
+  const sources = createTurnSources()
+  const output = sources.addKnowledge('paused', emptySearch('paused'))
+  const result = JSON.parse(sources.toModelOutput({ toolCallId: 'paused', output }).value)
+  assert.deepEqual(result, { status: 'paused', notice: '导入已暂停，请到知识库继续导入', passages: [] })
+  assert.equal(sources.retrieval, undefined)
+  assert.deepEqual(retrievalStatus('output-available', output), { title: result.notice, badge: '已暂停' })
+})

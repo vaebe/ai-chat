@@ -1,6 +1,6 @@
 import { create } from 'zustand'
 import { nanoid } from 'nanoid'
-import type { ImportInput, ImportEvent, WorkerInput, ImportUpdate } from './import-file'
+import type { ImportInput, ImportEvent, ImportError, WorkerInput, ImportUpdate } from './import-file'
 import type { Checkpoint } from './index-batches'
 import type { PageCounts } from '../types'
 
@@ -17,6 +17,8 @@ export type ImportTask = DocumentTarget &
     startedAt: number
     endedAt?: number
     error?: string
+    paused?: boolean
+    canResume?: boolean
   }
 
 export const useImportTasks = create<{ tasks: ImportTask[] }>(() => ({ tasks: [] }))
@@ -68,18 +70,18 @@ function run(task: ImportTask, input: WorkerInput) {
     task = { ...task, ...patch }
     useImportTasks.setState(({ tasks }) => ({ tasks: tasks.map((t) => (t.id === id ? task : t)) }))
   }
-  function finish(error?: string) {
+  function finish(failure?: ImportError) {
     if (active.get(id) !== worker) return
     active.delete(id)
     worker.terminate()
-    update({ endedAt: Date.now(), error })
+    update({ endedAt: Date.now(), ...failure })
     changed(baseId)
   }
-  worker.onerror = () => finish('解析进程异常，请稍后重试')
-  worker.onmessageerror = () => finish('无法读取解析结果')
+  worker.onerror = () => finish({ error: '解析进程异常，请稍后重试' })
+  worker.onmessageerror = () => finish({ error: '无法读取解析结果' })
   worker.onmessage = ({ data }: MessageEvent<ImportEvent>) => {
     if (active.get(id) !== worker) return
-    if ('error' in data) return finish(data.error)
+    if ('error' in data) return finish(data)
     if ('done' in data) return finish()
     const confirmed = task.stage === 'submit' && data.progress
     update({ ...data, documentId: data.progress?.documentId ?? data.documentId ?? task.documentId })
@@ -89,7 +91,7 @@ function run(task: ImportTask, input: WorkerInput) {
   try {
     worker.postMessage(input)
   } catch {
-    finish('无法启动导入')
+    finish({ error: '无法启动导入' })
   }
 }
 
