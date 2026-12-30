@@ -1,4 +1,4 @@
-import type { getProjectQuota } from './server/quota'
+import type { getProjectQuota } from '@/app/api/config/quota'
 
 export type ProjectQuota = Awaited<ReturnType<typeof getProjectQuota>>
 

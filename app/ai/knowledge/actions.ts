@@ -12,6 +12,7 @@ import {
 } from '@/app/ai/knowledge/server/bases'
 import { previewDocument } from '@/app/ai/knowledge/server/documents'
 import { authorized } from '@/app/ai/knowledge/server/response'
+import { availableCloudSource } from '@/app/api/config/llamaparse'
 
 export async function listKnowledgeBases() {
   return authorized((userId) => listBases(userId))
@@ -25,7 +26,6 @@ export async function updateKnowledgeBase(input: BaseInput & { id: string }) {
 export async function getKnowledgeBase(id: string) {
   return authorized(async (userId) => {
     const details = await baseDetails(userId, id)
-    const { availableCloudSource } = await import('@/app/ai/knowledge/import/server/cloud')
     return { ...details, pdfCloud: await availableCloudSource(userId) }
   })
 }

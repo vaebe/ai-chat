@@ -15,12 +15,10 @@ import {
   DialogTitle
 } from '@/components/ui/dialog'
 import { Input } from '@/components/ui/input'
-import type { ApiResponse } from '@/lib/http'
-import type { LlamaSettings } from './server/llamaparse'
-import { readLlamaSettings, removeLlamaKey, setLlamaSource, testLlamaKey } from './actions'
-import { quotaLabel } from './quota'
-import { readQuota, saveKey } from './api'
 import { ApiError } from '@/lib/request'
+import type { LlamaSettings } from '@/app/api/config/llamaparse'
+import { readLlamaSettings, readQuota, removeLlamaKey, saveKey, setLlamaSource, testLlamaKey } from './api'
+import { quotaLabel } from './quota'
 
 export default function ConfigPage() {
   const { data, error, refresh } = useResource(readLlamaSettings)
@@ -69,15 +67,11 @@ function LlamaCard({ initial }: { initial: LlamaSettings }) {
   const { source, last4 } = settings
   const personal = source === 'personal'
 
-  async function run(action: () => Promise<ApiResponse<LlamaSettings>>, success: string) {
+  async function run(action: () => Promise<{ data: LlamaSettings }>, success: string) {
     if (busy) return
     setBusy(true)
     try {
-      const { code, data, msg } = await action()
-      if (code !== 0 || !data) {
-        toast.error(msg)
-        return
-      }
+      const { data } = await action()
       setSettings(data)
       setEditing(false)
       setRemoving(false)
