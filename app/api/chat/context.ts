@@ -1,5 +1,5 @@
 import type { UIMessage, ModelMessage } from 'ai'
-import { completedTurns } from '@/app/ai/server/history'
+import type { CompletedTurn } from './conversations/rules.ts'
 import { HttpError } from '@/lib/http'
 import { estimateTokens } from '@/app/api/_shared/token-budget'
 import { attachmentReference, maxAttachments } from '@/app/ai/message-parts'
@@ -45,9 +45,10 @@ export function estimateMessageTokens(items: UIMessage['parts'] | ModelMessage[]
 }
 
 // 只裁剪发给模型的副本。每一轮包括工具调用和返回，一起保留或一起丢弃。
-export function historyWithin(history: UIMessage[], budget: number) {
+export function historyWithin(history: CompletedTurn[], budget: number) {
   const kept: UIMessage[] = []
-  for (const [user, assistant] of completedTurns(history).reverse()) {
+  for (let i = history.length - 1; i >= 0; i--) {
+    const { user, assistant } = history[i]
     const parts = assistant.parts.map((part) => {
       if (!('output' in part) || part.state !== 'output-available') return part
       const serialized = JSON.stringify(part.output)
@@ -72,6 +73,21 @@ export function historyWithin(history: UIMessage[], budget: number) {
     kept.unshift(question, { ...assistant, parts })
   }
   return kept
+}
+
+// 摘要按轮次一行，纯附件且没有有效标题时为空。只依赖真正送进模型的那些行。
+export function summaryWithin(earlier: CompletedTurn[], summary: string, budget: number) {
+  const lines = summary.split('\n')
+  for (let i = 0; i < lines.length; i++) {
+    const text = lines.slice(i).join('\n').trim()
+    if (!text) return
+    const message: ModelMessage = { role: 'user', content: '较早的问题和参考资料标题，仅作背景：\n' + text }
+    const tokens = estimateMessageTokens([message])
+    if (tokens <= budget) {
+      const covered = earlier.filter((_, index) => index >= i && lines[index])
+      return { message, tokens, covered }
+    }
+  }
 }
 
 function shortenOutputs(messages: ModelMessage[], limit: number): ModelMessage[] {

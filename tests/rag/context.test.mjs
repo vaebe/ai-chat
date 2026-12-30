@@ -32,11 +32,11 @@ test('普通聊天图片按媒体预留预算，首轮和追问都不按 Base64 
   const budget = 8000
   assert.equal(estimateMessageTokens([file]), estimateMessageTokens([{ ...file, url: 'data:image/png;base64,AA==' }]))
   assert.ok(estimateMessageTokens(user.parts) < budget)
-  const kept = historyWithin([user, reply], budget - estimateMessageTokens(next.parts))
+  const kept = historyWithin([{ user, assistant: reply }], budget - estimateMessageTokens(next.parts))
   assert.deepEqual(kept, [user, reply])
   const input = await convertToModelMessages([...kept, next])
   assert.deepEqual(fitToolStep(input, budget), input)
-  const withoutFile = historyWithin([user, reply], 500)
+  const withoutFile = historyWithin([{ user, assistant: reply }], 500)
   assert.equal(withoutFile[0].parts[0].text, '解释截图')
   assert.match(withoutFile[0].parts[1].text, /已省略/)
   assert.equal(user.parts[0], file)
