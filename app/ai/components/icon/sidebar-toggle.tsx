@@ -1,14 +1,10 @@
 import { Button } from '@/components/ui/button'
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip'
 import { PanelLeftClose, PanelLeftOpen } from 'lucide-react'
-import { useUIStore } from '@/app/ai/store/ui-store'
 
-function SidebarToggleIcon() {
-  const showSidebar = useUIStore((state) => state.showSidebar)
-  const setShowSidebar = useUIStore((state) => state.setShowSidebar)
-
-  const label = showSidebar ? '关闭侧边栏' : '打开侧边栏'
-  const Icon = showSidebar ? PanelLeftClose : PanelLeftOpen
+function SidebarToggleIcon({ expanded, onToggle }: { expanded: boolean; onToggle: () => void }) {
+  const label = expanded ? '关闭侧边栏' : '打开侧边栏'
+  const Icon = expanded ? PanelLeftClose : PanelLeftOpen
 
   return (
     <Tooltip>
@@ -21,9 +17,9 @@ function SidebarToggleIcon() {
           />
         }
         aria-label={label}
-        aria-expanded={showSidebar}
+        aria-expanded={expanded}
         aria-controls="chat-sidebar"
-        onClick={() => setShowSidebar(!showSidebar)}
+        onClick={onToggle}
       >
         <Icon />
       </TooltipTrigger>

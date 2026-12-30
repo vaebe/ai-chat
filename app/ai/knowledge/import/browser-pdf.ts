@@ -1,49 +1,38 @@
 import { HttpError } from '@/lib/http'
-import { pdfPageSequence, textOptions, maxPages, type PdfPage, type PdfParser } from './pdf.ts'
+import { pdfPageSequence, textOptions, maxPages, type PdfPage, type PdfInspection } from './pdf.ts'
 import { countDocumentChars } from './limits.ts'
 import { graphicsCovered, WorkerCanvasFactory } from './pdf-layout.ts'
 import type { PDFDocumentLoadingTask } from 'pdfjs-dist'
 
-export const browserPdf = {
-  id: 'browser',
-  async parse(input) {
-    if (!('bytes' in input)) throw new HttpError(400, '浏览器解析需要 PDF 原件')
-    const { getDocument, GlobalWorkerOptions, OPS, version, VerbosityLevel } = await import('pdfjs-dist')
-    const root = new URL('/pdfjs/' + version + '/', location.origin).href
-    GlobalWorkerOptions.workerSrc = root + 'pdf.worker.min.mjs'
-    // PDF.js 默认从 window 推断地址。专用 Worker 没有 window，显式提供同源解析端口。
-    const port = new Worker(GlobalWorkerOptions.workerSrc, { type: 'module' })
-    const failed = new Promise<never>((_, reject) => {
-      port.onerror = (event) => {
-        event.preventDefault()
-        reject(new HttpError(503, '无法加载 PDF 解析组件，请刷新页面后重试'))
-      }
-    })
-    GlobalWorkerOptions.workerPort = port
-    try {
-      const task = getDocument({
-        ...textOptions,
-        data: input.bytes,
-        CanvasFactory: typeof OffscreenCanvas === 'function' ? WorkerCanvasFactory : undefined,
-        cMapUrl: root + 'cmaps/',
-        standardFontDataUrl: root + 'standard_fonts/',
-        useWorkerFetch: true,
-        verbosity: VerbosityLevel.ERRORS
-      })
-      return { status: 'ready', ...(await Promise.race([readPages(task, OPS), failed])) }
-    } finally {
-      port.terminate()
-      if (GlobalWorkerOptions.workerPort === port) GlobalWorkerOptions.workerPort = null
+export async function inspectPdf(file: File): Promise<PdfInspection> {
+  const bytes = new Uint8Array(await file.arrayBuffer())
+  const { getDocument, GlobalWorkerOptions, OPS, version, VerbosityLevel } = await import('pdfjs-dist')
+  const root = new URL('/pdfjs/' + version + '/', location.origin).href
+  GlobalWorkerOptions.workerSrc = root + 'pdf.worker.min.mjs'
+  // PDF.js 默认从 window 推断地址。专用 Worker 没有 window，显式提供同源解析端口。
+  const port = new Worker(GlobalWorkerOptions.workerSrc, { type: 'module' })
+  const failed = new Promise<never>((_, reject) => {
+    port.onerror = (event) => {
+      event.preventDefault()
+      reject(new HttpError(503, '无法加载 PDF 解析组件，请刷新页面后重试'))
     }
+  })
+  GlobalWorkerOptions.workerPort = port
+  try {
+    const task = getDocument({
+      ...textOptions,
+      data: bytes,
+      CanvasFactory: typeof OffscreenCanvas === 'function' ? WorkerCanvasFactory : undefined,
+      cMapUrl: root + 'cmaps/',
+      standardFontDataUrl: root + 'standard_fonts/',
+      useWorkerFetch: true,
+      verbosity: VerbosityLevel.ERRORS
+    })
+    return await Promise.race([readPages(task, OPS), failed])
+  } finally {
+    port.terminate()
+    if (GlobalWorkerOptions.workerPort === port) GlobalWorkerOptions.workerPort = null
   }
-} satisfies PdfParser
-
-export async function preparePdf(file: File, mode: import('./formats.ts').ParseMode, parser = browserPdf) {
-  if (mode === 'cloud') return { parser: 'cloud' as const }
-  const result = await parser.parse({ bytes: new Uint8Array(await file.arrayBuffer()) })
-  const { pageCount, needsRecognition } = result
-  const pages = pdfPageSequence(result.pages, pageCount)
-  return { parser: 'browser' as const, pageCount, pages, needsRecognition }
 }
 
 // 每页都占原位，待识别原因只留在浏览器。
@@ -109,7 +98,7 @@ export async function readPages(task: PDFDocumentLoadingTask, OPS: typeof import
         page.cleanup()
       }
     }
-    return { pageCount: doc.numPages, pages, needsRecognition }
+    return { pageCount: doc.numPages, pages: pdfPageSequence(pages, doc.numPages), needsRecognition }
   } catch (error) {
     if (error instanceof HttpError) throw error
     if (error instanceof Error && error.name === 'PasswordException') throw new HttpError(400, '请先解除 PDF 密码保护')

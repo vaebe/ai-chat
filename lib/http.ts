@@ -5,13 +5,6 @@ export interface ApiResponse<T = unknown> {
   data?: T
 }
 
-export type PaginationResponse<T> = ApiResponse<{
-  list: T[]
-  total: number
-  currentPage: number
-  totalPages: number
-}>
-
 export class HttpError extends Error {
   status: number
   constructor(status: number, message: string) {

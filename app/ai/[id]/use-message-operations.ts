@@ -3,8 +3,7 @@ import { Chat, useChat } from '@ai-sdk/react'
 import type { UIMessage } from 'ai'
 import { nanoid } from 'nanoid'
 import { toast } from 'sonner'
-import { generateAiConversationTitle } from '@/app/ai/actions'
-import { cancelTurn, getAiMessages, updateConversationKnowledge } from '@/app/ai/api'
+import { cancelTurn, generateAiConversationTitle, getAiMessages, updateConversationKnowledge } from '@/app/ai/api'
 import { ApiError } from '@/lib/request'
 import type { KnowledgeScope } from '@/app/ai/knowledge/types'
 import { DEFAULT_CONVERSATION_NAME, type ChatDraft } from '@/app/ai/conversation'
@@ -26,13 +25,13 @@ import {
 
 async function generateTitle(id: string, accountId?: string) {
   try {
-    const res = await generateAiConversationTitle(id)
+    const { data } = await generateAiConversationTitle(id)
     const store = useConversationStore.getState()
-    if (accountId === store.accountId && res.code === 0 && res.data?.name) {
-      store.renameConversation(id, res.data.name, DEFAULT_CONVERSATION_NAME)
+    if (accountId === store.accountId && data) {
+      store.renameConversation(id, data.name, DEFAULT_CONVERSATION_NAME)
     }
   } catch {
-    toast.error('自动生成标题失败')
+    if (accountId === useConversationStore.getState().accountId) toast.error('自动生成标题失败')
   }
 }
 

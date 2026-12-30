@@ -1,5 +1,5 @@
 import { request } from '@/lib/request'
-import type { AiConversation } from './conversation'
+import type { AiConversation, ConversationListItem } from './conversation'
 import type { ClientMessage } from './context/chat-state'
 import type { KnowledgeScope } from './knowledge/types'
 import type { ChatModel } from './store/input-store'
@@ -18,6 +18,10 @@ export function cancelTurn(key: TurnRequest) {
   return request.post<{ status: TurnStatus }>('/api/chat/turns/cancel', key)
 }
 
+export function getAiConversationList(offset: number) {
+  return request.get<{ list: ConversationListItem[]; hasMore: boolean }>(`/api/chat/conversations?offset=${offset}`)
+}
+
 export function createAiConversation(input: { baseId: string | null }) {
   return request.post<AiConversation & KnowledgeScope>('/api/chat/conversations', input)
 }
@@ -26,6 +30,18 @@ export function getAiMessages(id: string) {
   return request.get<AiConversation & KnowledgeScope & { messages: ClientMessage[] }>(
     `/api/chat/conversations/${encodeURIComponent(id)}`
   )
+}
+
+export function updateAiConversation(id: string, input: { name?: string; desc?: string }) {
+  return request.post<null>(`/api/chat/conversations/${encodeURIComponent(id)}`, input)
+}
+
+export function removeAiConversation(id: string) {
+  return request.post<null>(`/api/chat/conversations/${encodeURIComponent(id)}/delete`)
+}
+
+export function generateAiConversationTitle(id: string) {
+  return request.post<{ name: string; desc: string } | null>(`/api/chat/conversations/${encodeURIComponent(id)}/title`)
 }
 
 export function updateConversationKnowledge(id: string, input: { baseId: string | null; expectedRevision: number }) {

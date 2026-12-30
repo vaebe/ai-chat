@@ -1,0 +1,56 @@
+import './paths.mjs'
+import assert from 'node:assert/strict'
+import { test } from 'node:test'
+
+const { conversationPage, firstTurnTitle } = await import('@/app/api/chat/conversations/rules')
+
+test('第 11 条只用来判断还有下一页，恰好 10 条时不再翻页', () => {
+  const ten = Array.from({ length: 10 }, (_, i) => ({ id: String(i), name: '记录' + i }))
+  const next = { id: '10', name: '下一页首条' }
+  assert.deepEqual(conversationPage([...ten, next]), { list: ten, hasMore: true })
+  assert.deepEqual(conversationPage(ten), { list: ten, hasMore: false })
+  assert.deepEqual(conversationPage([next]), { list: [next], hasMore: false })
+})
+
+const question = {
+  id: 'first',
+  role: 'user',
+  parts: JSON.stringify([{ type: 'text', text: '  🌱一二三四五六七八九十甲乙丙丁戊己庚辛壬癸' }]),
+  metadata: JSON.stringify({ turnId: 'first', turnStatus: 'completed', baseId: null })
+}
+const reply = {
+  id: 'reply',
+  role: 'assistant',
+  parts: JSON.stringify([{ type: 'text', text: '首轮回答' }]),
+  metadata: JSON.stringify({ turnId: 'first', turnStatus: 'completed', answerStatus: 'answered', baseId: null })
+}
+
+test('首轮选库时只截取首问前 18 个字符，没有首问则跳过', () => {
+  const selected = [question, reply].map((item) => ({
+    ...item,
+    metadata: JSON.stringify({ ...JSON.parse(item.metadata), baseId: '手册' })
+  }))
+  assert.deepEqual(firstTurnTitle(selected), { name: '🌱一二三四五六七八九十甲乙丙丁戊己庚', desc: '' })
+  assert.equal(firstTurnTitle([]), null)
+})
+
+test('只有同一轮未选库的完整问答能交给标题模型，截断、缺字段或错轮均截取首问', () => {
+  const { prompt } = firstTurnTitle([question, reply])
+  assert.match(prompt, /一二三四五/)
+  assert.match(prompt, /首轮回答/)
+
+  const fallback = { name: '🌱一二三四五六七八九十甲乙丙丁戊己庚', desc: '' }
+  assert.deepEqual(firstTurnTitle([question]), fallback)
+  assert.deepEqual(firstTurnTitle([{ ...question, metadata: null }, reply]), fallback)
+  for (const change of [
+    { turnId: 'second' },
+    { turnId: undefined },
+    { turnStatus: undefined },
+    { turnStatus: 'cancelled' },
+    { answerStatus: 'partial' },
+    { baseId: '另一个库' }
+  ]) {
+    const metadata = JSON.stringify({ ...JSON.parse(reply.metadata), ...change })
+    assert.deepEqual(firstTurnTitle([question, { ...reply, metadata }]), fallback)
+  }
+})

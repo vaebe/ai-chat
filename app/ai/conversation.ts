@@ -5,6 +5,7 @@ import type { PromptInputMessage } from '@/components/ai-elements/prompt-input'
 export const DEFAULT_CONVERSATION_NAME = 'New Chat'
 
 export type AiConversation = FieldOutputTypes['public']['AiConversation']
+export type ConversationListItem = Pick<AiConversation, 'id' | 'name'>
 export type AiMessage = FieldOutputTypes['public']['AiMessage']
 export type ChatDraft = PromptInputMessage & {
   model: string

@@ -1,8 +1,8 @@
 import { useRouter, useParams } from 'next/navigation'
 import { useConversationStore } from '@/app/ai/store/conversation-store'
 import { useInputStore } from '@/app/ai/store/input-store'
-import { removeAiConversation, updateAiConversation } from '@/app/ai/actions'
-import type { AiConversation } from '@/app/ai/conversation'
+import { removeAiConversation, updateAiConversation } from '@/app/ai/api'
+import type { ConversationListItem } from '@/app/ai/conversation'
 import { toast } from 'sonner'
 
 export function useOperations() {
@@ -11,36 +11,30 @@ export function useOperations() {
   const removeFromStore = useConversationStore((state) => state.removeConversation)
   const renameConversation = useConversationStore((state) => state.renameConversation)
 
-  async function removeConversation(conversation: AiConversation) {
+  async function removeConversation(conversation: ConversationListItem) {
+    const { accountId } = useConversationStore.getState()
     try {
-      const res = await removeAiConversation(conversation.id)
-
-      if (res.code === 0) {
-        removeFromStore(conversation.id)
-        useInputStore.getState().setInputText(conversation.id, '')
-        // 如果删除的是当前对话，跳转到首页
-        if (conversation.id === id) {
-          router.push('/ai')
-        }
-      } else {
-        toast.error('删除对话失败!')
-      }
+      await removeAiConversation(conversation.id)
+      if (accountId !== useConversationStore.getState().accountId) return
+      removeFromStore(conversation.id)
+      useInputStore.getState().setInputText(conversation.id, '')
+      if (conversation.id === id) router.push('/ai')
     } catch (error) {
-      toast.error('删除对话失败!')
-      console.error('删除对话失败:', error)
+      if (accountId !== useConversationStore.getState().accountId) return
+      toast.error(error instanceof Error ? error.message : '删除对话失败')
     }
   }
 
-  async function updateConversation(conversation: AiConversation, name: string) {
+  async function updateConversation(conversation: ConversationListItem, name: string) {
+    const { accountId } = useConversationStore.getState()
     renameConversation(conversation.id, name)
 
     try {
-      const res = await updateAiConversation({ id: conversation.id, name })
-      if (res.code !== 0) throw new Error(res.msg)
+      await updateAiConversation(conversation.id, { name })
     } catch (error) {
+      if (accountId !== useConversationStore.getState().accountId) return
       renameConversation(conversation.id, conversation.name, name)
-      toast.error('更新对话失败!')
-      console.error('更新对话失败:', error)
+      toast.error(error instanceof Error ? error.message : '更新对话失败')
     }
   }
 

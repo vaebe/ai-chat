@@ -2,9 +2,14 @@ import 'server-only'
 import { z } from 'zod'
 import { HttpError } from '@/lib/http'
 import { decodeText, sourceText, maxInputBytes, type Chunk, type Section } from '@/app/ai/knowledge/import/split'
-import { documentChunks, countDocumentChars } from '@/app/ai/knowledge/import/limits'
-import { pdfPages, type PdfPage } from '@/app/ai/knowledge/import/pdf'
+import { documentChunks, countDocumentChars, planBytes } from '@/app/ai/knowledge/import/limits'
+import { pdfPages, type PdfPage, type PdfSelection } from '@/app/ai/knowledge/import/pdf'
 import { pluginFor } from '@/app/ai/knowledge/import/formats'
+
+export const planFile = z.strictObject({
+  size: z.number().int().positive().max(planBytes),
+  digest: z.string().regex(/^[a-f0-9]{64}$/)
+})
 
 const index = z.number().int().nonnegative()
 const label = z
@@ -105,4 +110,15 @@ export function validatePlan(name: string, digest: string, bytes: Uint8Array, in
     lastEnd = endOffset
   }
   return { pages, chunks }
+}
+
+// 识别结果保留子文档页序。部分选页时，逐页比对原文对应位置。
+export function validateRecognition(pages: PdfPage[], selection: PdfSelection | null, stored?: string[]) {
+  if (
+    !stored ||
+    pages.length !== (selection?.pageCount ?? stored.length) ||
+    stored.length !== (selection?.pages.length ?? pages.length) ||
+    stored.some((text, i) => pages[selection ? selection.pages[i] - 1 : i]?.text !== text)
+  )
+    throw new HttpError(400, '云端解析结果与分片不匹配')
 }
