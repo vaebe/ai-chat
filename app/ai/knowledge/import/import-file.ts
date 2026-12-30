@@ -1,7 +1,7 @@
 import { getFileHash, uploadFile } from '@/lib/browser-upload'
 import { pdfCloudDisabled, pluginFor, validateUpload, type ParseMode } from './formats.ts'
 import { makePlan, type Section } from './split.ts'
-import { pdfPageSequence, type CloudSource, type PdfInspection } from './pdf.ts'
+import { mergePdfPages, pdfPageSequence, type CloudSource, type PdfInspection } from './pdf.ts'
 import { planBytes, PlanError } from './limits.ts'
 import type { ImportResult, PageCounts } from '../types.ts'
 import { indexBatches, type BatchProgress, type Checkpoint } from './index-batches.ts'
@@ -34,10 +34,10 @@ export type ImportUpdate = {
   usage?: CloudUsage
   progress?: BatchProgress
   documentId?: string
-  cloudVersionId?: string
+  versionId?: string
   retryCloud?: CloudCheckpoint
 }
-export type ImportEvent = ImportUpdate | { result: ImportResult } | { error: string }
+export type ImportEvent = ImportUpdate | { done: true } | { error: string }
 export type WorkerInput = ImportInput | CloudCheckpoint | { resume: Checkpoint }
 type Notify = (update: ImportUpdate) => void
 
@@ -48,12 +48,13 @@ function canRetryCloud(error: unknown, renew = false) {
   return error.code === -1 || error.code === 429 || error.code >= 500 || (renew && error.code === 409)
 }
 
-async function recognize(versionId: string, notify: Notify, expected?: number) {
+async function recognize(versionId: string, notify: Notify, inspection: PdfInspection | null) {
+  let expected = inspection?.needsRecognition.length
   for (;;) {
     const { data: result } = await recognizeUpload(versionId)
     if (result.status === 'ready') {
       notify({ stage: 'cloud', usage: result.usage })
-      return pdfPageSequence(result.pages, expected)
+      return inspection ? result.pages : pdfPageSequence(result.pages, expected)
     }
     if (result.status !== 'pending') throw new Error('云端识别进度异常，请检查文档状态')
     if (result.pageCount && !expected) {
@@ -121,10 +122,10 @@ export async function importFile(input: WorkerInput, notify: Notify) {
     throw new Error('云端解析未启用，以下页面需要识别。' + recognitionDetails(inspection.needsRecognition))
   })
   if (ticket.url && 'file' in input) {
-    notify({ stage: 'upload', documentId: ticket.documentId, cloudVersionId: local ? undefined : ticket.versionId })
+    notify({ stage: 'upload', documentId: ticket.documentId, versionId: ticket.versionId })
     await uploadFile({ url: ticket.url, headers: ticket.headers }, input.file)
   } else if (!ticket.reuseUpload) {
-    if (ticket.status === 'ready') return ticket
+    if (ticket.status === 'ready') return
     if (ticket.totalChunks && ['failed', 'indexing', 'pending'].includes(ticket.status))
       return indexBatches(
         {
@@ -140,8 +141,8 @@ export async function importFile(input: WorkerInput, notify: Notify) {
   }
   const { versionId, documentId } = ticket
   if (plan === null) {
-    notify({ stage: 'cloud', cloudVersionId: versionId, documentId })
-    const recognized = await recognize(versionId, notify, inspection?.needsRecognition.length).catch((error) => {
+    notify({ stage: 'cloud', versionId, documentId })
+    const recognized = await recognize(versionId, notify, inspection).catch((error) => {
       if (error instanceof ApiError) {
         const details = error.data as { usage?: CloudUsage } | undefined
         if (details?.usage) notify({ stage: 'cloud', usage: details.usage })
@@ -163,14 +164,7 @@ export async function importFile(input: WorkerInput, notify: Notify) {
     })
     if (!inspection) notify({ stage: 'cloud', pages: { total: recognized.length, cloud: recognized.length } })
     try {
-      let merged = recognized
-      if (inspection && pdfSelection) {
-        // 按原页码整页替换。两份结果分别未超限，合并后仍可能超过全文上限。
-        pdfSelection.pages.forEach((page, index) => {
-          inspection.pages[page - 1] = { page, text: recognized[index].text }
-        })
-        merged = pdfPageSequence(inspection.pages, inspection.pageCount)
-      }
+      const merged = inspection ? mergePdfPages(inspection, recognized) : recognized
       plan = split(merged)
     } catch (error) {
       // 分片还会过滤页脚等内容。根据实际分片结果结束失败版本，避免替换被上传授权锁住。
@@ -190,7 +184,7 @@ export async function importFile(input: WorkerInput, notify: Notify) {
     await uploadFile(signed, plan)
     result = (await completeUpload(versionId, { planFile })).data
   }
-  if (result.status === 'ready') return result
+  if (result.status === 'ready') return
   if (result.status !== 'pending' || !result.totalChunks) throw new Error('分片未确认，请重新导入')
   return indexBatches(
     {

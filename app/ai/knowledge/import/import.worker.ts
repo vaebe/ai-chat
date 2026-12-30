@@ -5,8 +5,8 @@ function send(message: ImportEvent) {
 }
 self.onmessage = async ({ data }: MessageEvent<WorkerInput>) => {
   try {
-    const result = await importFile(data, send)
-    send({ result })
+    await importFile(data, send)
+    send({ done: true })
   } catch (error) {
     send({ error: error instanceof Error ? error.message : '文档导入失败' })
   }

@@ -43,11 +43,10 @@ const pdf: DocumentPlugin = {
   cloud: true,
   supportsPdfSelection: true,
   async read(file, mode) {
-    const { preparePdf } = await import('./browser-pdf.ts')
-    const result = await preparePdf(file, mode)
-    if (result.parser === 'cloud') return null
-    if (mode === 'auto' && result.needsRecognition.length) return result
-    return result.pages
+    if (mode === 'cloud') return null
+    const { inspectPdf } = await import('./browser-pdf.ts')
+    const result = await inspectPdf(file)
+    return mode === 'auto' && result.needsRecognition.length ? result : result.pages
   }
 }
 

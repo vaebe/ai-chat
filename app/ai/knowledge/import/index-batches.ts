@@ -1,7 +1,7 @@
 import { retryDelay } from '@/lib/http'
 import { ApiError } from '@/lib/request'
 import { processBatch } from './api.ts'
-import type { ImportResult, VersionProgress } from '../types.ts'
+import type { VersionProgress } from '../types.ts'
 
 export type Checkpoint = Pick<VersionProgress, 'id' | 'completedChunks' | 'totalChunks'> & { documentId: string }
 export type BatchProgress = Checkpoint & {
@@ -11,11 +11,7 @@ export type BatchProgress = Checkpoint & {
 const delays = [5_000, 15_000, 30_000]
 
 // 只重试明确拒绝本次请求的向量批次。超时或响应丢失时不能推断是否计费。
-export async function indexBatches(
-  checkpoint: Checkpoint,
-  notify: (progress: BatchProgress) => void,
-  resume: boolean
-): Promise<ImportResult> {
+export async function indexBatches(checkpoint: Checkpoint, notify: (progress: BatchProgress) => void, resume: boolean) {
   const { id, documentId, totalChunks } = checkpoint
   let offset = checkpoint.completedChunks
   if (!Number.isSafeInteger(offset) || offset < 0 || !Number.isSafeInteger(totalChunks) || offset >= totalChunks)
@@ -54,5 +50,4 @@ export async function indexBatches(
     retries = 0
     resume = false
   }
-  return { versionId: id, documentId, status: 'ready', unchanged: false, totalChunks, completedChunks: offset }
 }

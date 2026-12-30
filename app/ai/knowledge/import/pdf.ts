@@ -8,21 +8,9 @@ export type PdfInspection = {
   pages: PdfPage[]
   needsRecognition: { page: number; reason: string }[]
 }
-export type PdfResult =
-  { status: 'ready'; pages: PdfPage[]; credits?: number | null } | { status: 'pending'; jobId: string }
-export type PdfInput = { bytes: Uint8Array; pageCount?: number; name?: string } | { jobId: string }
-export interface PdfParser {
-  id: string
-  parse(input: PdfInput): Promise<PdfResult>
-}
 
 export const cloudSourceLabels = { site: '站点', personal: '个人' }
 export type CloudSource = keyof typeof cloudSourceLabels
-export interface CloudPdfParser extends PdfParser {
-  label: string
-  source: CloudSource
-  keyHash: string
-}
 
 export const maxPages = 2000
 
@@ -44,6 +32,16 @@ export function pdfPageSequence(input: unknown, expected?: number): PdfPage[] {
     return { page: index + 1, text: item.text as string }
   })
   return pages
+}
+
+// 缺页按子文档顺序一一对应，整页替换。合并后重新检查全文长度。
+export function mergePdfPages(inspection: PdfInspection, recognized: PdfPage[]) {
+  const selected = pdfPageSequence(recognized, inspection.needsRecognition.length)
+  const pages = inspection.pages.slice()
+  inspection.needsRecognition.forEach(({ page }, index) => {
+    pages[page - 1] = { page, text: selected[index].text }
+  })
+  return pdfPageSequence(pages, inspection.pageCount)
 }
 
 // 完整文档还必须含正文。是否能产生有效片段，由分片时过滤页脚等内容后确定。

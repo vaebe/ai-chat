@@ -22,7 +22,7 @@ import { KnowledgeFrame } from '../frame'
 import { ResourceStatus, useResource } from '@/app/ai/components/resource'
 import {
   currentProgress,
-  onImportChange,
+  onDocumentsChanged,
   resumeImport,
   retryCloudImport,
   startImport,
@@ -92,16 +92,13 @@ function RetryWithFile({
 function Library({ baseId }: { baseId: string }) {
   const getDetail = useCallback(() => getKnowledgeBase(baseId), [baseId])
   const { data, error, refresh } = useResource(getDetail)
-  const [progress, setProgress] = useState(currentProgress)
   const tasks = useImportTasks((state) => state.tasks)
+  const progress = currentProgress(tasks)
   const [refreshing, startRefresh] = useTransition()
   useEffect(
     () =>
-      onImportChange((id, batch) => {
-        if (id !== baseId) return
-        setProgress(currentProgress())
-        // 原件与分片确认后、Worker 结束时，同步服务端保留的版本。
-        if (!batch) startRefresh(refresh)
+      onDocumentsChanged((id) => {
+        if (id === baseId) startRefresh(refresh)
       }),
     [refresh, baseId]
   )
@@ -164,14 +161,14 @@ function Library({ baseId }: { baseId: string }) {
           )}
           <ul className="divide-y">
             {data.documents.map((doc) => {
-              const live = doc.pending && progress.get(doc.pending.id)
+              const task = doc.pending && progress.get(doc.pending.id)
+              const running = !!task && !task.endedAt
+              const live = running ? task.progress : undefined
               const version = doc.pending && live ? { ...doc.pending, ...live } : doc.pending
-              const cloudTask =
-                version && tasks.find((task) => task.baseId === baseId && task.cloudVersionId === version.id)
-              const running = !!live || (!!cloudTask && !cloudTask.endedAt)
-              const retry = !running && !version?.resume && (cloudTask?.retryCloud || version?.retryCloud)
-              const status = version && documentProgress(version, { live: !!live, refreshing, cloudTask })
-              const failed = !running && (version?.status === 'failed' || !!cloudTask?.error)
+              const retry =
+                !running && !version?.resume && (task?.retryCloud || (task?.stage !== 'cloud' && version?.retryCloud))
+              const status = version && documentProgress(version, { live: !!live, refreshing, task })
+              const failed = !running && (version?.status === 'failed' || !!task?.error)
               const resume = version?.resume
               return (
                 <li key={doc.id} className="flex items-center gap-4 py-5">
@@ -234,22 +231,18 @@ function Library({ baseId }: { baseId: string }) {
                         继续导入
                       </Button>
                     )}
-                    {retry && cloudTask?.retryCloud && (
-                      <Button variant="outline" onClick={() => retryCloudImport(cloudTask)}>
+                    {retry && task?.retryCloud && (
+                      <Button variant="outline" onClick={() => retryCloudImport(task)}>
                         重试
                       </Button>
                     )}
-                    {retry && !cloudTask?.retryCloud && version?.retryCloud && (
+                    {retry && !task?.retryCloud && version?.retryCloud && (
                       <RetryWithFile doc={doc} baseName={data.base.name} retry={version.retryCloud} />
                     )}
                     {!running &&
                       (!version || status?.inactive || failed || version.status === 'uploading') &&
-                      (!retry || version?.canReplace) && (
-                        <Button
-                          variant="ghost"
-                          disabled={version?.canReplace === false && !status?.inactive}
-                          onClick={() => setImporting(doc)}
-                        >
+                      (version?.canReplace !== false || status?.inactive) && (
+                        <Button variant="ghost" onClick={() => setImporting(doc)}>
                           {doc.active || resume ? '替换' : '重新上传'}
                         </Button>
                       )}

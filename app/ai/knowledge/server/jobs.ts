@@ -1,7 +1,7 @@
 import 'server-only'
 import { sql, transaction } from '@/lib/db'
 import { lockImports } from '@/app/api/_shared/conversation-knowledge'
-import { discardObject, discardUnusedCopies, documentPrefix, temporaryKey } from './storage.ts'
+import { discardObject, discardUnusedCopies, documentPrefix, temporaryKey } from '@/app/api/knowledge/storage'
 
 const expired = `("cleanedAt" IS NULL AND "purgeAt"<=now() AND ("leaseUntil" IS NULL OR "leaseUntil"<=now()))`
 const staleTemp = `("tempCleanedAt" IS NULL

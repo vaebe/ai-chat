@@ -4,7 +4,7 @@ import { randomUUID } from 'node:crypto'
 import { z } from 'zod'
 import { HttpError } from '@/lib/http'
 import type { CloudSource, PdfSelection } from '@/app/ai/knowledge/import/pdf'
-import type { KnowledgeCitation, VersionProgress } from '@/app/ai/knowledge/types'
+import type { ImportResult, KnowledgeCitation, VersionProgress } from '@/app/ai/knowledge/types'
 import { indexProfile } from '@/app/api/knowledge/search/profile'
 
 export const id = z
@@ -47,6 +47,26 @@ export type Version = Pick<VersionProgress, 'id' | 'version' | 'status' | 'total
   uploadUntil: Date | null
 }
 
+export const uploadLifetime = 24 * 60 * 60_000
+export function importResult(v: Version, unchanged: boolean): ImportResult {
+  return {
+    documentId: v.documentId,
+    versionId: v.id,
+    status: v.status,
+    unchanged,
+    totalChunks: v.totalChunks,
+    completedChunks: v.completedChunks
+  }
+}
+
+export function pendingUpload(v: Version) {
+  if (v.uploaded || v.status !== 'uploading' || !v.uploadUntil || +v.uploadUntil <= Date.now() || v.leaseId)
+    throw new HttpError(409, '上传已结束或过期，请检查文档状态')
+  return v
+}
+
+export const unconfirmedCloudMessage = '云端提交结果尚未确认，请先核对，避免重复扣费'
+
 // 直传时只有上传授权，确认原件时才有处理租约。确认失败后允许立即替换，插入新版时会同时作废旧版。
 export function canReplace(v: Version, now: number) {
   return (
@@ -73,6 +93,7 @@ export function progress(
 ): VersionProgress {
   const replaceable = canReplace(v, now)
   const interrupted = v.status === 'uploading' && replaceable
+  const awaitingJob = v.preparation === 'worker-cloud' && v.status === 'uploading' && v.cloudBlocked
   const pages = v.pageCount
     ? {
         total: v.pageCount,
@@ -85,7 +106,7 @@ export function progress(
     status: interrupted ? 'failed' : v.status,
     completedChunks: v.completedChunks,
     totalChunks: v.totalChunks,
-    canReplace: replaceable,
+    canReplace: replaceable && !awaitingJob,
     retryCloud:
       v.preparation === 'worker-cloud' &&
       v.indexProfile === indexProfile &&
@@ -93,11 +114,11 @@ export function progress(
       !v.leaseId &&
       v.cloudBlocked === false &&
       (v.status === 'uploading' || v.status === 'failed') &&
-      +v.createdAt + 86_400_000 > now
+      +v.createdAt + uploadLifetime > now
         ? { name: v.name, mode: v.pdfSelection ? 'auto' : 'cloud', source: v.cloudSource ?? 'site' }
         : undefined,
     resume: canResume(v) ? { name: v.name, pages } : undefined,
-    error: v.errorCode ?? (interrupted ? '上传中断，请重新上传原件' : null)
+    error: v.errorCode ?? (interrupted ? (awaitingJob ? unconfirmedCloudMessage : '上传中断，请重新选择原件') : null)
   }
 }
 
