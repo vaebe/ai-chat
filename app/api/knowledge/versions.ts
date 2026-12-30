@@ -180,38 +180,62 @@ export function checkClaim(v: Version, claimId: string | null, now: number) {
   }
 }
 
+export type VersionSource = { baseId: string | null; documentVersionIds?: string[] }
+
+export function versionsMatch(source: VersionSource, owners: ReadonlyMap<string, string>) {
+  return (source.documentVersionIds ?? []).every((id) => !!source.baseId && owners.get(id) === source.baseId)
+}
+
 // 续聊只使用当前生效的资料。已被替换但仍在保留期内的旧版本只能用于回看和在途回答。
 const activeDocuments = `
   JOIN knowledge_document d ON d.id=v."documentId" AND d."userId"=v."userId" AND d."activeVersionId"=v.id
   JOIN knowledge_base b ON b.id=d."baseId" AND b."userId"=d."userId"
-  WHERE v."userId"=$1 AND b.id=$2 AND v.status='ready' AND v.uploaded
+  WHERE v."userId"=$1 AND v.status='ready' AND v.uploaded
     AND v."deletedAt" IS NULL AND v."cleanedAt" IS NULL AND d."deletedAt" IS NULL AND b."deletedAt" IS NULL`
 
-export async function activeVersions(q: Query, userId: string, baseId: string | null, ids: string[]) {
-  if (!ids.length) return []
-  const rows = await q<{ id: string }>(
-    `SELECT v.id FROM document_version v ${activeDocuments} AND v.id=ANY($3::text[])`,
-    [userId, baseId, ids]
+export function versionIds(sources: VersionSource[]) {
+  return [...new Set(sources.flatMap((source) => source.documentVersionIds ?? []))].sort()
+}
+
+export async function activeVersions(q: Query, userId: string, ids: string[]) {
+  if (!ids.length) return new Map<string, string>()
+  const rows = await q<{ id: string; baseId: string }>(
+    `SELECT v.id,d."baseId" FROM document_version v ${activeDocuments} AND v.id=ANY($2::text[])`,
+    [userId, ids]
   )
-  return rows.map((row) => row.id)
+  return new Map(rows.map((row) => [row.id, row.baseId]))
 }
 
 export type CitationRef = Pick<KnowledgeCitation, 'documentId' | 'versionId' | 'chunkId'>
 
-// 历史记录只存引用标识。逐项核对分片、版本和文档，忽略未引用的候选和回放时补齐的标签。
-export async function citationTitles(q: Query, userId: string, baseId: string | null, refs: CitationRef[]) {
+// 只批量取标题，按引用所在轮次的库、版本、文档、分片核验，不读取历史正文。
+export async function citationTitles(
+  q: Query,
+  userId: string,
+  sources: (VersionSource & { citations?: CitationRef[] })[]
+) {
   const titles = new Map<CitationRef, string>()
-  if (!refs.length) return titles
-  const rows = await q<CitationRef & { name: string }>(
-    `SELECT v.name,c.id AS "chunkId",d.id AS "documentId",v.id AS "versionId"
+  const chunks = sources.flatMap((source) => source.citations?.map((ref) => ref.chunkId) ?? [])
+  if (!chunks.length) return titles
+  const rows = await q<CitationRef & { name: string; baseId: string }>(
+    `SELECT v.name,d."baseId",c.id AS "chunkId",d.id AS "documentId",v.id AS "versionId"
     FROM document_chunk c JOIN document_version v ON v.id=c."versionId" ${activeDocuments}
-    AND c.id=ANY($3::text[])`,
-    [userId, baseId, [...new Set(refs.map((ref) => ref.chunkId))]]
+    AND c.id=ANY($2::text[])`,
+    [userId, [...new Set(chunks)]]
   )
   const labels = new Map(rows.map((row) => [row.chunkId, row]))
-  for (const ref of refs) {
-    const label = labels.get(ref.chunkId)
-    if (label && label.documentId === ref.documentId && label.versionId === ref.versionId) titles.set(ref, label.name)
+  for (const source of sources) {
+    for (const ref of source.citations ?? []) {
+      const label = labels.get(ref.chunkId)
+      if (
+        label &&
+        label.baseId === source.baseId &&
+        label.documentId === ref.documentId &&
+        label.versionId === ref.versionId &&
+        source.documentVersionIds?.includes(ref.versionId)
+      )
+        titles.set(ref, label.name)
+    }
   }
   return titles
 }

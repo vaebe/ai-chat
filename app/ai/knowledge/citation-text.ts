@@ -60,6 +60,15 @@ function createCitationTextMapper(transform: (text: string) => string) {
   }
 }
 
+// 历史正文也可能跨文本块写完一个编号，代码示例仍按原样传给模型。
+export function stripCitationNumbers(citations: { order: number }[] = [], web: { order: number }[] = []) {
+  const markers = new Set([
+    ...citations.map((item) => '〔' + item.order + '〕'),
+    ...web.map((item) => '〔网' + item.order + '〕')
+  ])
+  return createCitationTextMapper((text) => text.replace(/〔网?\d+〕/g, (token) => (markers.has(token) ? '' : token)))
+}
+
 // 模型可能跨多个 token 写完 [K1]，编号只对正文生效。
 export function citationStream(sources: { knowledge: Omit<KnowledgeCitation, 'order'>[]; web: WebSource[] }) {
   const webSources: WebSource[] = []
