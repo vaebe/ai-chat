@@ -1,7 +1,7 @@
 import type { UIMessage, ModelMessage } from 'ai'
 import { completedTurns } from '@/app/ai/server/history'
 import { HttpError } from '@/lib/http'
-import { estimateTokens } from '@/app/ai/token-budget'
+import { estimateTokens } from '@/app/api/_shared/token-budget'
 import { attachmentReference, maxAttachments } from '@/app/ai/message-parts'
 
 export const maxAnswerTokens = 4096
@@ -115,25 +115,4 @@ export function fitToolStep(messages: ModelMessage[], budget: number) {
     } else high = limit - 1
   }
   return best
-}
-
-export type PublicPage = { url: string; title: string; snippet?: string; published_at?: string }
-
-// 只让公开结果占有限空间，网页界面和模型采用同一编号，避免截断后错位。
-export function fitWebResults(pages: PublicPage[], budget: number) {
-  const web: PublicPage[] = []
-  for (const page of pages.slice(0, 6)) {
-    if (!/^https?:\/\//i.test(page.url) || page.url.length > 2048) continue
-    const next = {
-      url: page.url,
-      title: page.title.slice(0, 180),
-      snippet: page.snippet?.slice(0, 650),
-      published_at: page.published_at?.slice(0, 50)
-    }
-    const cost = estimateTokens(JSON.stringify(next)) + 24
-    if (cost > budget) continue
-    budget -= cost
-    web.push(next)
-  }
-  return web
 }

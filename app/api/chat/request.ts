@@ -17,14 +17,12 @@ export const ChatRequestSchema = z.object({
   model: z.string().trim().min(1).max(256),
   reasoningEffort: reasoningEffortSchema.optional(),
   userTools: z.object({ enableWebSearch: z.boolean().optional() }).optional(),
-  publicQuery: z.string().trim().min(1).max(200).optional(),
   scopeRevision: z.number().int().nonnegative().optional()
 })
 export type ChatInput = z.infer<typeof ChatRequestSchema>
 
 export function validateQuestion(input: ChatInput, scope: KnowledgeScope) {
   checkRevision(scope, input.scopeRevision)
-  if (input.publicQuery && !scope.baseId) throw new HttpError(400, '当前模式不支持公开搜索')
   const question = input.message.parts.flatMap((part) => (part.type === 'text' ? [part.text] : [])).join('\n')
   if (
     scope.baseId &&

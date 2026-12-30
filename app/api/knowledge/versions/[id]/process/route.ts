@@ -1,10 +1,10 @@
+import { RateLimitError, isRateLimited } from '@/app/api/_shared/usage'
+import { knowledgeError } from '@/app/ai/knowledge/server/response'
 import { z } from 'zod'
 import { readJson, HttpError, requireSameOrigin } from '@/lib/http'
 import { requireUserId } from '@/lib/auth'
 import { sendJson, sendError } from '@/lib/response'
 import { retryDatabase } from '@/lib/db'
-import { RateLimitError, isRateLimited } from '@/app/ai/knowledge/server/usage'
-import { knowledgeError } from '@/app/ai/knowledge/server/response'
 import { withImportTransaction } from '@/app/api/knowledge/documents'
 import {
   id,

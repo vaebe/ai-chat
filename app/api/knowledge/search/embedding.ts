@@ -2,13 +2,7 @@ import 'server-only'
 import { gateway } from '@ai-sdk/gateway'
 import { embedMany } from 'ai'
 import { embeddingModel, dimensions, embeddingBatchSize } from './profile.ts'
-import {
-  isRateLimited,
-  RateLimitError,
-  reserveUsage,
-  settleUsage,
-  type UsageKey
-} from '@/app/ai/knowledge/server/usage'
+import { isRateLimited, RateLimitError, reserveUsage, settleUsage, type UsageKey } from '@/app/api/_shared/usage'
 import { retryDatabase } from '@/lib/db'
 import { HttpError, retryDelay } from '@/lib/http'
 

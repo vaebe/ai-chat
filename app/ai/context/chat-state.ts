@@ -4,7 +4,7 @@ import type { UIMessage } from 'ai'
 import type { ChatDraft } from '@/app/ai/conversation'
 import type { KnowledgeScope, KnowledgeCitation, RetrievalReport, UsageDetails } from '@/app/ai/knowledge/types'
 
-export type KnowledgeStage = 'uploading' | 'searching' | 'answering' | 'verifying'
+export type KnowledgeStage = 'uploading' | 'searching' | 'answering'
 export type ChatMetadata = {
   turnId?: string
   thinkingElapsedMs?: number
@@ -13,7 +13,7 @@ export type ChatMetadata = {
   deadline?: number
   scopeRevision?: number
   baseId?: string | null
-  answerStatus?: 'answered' | 'partial' | 'insufficient' | 'unverified' | 'failed' | 'cancelled'
+  answerStatus?: 'answered' | 'partial' | 'failed' | 'cancelled'
   citations?: KnowledgeCitation[]
   webSources?: { url: string; title: string; order?: number }[]
   retrieval?: RetrievalReport

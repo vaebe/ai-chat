@@ -21,7 +21,6 @@ import { AssistantProgress, ReplyProgress } from './reply-progress'
 import { Actions, Action } from '@/components/ai-elements/actions'
 import { Loading } from '@/components/loading'
 import { Tool, ToolContent, ToolHeader, ToolInput, getStatusBadge } from '@/components/ai-elements/tool'
-import { Source, Sources, SourcesContent, SourcesTrigger } from '@/components/ai-elements/sources'
 import { toast } from 'sonner'
 
 function handleCopy(text: string) {
@@ -71,11 +70,7 @@ export const MessageList = ({ messages, status, loading = false, stage }: Messag
               {message.role === 'assistant' && (
                 <>
                   <Brand className="mb-3 text-xl text-gold" />
-                  <AssistantProgress
-                    message={message}
-                    active={waiting && isLastMessage && stage !== 'verifying'}
-                    stage={stage}
-                  />
+                  <AssistantProgress message={message} active={waiting && isLastMessage} stage={stage} />
                 </>
               )}
               <ToolsInfo message={message} />
@@ -86,16 +81,10 @@ export const MessageList = ({ messages, status, loading = false, stage }: Messag
                 </p>
               )}
               {message.role === 'user' && !replies.has(message.id) && <MissingReply message={message} />}
-              {message.role === 'assistant' &&
-                (message.metadata as ChatMetadata | undefined)?.turnStatus === 'completed' && (
-                  <WebSearchInfo message={message} />
-                )}
             </div>
           ))}
 
-          {waiting && (messages.at(-1)?.role !== 'assistant' || stage === 'verifying') && (
-            <ReplyProgress stage={stage} />
-          )}
+          {waiting && messages.at(-1)?.role !== 'assistant' && <ReplyProgress stage={stage} />}
         </div>
       </ConversationContent>
       <ConversationScrollButton aria-label="回到底部" />
@@ -143,7 +132,7 @@ const IMessage = ({ message, isDone, isLastMessage, messageIndex }: IMessageProp
   if (!showText && !files.length && !info?.answerStatus) return null
 
   const showCopyAction = showText && (isLastMessage ? isDone : message.role === 'assistant')
-  const showReport = completed && info && (info.retrieval || info.usageDetails)
+  const showReport = completed && info?.turnStatus === 'completed' && info.retrieval
   return (
     <>
       <Message from={message.role}>
@@ -200,7 +189,6 @@ const IMessage = ({ message, isDone, isLastMessage, messageIndex }: IMessageProp
         )}
       </Message>
       {completed && info?.notice && <p className="mt-2 text-sm text-muted-foreground">{info.notice}</p>}
-      {completed && info?.answerStatus === 'unverified' && <p className="mt-2 text-sm text-gold">未能核对依据</p>}
       {completed && info?.answerStatus === 'cancelled' && (
         <p className="mt-2 text-sm text-muted-foreground">已停止，回答未完成</p>
       )}
@@ -232,60 +220,39 @@ const IMessage = ({ message, isDone, isLastMessage, messageIndex }: IMessageProp
   )
 }
 
-interface ToolsInfoProps {
-  message: UIMessage
+function toolTitle(name: string, output: unknown) {
+  const labels: Record<string, string> = {
+    search_knowledge: '检索知识库',
+    web_search: '搜索网页',
+    web_fetch: '读取网页'
+  }
+  const title = labels[name] ?? name
+  if (!output || typeof output !== 'object' || !('count' in output) || typeof output.count !== 'number') return title
+  const { status } = output as { status?: string }
+  if (status === 'indexing') return '知识库正在建立索引'
+  if (status === 'empty') return '知识库暂无文档'
+  if (status === 'failed') return title + '失败'
+  if (name === 'search_knowledge') return output.count ? `知识库选用 ${output.count} 段` : '知识库未找到相关段落'
+  return `${title} · ${output.count} 条`
 }
 
-const WebSearchInfo = ({ message }: ToolsInfoProps) => {
-  const sources = new Map<string, string>()
-  for (const part of message.parts) {
-    if (!isToolUIPart(part) || !['web_search', 'web_fetch'].includes(getToolName(part))) continue
+function ToolsInfo({ message }: { message: UIMessage }) {
+  const tools = message.parts.filter(isToolUIPart)
+  const lastTool = tools.at(-1)
+  if (!lastTool) return null
 
-    // 历史搜索消息可能直接存储了结果数组。
-    const { output } = part
-    const results = output && typeof output === 'object' && 'results' in output ? output.results : output
-    if (!Array.isArray(results)) continue
-    for (const result of results) {
-      if (result?.error || typeof result?.url !== 'string' || !/^https?:\/\//i.test(result.url)) continue
-      const title = typeof result.title === 'string' && result.title.trim()
-      sources.set(result.url, title || sources.get(result.url) || result.url)
-    }
-  }
-
-  if (sources.size === 0) {
-    return null
-  }
-
-  return (
-    <Sources>
-      <SourcesTrigger count={sources.size} />
-      <SourcesContent>
-        {Array.from(sources, ([url, title]) => (
-          <Source href={url} title={title} key={url} />
-        ))}
-      </SourcesContent>
-    </Sources>
-  )
-}
-
-const ToolsInfo = ({ message }: ToolsInfoProps) => {
-  const tools = message.parts.filter((item) => item.type === 'dynamic-tool')
-
-  const lastTool = tools[tools.length - 1]
-
-  if (!lastTool) {
-    return null
-  }
-
+  const title = toolTitle(getToolName(lastTool), lastTool.output)
   return (
     <Tool defaultOpen={false}>
-      <ToolHeader state={lastTool.state} type={`tool-${lastTool.toolName}`} />
+      <ToolHeader state={lastTool.state} type={`tool-${getToolName(lastTool)}`} title={title} />
       <ToolContent>
         <ul>
-          {tools.map((item, index) => (
-            <li key={index}>
+          {tools.map((item) => (
+            <li key={item.toolCallId}>
               <div className="flex items-center justify-between gap-3 px-4 pt-4">
-                <p className="min-w-0 text-sm wrap-anywhere text-secondary-foreground">{item.toolName}</p>
+                <p className="min-w-0 text-sm wrap-anywhere text-secondary-foreground">
+                  {toolTitle(getToolName(item), item.output)}
+                </p>
                 {getStatusBadge(item.state)}
               </div>
               <ToolInput input={item.input} />
