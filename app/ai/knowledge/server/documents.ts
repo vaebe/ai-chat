@@ -8,7 +8,7 @@ import { decodeText, sourceText, type Chunk } from '@/app/ai/knowledge/import/sp
 import { pluginFor } from '@/app/ai/knowledge/import/formats'
 import { previewPageSize } from '@/app/ai/knowledge/import/limits'
 import { maxPages } from '@/app/ai/knowledge/import/pdf'
-import { documentStorage, type FileStore } from './storage.ts'
+import { documentStorage } from '@/app/api/knowledge/storage'
 import { tokenize } from '@/app/api/knowledge/search/profile'
 import { transaction, type Query } from '@/lib/db'
 
@@ -33,10 +33,6 @@ export type ImportTx = {
   persistBatch: (version: Version, vectors: number[][]) => Promise<void>
   running: (now: Date) => Promise<number>
 }
-export type ImportStore = {
-  atomic: <T>(userId: string, fn: (tx: ImportTx) => Promise<T>) => Promise<T>
-}
-
 const weightedKeywords = `setweight(to_tsvector('simple',title),'A') || setweight(to_tsvector('simple',body),'B')`
 
 function keywordParts(chunk: { prefix: string; text: string }) {
@@ -251,12 +247,11 @@ function importTx(userId: string, q: Query): ImportTx {
   }
 }
 
-export const documentStore: ImportStore = {
-  atomic: (userId, fn) =>
-    transaction(async (q) => {
-      await lockImports(q, userId)
-      return fn(importTx(userId, q))
-    })
+export function withImportTransaction<T>(userId: string, fn: (tx: ImportTx) => Promise<T>) {
+  return transaction(async (q) => {
+    await lockImports(q, userId)
+    return fn(importTx(userId, q))
+  })
 }
 
 // 只在已锁定、已校验归属的版本事务内调用。预览正文单独读取，列表与向量批次不加载全文。
@@ -321,12 +316,10 @@ function pdfStore(q: Query) {
 export async function previewDocument(
   userId: string,
   versionId: string,
-  page?: number,
-  store = documentStore,
-  files: Pick<FileStore, 'get'> = documentStorage
+  page?: number
 ): Promise<{ name: string; text: string; pages?: number; startOffset?: number }> {
   if (page !== undefined) z.number().int().min(1).max(maxPages).parse(page)
-  const initial = await store.atomic(userId, async (tx) => {
+  const initial = await withImportTransaction(userId, async (tx) => {
     const v = await tx.version(id.parse(versionId))
     if (!v.uploaded || v.status !== 'ready') return missing()
     if (v.preparation === 'worker-cloud' || pluginFor(v.name).output === 'pages')
@@ -335,7 +328,7 @@ export async function previewDocument(
   })
   if (initial.cached) return { name: initial.name, text: initial.text, pages: initial.pages }
   const { v } = initial
-  const bytes = await files.get(v.objectKey, v.size)
+  const bytes = await documentStorage.get(v.objectKey, v.size)
   if (bytes.length !== v.size || hash('sha256', bytes) !== v.digest) throw new HttpError(409, '文档原件校验失败')
   const plugin = pluginFor(v.name)
   const content =
@@ -344,7 +337,7 @@ export async function previewDocument(
       : await plugin.read(new File([new Uint8Array(bytes)], v.name), 'browser')
   if (typeof content !== 'string' && !Array.isArray(content)) throw new HttpError(409, '原文不可用，请重新导入')
   const text = typeof content === 'string' ? content : sourceText(content)
-  const current = await store.atomic(userId, (tx) => tx.version(v.id))
+  const current = await withImportTransaction(userId, (tx) => tx.version(v.id))
   if (current.status !== 'ready') return missing()
   const pages = Math.max(1, Math.ceil(text.length / previewPageSize))
   if (page !== undefined && page > pages) throw new HttpError(400, '预览页码超出范围')

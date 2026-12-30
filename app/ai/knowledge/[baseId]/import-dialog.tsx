@@ -16,7 +16,7 @@ import {
 } from '@/components/ui/dialog'
 import { Input } from '@/components/ui/input'
 import { Textarea } from '@/components/ui/textarea'
-import { currentProgress, startImport } from '../import/import-session'
+import { currentProgress, startImport, useImportTasks } from '../import/import-session'
 
 interface ImportDialogProps {
   baseId: string
@@ -40,8 +40,12 @@ export function ImportDialog({ baseId, baseName, documents, pdfCloud, target, on
   const plugin = findPlugin(name)
   const isPdf = plugin?.supportsPdfSelection
   const parseMode = cloudSelected && pdfCloud && plugin?.cloud ? 'cloud' : isPdf ? 'auto' : 'browser'
+  const tasks = useImportTasks((state) => state.tasks)
+  const progress = currentProgress(tasks)
   function busy(doc: KnowledgeDocument) {
-    return !!doc.pending && (!doc.pending.canReplace || currentProgress().has(doc.pending.id))
+    if (!doc.pending) return false
+    const task = progress.get(doc.pending.id)
+    return !doc.pending.canReplace || (!!task && !task.endedAt)
   }
   function changed() {
     setChoice('')

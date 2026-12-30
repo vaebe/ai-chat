@@ -23,7 +23,7 @@ import {
 import { Input } from '@/components/ui/input'
 import { Textarea } from '@/components/ui/textarea'
 import type { KnowledgeBase } from '@/app/ai/knowledge/types'
-import { onImportChange } from './import/import-session'
+import { onDocumentsChanged } from './import/import-session'
 import { KnowledgeFrame } from './frame'
 import { ResourceStatus, useResource } from '@/app/ai/components/resource'
 
@@ -32,13 +32,7 @@ type BaseAction = { type: 'create' } | { type: 'edit' | 'delete'; base: Knowledg
 export default function KnowledgePage() {
   const { data: bases, error, refresh } = useResource(listKnowledgeBases)
   const [action, setAction] = useState<BaseAction>()
-  useEffect(
-    () =>
-      onImportChange((_, progress) => {
-        if (!progress) void refresh()
-      }),
-    [refresh]
-  )
+  useEffect(() => onDocumentsChanged(refresh), [refresh])
 
   return (
     <KnowledgeFrame onCreate={bases ? () => setAction({ type: 'create' }) : undefined}>

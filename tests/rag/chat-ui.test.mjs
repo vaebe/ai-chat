@@ -311,9 +311,9 @@ test('回放保留消息与出处版本，只为已核对编号建立原文链�
 test('云端识别失败覆盖列表中滞后的上传状态，重试后清除旧错误', () => {
   const version = { status: 'uploading', retryCloud: { name: '手册.pdf' } }
   const options = { live: false, refreshing: false }
-  const cloudTask = { stage: 'cloud', endedAt: 1, error: '暂时不可用' }
-  assert.equal(documentProgress(version, { ...options, cloudTask }).text, '云端识别失败 · 暂时不可用')
-  assert.equal(documentProgress(version, { ...options, cloudTask: { stage: 'cloud' } }).text, '云端识别中')
+  const task = { stage: 'cloud', endedAt: 1, error: '暂时不可用' }
+  assert.equal(documentProgress(version, { ...options, task }).text, '云端识别失败 · 暂时不可用')
+  assert.equal(documentProgress(version, { ...options, task: { stage: 'cloud' } }).text, '云端识别中')
   assert.match(documentProgress(version, options).text, /重新选择原文件/)
   assert.equal(documentProgress({ status: 'uploading' }, options).text, '等待完成上传')
 })
@@ -472,4 +472,25 @@ test('配置卡只展示可确认的点数，区分项目共享剩余、已用�
   assert.equal(quotaLabel({ used: 1240, remaining: null }), '本月项目已用 1,240 点')
   assert.equal(quotaLabel({ used: 0.0001, remaining: null }), '本月项目已用 0.0001 点')
   assert.equal(quotaLabel(null), '额度暂不可见')
+})
+
+test('索引中断时列表显示浮窗中的错误，刷新之后按已确认分片数继续', () => {
+  const version = { status: 'pending', totalChunks: 40, completedChunks: 16, resume: { name: '手册.pdf' } }
+  const task = { stage: 'index', error: '网络请求失败', endedAt: 1 }
+  assert.deepEqual(documentProgress(version, { live: false, refreshing: false, task }), {
+    text: '网络请求失败 · 已处理 16 / 40 段',
+    inactive: true
+  })
+})
+
+test('文档和浮窗共享当前版本的上传状态与暂停原因', async () => {
+  const { currentProgress } = await import('@/app/ai/knowledge/import/import-session')
+  const tasks = [
+    { versionId: 'new', stage: 'upload' },
+    { progress: { id: 'old', completedChunks: 16 }, stage: 'index', error: '请求中断', endedAt: 1 }
+  ]
+  const versions = currentProgress(tasks)
+  assert.equal(versions.get('new')?.stage, 'upload')
+  assert.equal(versions.get('old')?.error, '请求中断')
+  assert.equal(versions.get('old')?.progress.completedChunks, 16)
 })
