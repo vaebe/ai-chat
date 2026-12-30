@@ -4,6 +4,7 @@ import { HttpError } from '../lib/http.ts'
 import { ApiError } from '../lib/request.ts'
 import {
   createTurnRetryBudget,
+  errorStatusCode,
   isRateLimited,
   RateLimitError,
   retryAfterMs,
@@ -56,6 +57,16 @@ test('只接受服务端、SDK 或客户端明确的数值 429', () => {
     new ApiError('429', -1, 0)
   ])
     assert.equal(isRateLimited(error), false)
+})
+
+test('限流诊断只保留当前错误明确提供的数值状态码', () => {
+  assert.equal(errorStatusCode(new ApiError('', 429, 200)), 429)
+  assert.equal(errorStatusCode(new HttpError(409, '')), 409)
+  assert.equal(errorStatusCode({ statusCode: 429 }), 429)
+  assert.equal(errorStatusCode({ statusCode: 503 }), 503)
+  assert.equal(errorStatusCode(new Error('429')), undefined)
+  assert.equal(errorStatusCode({ statusCode: '429' }), undefined)
+  assert.equal(errorStatusCode(new ApiError('', -1, 0)), undefined)
 })
 
 test('多个等待提示取最大值，支持毫秒、秒、HTTP 日期和不同大小写', () => {

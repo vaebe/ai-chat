@@ -136,6 +136,11 @@ export function claimBatchSize(v: Version, input: z.infer<typeof processInput>, 
   return count
 }
 
+export function resumeWhileBusy(v: Version, input: z.infer<typeof processInput>): Version | null {
+  if (!input.resume || input.offset !== v.completedChunks || !isPaused(v)) return null
+  return { ...v, errorCode: null }
+}
+
 export function pauseIndexBatch(v: Version, offset: number, now: number): Version | null {
   if (
     !canResume(v) ||

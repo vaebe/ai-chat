@@ -11,10 +11,16 @@ export class RateLimitError extends HttpError {
   }
 }
 
+export function errorStatusCode(error: unknown) {
+  if (error instanceof HttpError) return error.status
+  if (error instanceof ApiError && error.code === 429) return 429
+  if (typeof error !== 'object' || error === null || !('statusCode' in error)) return
+  const code = error.statusCode
+  if (typeof code === 'number' && Number.isInteger(code) && code >= 100 && code <= 599) return code
+}
+
 export function isRateLimited(error: unknown) {
-  if (error instanceof HttpError) return error.status === 429
-  if (error instanceof ApiError) return error.code === 429 || error.statusCode === 429
-  return typeof error === 'object' && error !== null && 'statusCode' in error && error.statusCode === 429
+  return errorStatusCode(error) === 429
 }
 
 // Gateway 可能只在 cause 中保留原始响应头。
@@ -99,10 +105,10 @@ export async function withRateLimitRetry<T>(run: () => Promise<T>, options: Rate
   let remainingMs = retryBudget(options)
   let attempt = 0
   let outcome = 'failed'
-  function log(result: string, delayMs = 0) {
+  function log(result: string, delayMs = 0, statusCode?: number) {
     if (!diagnostics) return
     const { entry, model, requestId, source } = diagnostics
-    console.info('限流处理', JSON.stringify({ entry, model, requestId, source, attempt, delayMs, result }))
+    console.info('限流处理', JSON.stringify({ entry, model, requestId, source, attempt, delayMs, result, statusCode }))
   }
 
   try {
@@ -110,7 +116,7 @@ export async function withRateLimitRetry<T>(run: () => Promise<T>, options: Rate
       signal?.throwIfAborted()
       try {
         const result = await run()
-        outcome = 'success'
+        log(signal?.aborted ? 'cancelled' : 'success')
         return result
       } catch (error) {
         signal?.throwIfAborted()
@@ -129,12 +135,13 @@ export async function withRateLimitRetry<T>(run: () => Promise<T>, options: Rate
         const { delayMs } = decision
         attempt++
         remainingMs -= delayMs
-        log('retry', delayMs)
+        log('retry', delayMs, 429)
         options.onRetry?.({ attempt, delayMs })
         await waitForRetry(delayMs, signal)
       }
     }
-  } finally {
-    log(signal?.aborted ? 'cancelled' : outcome)
+  } catch (error) {
+    log(signal?.aborted ? 'cancelled' : outcome, 0, errorStatusCode(error))
+    throw error
   }
 }

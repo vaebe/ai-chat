@@ -695,6 +695,14 @@ test('文档和浮窗共享当前版本的上传状态与暂停原因', async ()
   assert.equal(versions.get('old')?.progress.completedChunks, 16)
 })
 
+test('只有暂停文档时也能打开检索测试查看原因，空库或仅在处理时仍禁用', async () => {
+  const { canTestRetrieval } = await import('@/app/ai/knowledge/retrieval-status')
+  assert.equal(canTestRetrieval(0, [{ pending: { status: 'paused' } }]), true)
+  assert.equal(canTestRetrieval(1, [{ pending: null }]), true)
+  assert.equal(canTestRetrieval(0, []), false)
+  assert.equal(canTestRetrieval(0, [{ pending: { status: 'indexing' } }]), false)
+})
+
 test('暂停刷新后保留已处理段数，只有确认可恢复才开放继续，续跑时显示正常进度', () => {
   const version = { status: 'paused', completedChunks: 16, totalChunks: 40, resume: { name: '手册.pdf' } }
   const options = { live: false, refreshing: false }

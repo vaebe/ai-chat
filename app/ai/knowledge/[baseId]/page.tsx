@@ -5,6 +5,7 @@ import { useParams } from 'next/navigation'
 import dayjs from 'dayjs'
 import { FileText, Plus, Search, Trash2 } from 'lucide-react'
 import { RetrievalTest } from '../retrieval-report'
+import { canTestRetrieval } from '../retrieval-status'
 import { toast } from 'sonner'
 import { deleteKnowledgeDocument, getKnowledgeBase, isDeleteConflict } from '@/app/ai/knowledge/api'
 import { Preview, ChunkList } from '../document-viewer'
@@ -139,7 +140,11 @@ function Library({ baseId }: { baseId: string }) {
             <p className="mr-auto text-sm text-muted-foreground">
               {data.base.readyCount} / {data.base.documentCount} 份可用
             </p>
-            <Button variant="outline" disabled={!data.base.readyCount} onClick={() => setTesting(true)}>
+            <Button
+              variant="outline"
+              disabled={!canTestRetrieval(data.base.readyCount, data.documents)}
+              onClick={() => setTesting(true)}
+            >
               <Search />
               检索测试
             </Button>

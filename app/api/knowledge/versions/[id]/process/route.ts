@@ -11,6 +11,7 @@ import {
   claim,
   progress,
   claimBatchSize,
+  resumeWhileBusy,
   processInput,
   advanceIndexBatch,
   interruptIndexBatch,
@@ -28,6 +29,7 @@ export async function POST(request: Request, { params }: { params: Promise<{ id:
     const input = processInput.parse(await readJson(request))
     requestId = versionId + '/' + input.offset
     const batch = await claimIndexBatch(userId, versionId, input)
+    if (batch.busy) throw new RateLimitError('同时最多处理两份文档，请稍后重试')
     if (!batch.texts) return sendJson({ data: progress(batch.version) })
 
     // 向量请求放在两次事务之间，数据库重试时只重做读写。
@@ -74,7 +76,12 @@ function claimIndexBatch(userId: string, versionId: string, input: z.infer<typeo
       const now = Date.now()
       const count = claimBatchSize(version, input, now, lastUsage)
       if (!count) return { version }
-      if ((await tx.running(new Date(now))) >= 2) throw new RateLimitError('同时最多处理两份文档，请稍后重试')
+      if ((await tx.running(new Date(now))) >= 2) {
+        // 只有首个请求带 resume。先提交旧暂停标记的清除，再返回 429，让自动重发能识别新的暂停。
+        const waiting = resumeWhileBusy(version, input)
+        if (waiting) await tx.saveProgress(waiting)
+        return { busy: true as const }
+      }
       claim(version, now)
       version.status = 'indexing'
       await tx.saveProgress(version)

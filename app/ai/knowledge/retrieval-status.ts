@@ -1,4 +1,9 @@
 import type { ToolUIPart } from 'ai'
+import type { KnowledgeDocument } from './types'
+
+export function canTestRetrieval(readyCount: number, documents: KnowledgeDocument[]) {
+  return readyCount > 0 || documents.some((doc) => doc.pending?.status === 'paused')
+}
 
 export function unselectedStatus(reason: unknown) {
   if (reason === 'no_match') return { title: '本次检索未找到相关段落', badge: '无匹配' }

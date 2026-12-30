@@ -187,6 +187,27 @@ test('自动重发只领取未提交或明确拒绝的同一批次，不能覆�
   }
 })
 
+test('手动恢复遇到并发上限时清除旧暂停，原偏移不领租约，自动重发仍核对最新状态和用量', async () => {
+  const { claimBatchSize, pauseIndexBatch, resumeWhileBusy } = await import('@/app/api/knowledge/versions')
+  const paused = pauseIndexBatch(
+    { status: 'pending', uploaded: true, indexProfile, completedChunks: 16, totalChunks: 35 },
+    16,
+    1000
+  )
+  const manual = { offset: 16, resume: true }
+  const retry = { offset: 16, autoRetry: true }
+  const waiting = resumeWhileBusy(paused, manual)
+  assert.equal(waiting.completedChunks, 16)
+  assert.equal(waiting.leaseId, null)
+  assert.equal(waiting.leaseUntil, null)
+  assert.equal(claimBatchSize(waiting, retry, 8000, 'released'), 16)
+  assert.throws(() => claimBatchSize(waiting, retry, 8000, 'unknown'), { status: 409 })
+  assert.equal(claimBatchSize(pauseIndexBatch(waiting, 16, 7000), retry, 8000, 'released'), 0)
+  assert.equal(resumeWhileBusy(paused, retry), null)
+  assert.equal(resumeWhileBusy(paused, { ...manual, offset: 0 }), null)
+  assert.equal(resumeWhileBusy({ ...paused, status: 'failed' }, manual), null)
+})
+
 test('继续导入只在起始批的首个请求带 resume，自动重发和后续批次各用自己的标记', async () => {
   const { batchRequest } = await import('@/app/ai/knowledge/import/index-batches')
   assert.deepEqual(batchRequest(16, 16, 0), { offset: 16, resume: true })
