@@ -88,4 +88,3 @@ function LayoutSidebar({ pending = false }: { pending?: boolean }) {
 }
 
 export { LayoutSidebar }
-export default LayoutSidebar

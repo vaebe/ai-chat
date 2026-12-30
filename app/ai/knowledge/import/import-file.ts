@@ -23,7 +23,7 @@ export type ImportInput = {
   cloudSource: CloudSource | null
 }
 // 识别失败才把本地页交回当前标签页。重试时无需保留原件或重新执行 PDF.js。
-type CloudCheckpoint = Omit<ImportInput, 'file'> & {
+type CloudCheckpoint = Omit<ImportInput, 'file' | 'mode'> & {
   size: number
   digest: string
   inspection: PdfInspection | null
@@ -81,12 +81,11 @@ function recognitionDetails(pages: PdfInspection['needsRecognition']) {
 export async function importFile(input: WorkerInput, notify: Notify) {
   const onBatch = (progress: Checkpoint) => notify({ stage: 'index', progress })
   if ('resume' in input) return indexBatches(input.resume, onBatch, true)
-  const { target, mode, cloudSource } = input
+  const { target, cloudSource } = input
   const size = 'file' in input ? input.file.size : input.size
   validateUpload(target.name, size)
   const plugin = pluginFor(target.name)
-  if ('file' in input) notify({ stage: 'read' })
-  const content = 'file' in input ? await plugin.read(input.file, mode) : input.inspection
+  const content = 'file' in input ? await plugin.read(input.file, input.mode) : input.inspection
   const local = typeof content === 'string' || Array.isArray(content)
   const inspection = local ? null : content
   const pages = inspection
@@ -157,7 +156,6 @@ export async function importFile(input: WorkerInput, notify: Notify) {
             size,
             digest,
             inspection,
-            mode,
             cloudSource
           }
         })

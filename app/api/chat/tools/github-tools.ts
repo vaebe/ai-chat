@@ -6,16 +6,14 @@ import { z } from 'zod'
 const GITHUB_API_BASE = 'https://api.github.com'
 
 // GitHub API 请求辅助函数
-async function githubRequest<T>(endpoint: string, options: RequestInit = {}): Promise<T> {
+async function githubRequest<T>(endpoint: string): Promise<T> {
   const token = process.env.GITHUB_TOKEN
 
   const response = await fetch(`${GITHUB_API_BASE}${endpoint}`, {
-    ...options,
     headers: {
       'Content-Type': 'application/json',
       'User-Agent': 'ai-chat-github-tools',
-      ...(token && { Authorization: `Bearer ${token}` }),
-      ...options.headers
+      ...(token && { Authorization: `Bearer ${token}` })
     }
   })
 
@@ -29,7 +27,7 @@ async function githubRequest<T>(endpoint: string, options: RequestInit = {}): Pr
 
 // ==================== Commit 相关工具 ====================
 
-export const github_get_commit = tool({
+const github_get_commit = tool({
   description: 'Get details for a commit from a GitHub repository',
   inputSchema: z.object({
     owner: z.string().describe('Repository owner (username or organization)'),
@@ -42,7 +40,7 @@ export const github_get_commit = tool({
   }
 })
 
-export const github_list_commits = tool({
+const github_list_commits = tool({
   description:
     'Get list of commits of a branch in a GitHub repository. Returns at least 30 results per page by default, but can return more if specified using the perPage parameter (up to 100).',
   inputSchema: z.object({
@@ -71,7 +69,7 @@ export const github_list_commits = tool({
 
 // ==================== File 相关工具 ====================
 
-export const github_get_file_contents = tool({
+const github_get_file_contents = tool({
   description: 'Get the contents of a file or directory from a GitHub repository',
   inputSchema: z.object({
     owner: z.string().describe('Repository owner (username or organization)'),
@@ -88,7 +86,7 @@ export const github_get_file_contents = tool({
 
 // ==================== Label 相关工具 ====================
 
-export const github_get_label = tool({
+const github_get_label = tool({
   description: 'Get a specific label from a repository',
   inputSchema: z.object({
     owner: z.string().describe('Repository owner (username or organization name)'),
@@ -102,7 +100,7 @@ export const github_get_label = tool({
 
 // ==================== Release 相关工具 ====================
 
-export const github_get_latest_release = tool({
+const github_get_latest_release = tool({
   description: 'Get the latest release in a GitHub repository',
   inputSchema: z.object({
     owner: z.string().describe('Repository owner (username or organization)'),
@@ -113,7 +111,7 @@ export const github_get_latest_release = tool({
   }
 })
 
-export const github_get_release_by_tag = tool({
+const github_get_release_by_tag = tool({
   description: 'Get a specific release by its tag name in a GitHub repository',
   inputSchema: z.object({
     owner: z.string().describe('Repository owner (username or organization)'),
@@ -125,7 +123,7 @@ export const github_get_release_by_tag = tool({
   }
 })
 
-export const github_list_releases = tool({
+const github_list_releases = tool({
   description: 'List releases in a GitHub repository',
   inputSchema: z.object({
     owner: z.string().describe('Repository owner (username or organization)'),
@@ -145,7 +143,7 @@ export const github_list_releases = tool({
 
 // ==================== Tag 相关工具 ====================
 
-export const github_get_tag = tool({
+const github_get_tag = tool({
   description: 'Get details about a specific git tag in a GitHub repository',
   inputSchema: z.object({
     owner: z.string().describe('Repository owner (username or organization)'),
@@ -157,7 +155,7 @@ export const github_get_tag = tool({
   }
 })
 
-export const github_list_tags = tool({
+const github_list_tags = tool({
   description: 'List git tags in a GitHub repository',
   inputSchema: z.object({
     owner: z.string().describe('Repository owner (username or organization)'),
@@ -177,7 +175,7 @@ export const github_list_tags = tool({
 
 // ==================== User 相关工具 ====================
 
-export const github_get_me = tool({
+const github_get_me = tool({
   description:
     "Get details of the authenticated GitHub user. Use this when a request is about the user's own profile for GitHub. Or when information is missing to build other tool calls.",
   inputSchema: z.object({}),
@@ -186,7 +184,7 @@ export const github_get_me = tool({
   }
 })
 
-export const github_search_users = tool({
+const github_search_users = tool({
   description:
     'Find GitHub users by username, real name, or other profile information. Useful for locating developers, contributors, or team members.',
   inputSchema: z.object({
@@ -210,7 +208,7 @@ export const github_search_users = tool({
 
 // ==================== Issue 相关工具 ====================
 
-export const github_issue_read = tool({
+const github_issue_read = tool({
   description: 'Get information about a specific issue in a GitHub repository',
   inputSchema: z.object({
     owner: z.string().describe('The owner of the repository'),
@@ -247,7 +245,7 @@ export const github_issue_read = tool({
   }
 })
 
-export const github_list_issues = tool({
+const github_list_issues = tool({
   description: 'List issues in a GitHub repository',
   inputSchema: z.object({
     owner: z.string().describe('Repository owner'),
@@ -277,7 +275,7 @@ export const github_list_issues = tool({
   }
 })
 
-export const github_search_issues = tool({
+const github_search_issues = tool({
   description: 'Search for issues in GitHub repositories using issues search syntax already scoped to is:issue',
   inputSchema: z.object({
     query: z.string().describe('Search query using GitHub issues search syntax (automatically scoped to is:issue)'),
@@ -323,7 +321,7 @@ export const github_search_issues = tool({
 
 // ==================== Branch 相关工具 ====================
 
-export const github_list_branches = tool({
+const github_list_branches = tool({
   description: 'List branches in a GitHub repository',
   inputSchema: z.object({
     owner: z.string().describe('Repository owner (username or organization)'),
@@ -345,7 +343,7 @@ export const github_list_branches = tool({
 
 // ==================== Pull Request 相关工具 ====================
 
-export const github_pull_request_read = tool({
+const github_pull_request_read = tool({
   description: 'Get information on a specific pull request in GitHub repository',
   inputSchema: z.object({
     owner: z.string().describe('Repository owner (username or organization)'),
@@ -381,7 +379,7 @@ export const github_pull_request_read = tool({
   }
 })
 
-export const github_search_pull_requests = tool({
+const github_search_pull_requests = tool({
   description: 'Search for pull requests in GitHub repositories using issues search syntax already scoped to is:pr',
   inputSchema: z.object({
     query: z.string().describe('Search query using GitHub pull requests search syntax (automatically scoped to is:pr)'),
@@ -427,7 +425,7 @@ export const github_search_pull_requests = tool({
 
 // ==================== Repository 相关工具 ====================
 
-export const github_search_repositories = tool({
+const github_search_repositories = tool({
   description:
     'Find GitHub repositories by name, description, readme, topics, or other metadata. Perfect for discovering projects, finding examples, or locating specific repositories across GitHub.',
   inputSchema: z.object({
@@ -451,7 +449,7 @@ export const github_search_repositories = tool({
 
 // ==================== Code 相关工具 ====================
 
-export const github_search_code = tool({
+const github_search_code = tool({
   description:
     "Fast and precise code search across ALL GitHub repositories using GitHub's native search engine. Best for finding exact symbols, functions, classes, or specific code patterns.",
   inputSchema: z.object({

@@ -28,7 +28,7 @@ DOCX 默认选择「浏览器提取文字」，按段落引用。选择「云端
 ## 启用与部署
 
 1. 新库按 [README 的知识库配置](../../../README.md#启用知识库)初始化。旧库对照 [knowledge.sql](../../../prisma/knowledge.sql) 核对 `document_version` 的 `cloudSource`、`cloudKeyHash` 和 `document_pdf` 的 `credits`，按 [llamaparse.sql](../../../prisma/llamaparse.sql) 核对个人配置表。补齐缺失项即可，已有预览和引用无需重建。
-2. 按 [.env.example](../../../.env.example) 配好数据库、存储和向量服务。确认私有桶允许浏览器签名直传和桶内复制。用 `pnpm dev` 或 `pnpm build` 生成浏览器 worker、字符映射和字体，见[准备脚本](../../../scripts/pdf-assets.mjs)。[Next.js 配置](../../../next.config.ts)给服务端校验和旧版预览打包服务端资源。
+2. 按 [.env.example](../../../.env.example) 配好数据库、存储和向量服务。确认私有桶允许浏览器签名直传和桶内复制。`pnpm dev` 和 `pnpm build` 会运行[准备脚本](../../../scripts/pdf-assets.mjs)，将浏览器提取正文所需的 worker、字符映射和字体复制到 `public/pdfjs/<版本号>/`。[Next.js 配置](../../../next.config.ts)仅为识别接口额外追踪 PDF.js 的 `pdf.worker.mjs` 和 qpdf 的 `qpdf.wasm`，供服务端在提交云端前校验页数和抽取指定页。索引使用已保存的分片，PDF 预览读取已保存的分页正文。
 3. 浏览器逐批调用 [处理接口](../../../app/api/knowledge/versions/%5Bid%5D/process/route.ts)，每批同步写入向量。无需配置队列或导入调度器。
 4. 按[部署说明](../../../README.md#部署到-vercel)配置 Vercel 后，定时任务每天清理过期文件、聊天附件和取消标记。其他部署环境可自行定时调用 `GET /api/knowledge/jobs`，携带 `Authorization: Bearer <CRON_SECRET>`。维护接口不会推进导入。
 5. 站点默认使用 `LLAMA_CLOUD_API_KEY`。用户可在「个人配置」里启用自己的项目 Key，无需站点提供 Key。个人 Key 以明文存入数据库，配置页面只显示末四位。如果两种来源都没启用，仍可在浏览器提取文字，需要识别时会提示页码。

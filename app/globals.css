@@ -14,7 +14,6 @@
   --foreground: #211c15;
   --secondary-foreground: #5e5648;
   --muted-foreground: #6f6855;
-  --detail: var(--muted-foreground);
   --primary: #b23a2c;
   --primary-hover: #8c1f18;
   --primary-foreground: var(--card);
@@ -30,7 +29,7 @@
   --radius: 8px;
 }
 
-/* 墨夜描金。弱化色只用于图标等细节，小字沿用对比度更高的次级文字色。 */
+/* 墨夜描金 */
 .dark {
   --background: #0e0c09;
   --card: #16130e;
@@ -38,7 +37,6 @@
   --foreground: #e9e2d3;
   --secondary-foreground: #aba18c;
   --muted-foreground: var(--secondary-foreground);
-  --detail: #7e7464;
   --primary: #bb3e2d;
   --primary-hover: color-mix(in srgb, var(--primary) 85%, var(--background));
   --primary-foreground: #f5f2e9;
@@ -96,24 +94,20 @@
   --color-popover: var(--popover);
   --color-popover-foreground: var(--popover-foreground);
   --color-primary: var(--primary);
-  --color-primary-hover: var(--primary-hover);
   --color-primary-foreground: var(--primary-foreground);
   --color-secondary: var(--secondary);
   --color-secondary-foreground: var(--secondary-foreground);
   --color-muted: var(--muted);
   --color-muted-foreground: var(--muted-foreground);
-  --color-detail: var(--detail);
   --color-accent: var(--accent);
   --color-accent-foreground: var(--accent-foreground);
   --color-gold: var(--gold);
-  --color-champagne: var(--champagne);
   --color-success: var(--success);
   --color-destructive: var(--destructive);
   --color-destructive-foreground: var(--primary-foreground);
   --color-border: var(--border);
   --color-input: var(--input);
   --color-ring: var(--ring);
-  --color-scrim: var(--scrim);
   --radius-sm: calc(var(--radius) - 2px);
   --radius-md: var(--radius);
   --radius-lg: var(--radius);
@@ -122,12 +116,7 @@
   --shadow-panel: var(--popup-shadow);
   --color-sidebar: var(--card);
   --color-sidebar-foreground: var(--foreground);
-  --color-sidebar-primary: var(--primary);
-  --color-sidebar-primary-foreground: var(--primary-foreground);
   --color-sidebar-accent: var(--accent);
-  --color-sidebar-accent-foreground: var(--accent-foreground);
-  --color-sidebar-border: var(--border);
-  --color-sidebar-ring: var(--ring);
 }
 
 @layer base {
@@ -220,12 +209,7 @@
   animation-fill-mode: forwards;
 }
 
-:is(
-  [data-slot='dialog-content'],
-  [data-slot='dropdown-menu-content'],
-  [data-slot='select-content'],
-  [data-slot='hover-card-content']
-) {
+:is([data-slot='dialog-content'], [data-slot='dropdown-menu-content'], [data-slot='hover-card-content']) {
   border-radius: calc(var(--radius) + 4px);
   box-shadow:
     0 0 0 1px var(--border),
@@ -250,7 +234,7 @@
   @apply flex flex-col gap-1;
 }
 
-:is([data-slot='dropdown-menu-item'], [data-slot='dropdown-menu-radio-item'], [data-slot='select-item']) {
+:is([data-slot='dropdown-menu-item'], [data-slot='dropdown-menu-radio-item']) {
   @apply min-h-10 cursor-pointer gap-2 pl-3;
 }
 

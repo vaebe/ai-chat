@@ -18,12 +18,7 @@ import { ChevronDownIcon } from 'lucide-react'
 import { useState } from 'react'
 import { useInputStore } from '@/app/ai/store/input-store'
 
-interface ModelSelectorDropdownProps {
-  className?: string
-  placeholder?: string
-}
-
-export const ModelSelectorDropdown = ({ placeholder = '选择模型' }: ModelSelectorDropdownProps) => {
+export const ModelSelectorDropdown = () => {
   const [open, setOpen] = useState(false)
 
   const selectedModel = useInputStore((state) => state.selectedModel)
@@ -36,7 +31,7 @@ export const ModelSelectorDropdown = ({ placeholder = '选择模型' }: ModelSel
   }
 
   const selectedModelData = models.find((m) => m.id === selectedModel)
-  const selectedModelName = selectedModelData?.name || placeholder
+  const selectedModelName = selectedModelData?.name || '选择模型'
 
   const groupedModels = models.reduce<Record<string, typeof models>>((acc, modelItem) => {
     const brand = modelItem.brand || 'other'

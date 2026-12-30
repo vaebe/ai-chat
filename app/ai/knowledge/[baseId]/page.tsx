@@ -198,7 +198,7 @@ function Library({ baseId }: { baseId: string }) {
                             · <ImportElapsed task={task} />
                           </>
                         )}
-                        {live && !failed && version.totalChunks > 0 && (
+                        {live && version.totalChunks > 0 && (
                           <progress
                             aria-label="处理进度"
                             className="ml-3 h-1 w-28 align-middle accent-gold"

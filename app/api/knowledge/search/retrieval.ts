@@ -16,7 +16,7 @@ export const searchQuery = z
   .max(1800)
   .refine((value) => !value.includes('\0'))
 
-export type Evidence = Omit<KnowledgeCitation, 'order'> & { text: string }
+type Evidence = Omit<KnowledgeCitation, 'order'> & { text: string }
 type Passage = Omit<Evidence, 'ref'> & { score: number; tableHeader?: string | null }
 export type SourceHit = Passage & {
   ordinal?: number

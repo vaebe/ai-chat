@@ -66,7 +66,7 @@ ai-chat 是一款面向桌面浏览器的 AI 聊天应用。你可以在对话�
 
 ## 本地运行
 
-准备符合 [package.json](package.json) 版本要求的 Node.js 和 pnpm 12，然后安装依赖并复制[环境变量模板](.env.example)。
+准备 Node.js 和 pnpm 12，然后安装依赖并复制[环境变量模板](.env.example)。
 
 ```bash
 git clone https://github.com/vaebe/ai-chat.git
@@ -75,7 +75,7 @@ pnpm install --frozen-lockfile
 cp .env.example .env
 ```
 
-在 `.env` 中配置站点地址、Clerk、数据库和模型服务。联网搜索使用 Keenable，聊天附件和知识库文件使用 [Neon 对象存储](neon.ts)。
+在 `.env` 中配置 Clerk、数据库和模型服务。联网搜索使用 Keenable，聊天附件和知识库文件使用 [Neon 对象存储](neon.ts)。
 
 ### 📦 数据库管理
 

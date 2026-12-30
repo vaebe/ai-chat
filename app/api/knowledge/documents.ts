@@ -282,8 +282,8 @@ export function withImportTransaction<T>(userId: string, fn: (tx: ImportTx) => P
 function pdfStore(q: Query) {
   return {
     async state(id: string) {
-      const [row] = await q<{ jobId: string | null; pageCount: number; submittedAt: Date; staged: boolean }>(
-        'SELECT "jobId","pageCount","submittedAt",recognized IS NOT NULL AS staged FROM document_pdf WHERE "versionId"=$1',
+      const [row] = await q<{ jobId: string | null; pageCount: number; staged: boolean }>(
+        'SELECT "jobId","pageCount",recognized IS NOT NULL AS staged FROM document_pdf WHERE "versionId"=$1',
         [id]
       )
       return row

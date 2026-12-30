@@ -6,7 +6,7 @@ import { fileBytes, pdfBytes, textBytes } from './limits.ts'
 export type ParseMode = 'browser' | 'cloud' | 'auto'
 // 上传申请依赖的 PDF 识别服务未配置，Worker 据此补充原页码。
 export const pdfCloudDisabled = 424
-export type DocumentPlugin = {
+type DocumentPlugin = {
   extension: string
   hint: string
   mime: string

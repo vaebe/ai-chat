@@ -29,4 +29,3 @@ function SidebarToggleIcon({ expanded, onToggle }: { expanded: boolean; onToggle
 }
 
 export { SidebarToggleIcon }
-export default SidebarToggleIcon

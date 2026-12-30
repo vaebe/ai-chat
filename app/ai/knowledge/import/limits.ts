@@ -2,7 +2,7 @@ import { HttpError } from '@/lib/http'
 
 export const pdfBytes = 200 * 1024 * 1024
 export const documentChunks = 12_000
-export const documentChars = 2_000_000
+const documentChars = 2_000_000
 // 一个 Unicode 码点最多占 4 个 UTF-8 字节，另允许文件开头的 BOM。
 export const textBytes = documentChars * 4 + 3
 export const fileBytes = 10 * 1024 * 1024

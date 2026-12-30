@@ -32,4 +32,3 @@ function NewChat({ compact, className }: { compact: boolean; className: string }
 }
 
 export { NewChat }
-export default NewChat

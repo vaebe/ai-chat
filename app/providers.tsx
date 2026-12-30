@@ -1,6 +1,5 @@
 'use client'
 
-import '@/lib/date'
 import { ThemeProvider } from 'next-themes'
 import { ClerkProvider } from '@clerk/nextjs'
 import { shadcn } from '@clerk/ui/themes'

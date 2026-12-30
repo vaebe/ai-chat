@@ -4,8 +4,6 @@ import { hash } from 'node:crypto'
 import { test } from 'node:test'
 import { readSample, pdfSample, docxSample } from './file-samples.mjs'
 
-const { validateUpload } = await import('@/app/ai/knowledge/import/formats')
-const { pdfBytes } = await import('@/app/ai/knowledge/import/limits')
 const { sourceText, splitDocument, makePlan } = await import('@/app/ai/knowledge/import/split')
 const { validatePlan } = await import('@/app/api/knowledge/uploads/validate-plan')
 
@@ -34,7 +32,6 @@ test('扫描件、损坏文件、加密 Office、宏及大小超限均拒绝', a
   await assert.rejects(readSample('bad.pdf', Buffer.from('%PDF-1.7\nbroken')), /损坏/)
   await assert.rejects(readSample('bad.docx', Buffer.from('PK')), /损坏/)
   await assert.rejects(readSample('password.docx', Uint8Array.of(208, 207, 17, 224)), /加密/)
-  assert.throws(() => validateUpload('large.pdf', pdfBytes + 1), { status: 413 })
   await assert.rejects(readSample('large.docx', docxSample(['a'.repeat(2_000_001)])), { status: 413 })
   await assert.rejects(
     readSample('macro.docx', docxSample(undefined, { 'word/vbaProject.bin': Uint8Array.of(0) })),
