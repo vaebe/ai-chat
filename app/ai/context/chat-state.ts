@@ -3,6 +3,7 @@ import { getTurnStatus } from '@/app/ai/api'
 import { maxMessageLength } from '@/app/ai/message-parts'
 import type { UIMessage } from 'ai'
 import type { ChatDraft } from '@/app/ai/conversation'
+import type { WebSource } from '@/app/ai/knowledge/citation-text'
 import type { KnowledgeScope, KnowledgeCitation, RetrievalReport, UsageDetails } from '@/app/ai/knowledge/types'
 
 export type KnowledgeStage = 'uploading' | 'searching' | 'answering'
@@ -16,7 +17,7 @@ export type ChatMetadata = {
   baseId?: string | null
   answerStatus?: 'answered' | 'partial' | 'failed' | 'cancelled'
   citations?: KnowledgeCitation[]
-  webSources?: { url: string; title: string; order?: number }[]
+  webSources?: WebSource[]
   retrieval?: RetrievalReport
   usageDetails?: UsageDetails
   notice?: string

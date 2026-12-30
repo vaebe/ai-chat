@@ -56,7 +56,20 @@ test('跨查询复用段落编号并累计用量，所有入选版本都受保�
   const first = buildSearchReport(rankPassages(hits.slice(0, 2)), [], undefined, 10)
   const second = buildSearchReport(rankPassages(hits.slice(1)), [], undefined, 20)
   sources.addKnowledge('q1', first)
+  const { citationStream, linkCitations } = await import('@/app/ai/knowledge/citation-text')
+  sources.addWeb('web', [{ url: 'https://example.org/a' }])
+  const refs = citationStream(sources)
+  refs.write('先找到 A [K1] [W1]，还要查一项。')
   const output = sources.addKnowledge('q2', second)
+  refs.startStep()
+  const text = refs.write('最终依据是 C [K3]。', true)
+  assert.equal(text, '最终依据是 C 〔1〕。')
+  assert.equal(linkCitations(text, refs.citations), '最终依据是 C [〔1〕](#source-K3)。')
+  assert.deepEqual(
+    refs.citations.map((c) => c.chunkId),
+    ['chunkC']
+  )
+  assert.deepEqual(refs.webSources, [])
   assert.deepEqual(output, { status: 'ready', count: 2 })
   assert.deepEqual(sources.versionIds, ['vA', 'vB', 'vC'])
   assert.deepEqual(

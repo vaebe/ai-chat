@@ -288,7 +288,13 @@ test('回放保留原时间和本轮选库，去掉内部版本、请求摘要�
     parts: JSON.stringify([
       { type: 'reasoning', text: '内部思考' },
       { type: 'data-thinking-summary', data: '公开摘要' },
-      { type: 'text', text: '答复', providerMetadata: { signature: 'secret' } }
+      { type: 'source-url', sourceId: 'w', url: 'https://example.invalid' },
+      {
+        type: 'text',
+        text: '答复',
+        providerMetadata: { signature: 'secret' },
+        citations: [{ source: { url: 'https://example.invalid' } }]
+      }
     ]),
     metadata: JSON.stringify({
       baseId: 'A',
@@ -333,6 +339,60 @@ test('回放保留消息与出处版本，只为已核对编号建立原文链�
     '依据[〔1〕](#source-K2)，重复[〔1〕](#source-K2)。未知〔8〕。代码 `〔1〕`'
   )
   assert.equal(linkCitations(text, []), text)
+})
+
+test('最终正文与保存后的段落和网页编号一致，未引用的候选只有定位和排序信息', async () => {
+  const { citationStream } = await import('@/app/ai/knowledge/citation-text')
+  const { citationIds, storedReport } = await import('@/app/api/knowledge/citations')
+  const sixth = { ref: 'K6', documentId: 'd', versionId: 'v6', chunkId: 'c6', name: '手册', headingPath: '总则' }
+  const other = {
+    ...sixth,
+    chunkId: 'c7',
+    ref: undefined,
+    selected: false,
+    reason: '相关度较低',
+    score: 0.3,
+    keywordScore: 0
+  }
+  const web = [{ order: 7, url: 'https://example.org/7', title: '公开资料' }]
+  const refs = citationStream({ knowledge: [sixth], web })
+  const text = refs.write('正文[K6]与[W7]。', true)
+  const saved = toClientMessage({
+    id: 'assistant',
+    role: 'assistant',
+    createdAt: new Date(0),
+    parts: JSON.stringify([{ type: 'text', text }]),
+    metadata: JSON.stringify({
+      turnStatus: 'completed',
+      answerStatus: 'answered',
+      baseId: 'A',
+      documentVersionIds: ['v6'],
+      citations: citationIds(refs.citations),
+      webSources: refs.webSources,
+      retrieval: storedReport({ elapsedMs: 50, estimatedTokens: 200, items: [other] })
+    })
+  })
+  assert.deepEqual(saved.metadata.citations, [{ ref: 'K6', order: 1, chunkId: 'c6', versionId: 'v6', documentId: 'd' }])
+  assert.deepEqual(saved.metadata.retrieval.items, [
+    {
+      documentId: 'd',
+      versionId: 'v6',
+      chunkId: 'c7',
+      selected: false,
+      reason: '相关度较低',
+      score: 0.3,
+      keywordScore: 0
+    }
+  ])
+  assert.equal(saved.metadata.documentVersionIds, undefined)
+  assert.equal(saved.parts[0].text, '正文〔1〕与〔网7〕。')
+  const replay = linkCitations(
+    saved.parts[0].text,
+    saved.metadata.citations,
+    webSourcesForTurn(saved.metadata.webSources)
+  )
+  assert.equal(replay, '正文[〔1〕](#source-K6)与[〔网7〕](#web-source-7)。')
+  assert.equal(replay, linkCitations(text, refs.citations, refs.webSources))
 })
 
 test('云端识别失败覆盖列表中滞后的上传状态，重试后清除旧错误', () => {
@@ -399,7 +459,10 @@ test('历史消息使用本轮检索排序、用量和网页序号', () => {
       estimatedTokens: 250,
       elapsedMs: 12
     },
-    webSources: [{ url: 'javascript:alert(1)' }, { url: 'https://example.invalid', title: '公开材料' }],
+    webSources: [
+      { url: 'javascript:alert(1)', order: 1 },
+      { url: 'https://example.invalid', title: '公开材料', order: 2 }
+    ],
     usageDetails: {
       system: 100,
       tools: 0,

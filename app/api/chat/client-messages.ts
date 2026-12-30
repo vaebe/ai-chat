@@ -33,13 +33,8 @@ export function withoutProviderMetadata<T extends UIMessage['parts'][number] | U
   if ('toolMetadata' in copy) delete copy.toolMetadata
   if ('callProviderMetadata' in copy) delete copy.callProviderMetadata
   if ('resultProviderMetadata' in copy) delete copy.resultProviderMetadata
-  if ('citations' in copy && copy.citations) {
-    copy.citations = copy.citations.map((citation) => {
-      const source = { ...citation.source }
-      delete source.providerMetadata
-      return { ...citation, source }
-    })
-  }
+  // 只使用保存成功后下发的已核实引用，跳过供应商随文本附带的来源。
+  if ('citations' in copy) delete copy.citations
   return copy
 }
 
@@ -48,7 +43,7 @@ export function toClientMessage(message: AiMessage): ClientMessage {
   const visible = parts
     .filter(
       (part) =>
-        ['text', 'file', 'source-url', 'source-document', 'step-start'].includes(part.type) ||
+        ['text', 'file', 'step-start'].includes(part.type) ||
         isToolUIPart(part) ||
         (part.type === 'data-thinking-summary' && typeof part.data === 'string' && part.data.trim())
     )

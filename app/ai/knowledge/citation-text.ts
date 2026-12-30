@@ -70,62 +70,72 @@ export function stripCitationNumbers(citations: { order: number }[] = [], web: {
 }
 
 // 模型可能跨多个 token 写完 [K1]，编号只对正文生效。
-export function citationStream(evidence: Omit<KnowledgeCitation, 'order'>[], webCount = 0) {
-  const citedPages = new Set<number>()
+export function citationStream(sources: { knowledge: Omit<KnowledgeCitation, 'order'>[]; web: WebSource[] }) {
+  const webSources: WebSource[] = []
   const citations: KnowledgeCitation[] = []
-  let invalid = false
-  const write = createCitationTextMapper((text) => {
-    return text.replace(/(?:\[|〔|【)([KW]\d+)(?:\]|〕|】)|〔网?\d+〕/g, (_token, ref: string) => {
-      if (ref?.startsWith('W') && /^W[1-6]$/.test(ref) && Number(ref.slice(1)) <= webCount) {
-        const order = Number(ref.slice(1))
-        citedPages.add(order)
-        return '〔网' + order + '〕'
-      }
-      const source = evidence.find((s) => s.ref === ref)
-      if (!source) {
-        invalid = true
-        return '〔来源未核实〕'
-      }
-      let record = citations.find((c) => c.ref === ref)
-      if (!record) {
-        const { documentId, versionId, chunkId, name, headingPath, page, paragraph } = source
-        record = {
-          ref,
-          order: citations.length + 1,
-          documentId,
-          versionId,
-          chunkId,
-          name,
-          headingPath,
-          page,
-          paragraph
+
+  function stepWriter() {
+    const pages = new Map(webSourcesForTurn(sources.web).map((page) => ['W' + page.order, page]))
+    const chunks = new Map(sources.knowledge.map((item) => [item.ref, item]))
+    if (!pages.size && !chunks.size) return (text: string) => text
+    return createCitationTextMapper((text) => {
+      return text.replace(/(?:\[|〔|【)([KW]\d+)(?:\]|〕|】)|〔网?\d+〕/g, (_token, ref: string) => {
+        const page = pages.get(ref)
+        if (page) {
+          if (!webSources.includes(page)) webSources.push(page)
+          return '〔网' + page.order + '〕'
         }
-        citations.push(record)
-      }
-      return '〔' + record.order + '〕'
+        const source = chunks.get(ref)
+        if (!source) return '〔来源未核实〕'
+        let record = citations.find((c) => c.ref === ref)
+        if (!record) {
+          const { documentId, versionId, chunkId, name, headingPath, page, paragraph } = source
+          record = {
+            ref,
+            order: citations.length + 1,
+            documentId,
+            versionId,
+            chunkId,
+            name,
+            headingPath,
+            page,
+            paragraph
+          }
+          citations.push(record)
+        }
+        return '〔' + record.order + '〕'
+      })
     })
-  })
+  }
+
   return {
-    write,
+    write: stepWriter(),
     citations,
-    citedPages,
-    get invalid() {
-      return invalid
+    webSources,
+    // 工具可在两步之间增加来源。按整轮核实编号，按最后一步的正文重新排列出处。
+    startStep() {
+      citations.length = 0
+      webSources.length = 0
+      this.write = stepWriter()
     }
   }
 }
 
 export type WebSource = { order: number; title: string; url: string }
 
-export function webSourcesForTurn(sources?: { url: string; title?: string; order?: number }[]): WebSource[] {
+export function webSourcesForTurn(sources?: WebSource[]): WebSource[] {
   if (!Array.isArray(sources)) return []
-  return sources.flatMap((source, index) => {
+  const urls = new Set<string>()
+  const orders = new Set<number>()
+  return sources.flatMap((source) => {
     const url = source?.url
     if (typeof url !== 'string' || !/^https?:\/\//i.test(url) || !URL.canParse(url)) return []
+    // 只保存实际引用的网页，不能按数组下标补齐跳过的编号。
+    const order = source.order
+    if (!Number.isSafeInteger(order) || order < 1 || urls.has(url) || orders.has(order)) return []
+    urls.add(url)
+    orders.add(order)
     const title = typeof source.title === 'string' && source.title.trim()
-    // 保留原始序号，过滤无效地址后不能把〔网2〕错配给第三条。
-    const order = source.order ?? index + 1
-    if (!Number.isInteger(order) || order < 1 || order > 6) return []
     return [{ order, title: title || url, url }]
   })
 }
