@@ -32,6 +32,24 @@ export function createTurnSources() {
       )
       return { ...retrieval, items }
     },
+    // 只有实际发出的请求才有本次 HTTP 状态。两种情况均未查片段，保留先前的报告与引用。
+    addKnowledgeLimit(toolCallId: string, status: 'rate_limited' | 'skipped') {
+      const facts =
+        status === 'rate_limited'
+          ? {
+              stage: 'query_embedding',
+              httpStatus: 429,
+              notice: '问题向量化请求收到 HTTP 429，检索因限流未完成，尚未查询知识库片段。'
+            }
+          : {
+              reason: 'prior_rate_limit',
+              previousHttpStatus: 429,
+              notice: '本轮此前的问题向量化请求收到 HTTP 429，本次检索未执行。'
+            }
+      const value = JSON.stringify({ status, ...facts, retryableThisTurn: false, passages: [] })
+      outputs.set(toolCallId, { value, tokens: 0 })
+      return { status, count: 0, ...(facts.reason && { reason: facts.reason }) }
+    },
     addKnowledge(toolCallId: string, result: SearchResult) {
       const { selected, report, clarification, notice, reason } = result
       const status = result.status === 'ready' && clarification ? 'clarification' : result.status

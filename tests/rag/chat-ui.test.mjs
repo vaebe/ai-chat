@@ -501,6 +501,8 @@ test('同轮检索明细和历史回放按每次查询显示标题与徽标，�
     { status: 'ready', count: 0, reason: 'context_budget' },
     { status: 'ready', count: 0 },
     { status: 'ready', count: 2 },
+    { status: 'rate_limited', count: 0 },
+    { status: 'skipped', count: 0, reason: 'prior_rate_limit' },
     { status: 'failed', count: 0 },
     { status: 'clarification', count: 0 }
   ].map((output, id) => ({
@@ -527,6 +529,8 @@ test('同轮检索明细和历史回放按每次查询显示标题与徽标，�
         { title: '找到相关段落，上下文空间不足，未选中片段', badge: '空间不足' },
         { title: '本次检索未选中片段', badge: '未选中' },
         { title: '知识库检索选中 2 段', badge: '已选中' },
+        { title: '知识库检索限流（HTTP 429）', badge: '限流' },
+        { title: '本轮此前已限流，本次检索已跳过', badge: '已跳过' },
         { title: '知识库检索失败', badge: '失败' },
         { title: '需要确认要比较的文档', badge: '待确认' }
       ]

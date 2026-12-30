@@ -19,6 +19,16 @@ export function retrievalStatus(state: ToolUIPart['state'], output?: unknown) {
       return { title: '知识库正在建立索引', badge: '索引中' }
     case 'empty':
       return { title: '知识库暂无文档', badge: '无文档' }
+    case 'rate_limited':
+      return { title: '知识库检索限流（HTTP 429）', badge: '限流' }
+    case 'skipped':
+      return {
+        title:
+          'reason' in output && output.reason === 'prior_rate_limit'
+            ? '本轮此前已限流，本次检索已跳过'
+            : '本次检索已跳过',
+        badge: '已跳过'
+      }
     case 'ready':
       if ('count' in output && typeof output.count === 'number' && output.count > 0)
         return { title: `知识库检索选中 ${output.count} 段`, badge: '已选中' }
