@@ -1,8 +1,8 @@
-import { savePersonalKey } from '@/app/ai/config/server/llamaparse'
-import { getProjectQuota } from '@/app/ai/config/server/quota'
+import { keyInput, savePersonalKey } from '@/app/api/config/llamaparse'
+import { getProjectQuota } from '@/app/api/config/quota'
 import { requireUserId } from '@/lib/auth'
-import { sendJson, sendError } from '@/lib/response'
-import { readJson, HttpError } from '@/lib/http'
+import { HttpError, readJson, requireSameOrigin } from '@/lib/http'
+import { sendError, sendJson } from '@/lib/response'
 
 export async function GET() {
   try {
@@ -14,18 +14,15 @@ export async function GET() {
   }
 }
 
-// 开发模式可能记录 Server Action 参数，含 Key 的唯一写入入口只接收同源 JSON。
 export async function POST(request: Request) {
   try {
     const userId = await requireUserId()
-    const url = new URL(request.url)
-    const host = request.headers.get('host') ?? url.host
-    if (request.headers.get('origin') !== `${url.protocol}//${host}`) throw new HttpError(403, '请求来源无效')
+    requireSameOrigin(request)
     if (request.headers.get('content-type')?.split(';')[0].trim() !== 'application/json')
       throw new HttpError(415, '请使用 JSON 提交个人 Key')
-    const input = await readJson(request)
-    const key = input && typeof input === 'object' && 'key' in input ? input.key : ''
-    const data = await savePersonalKey(userId, typeof key === 'string' ? key : '')
+    const input = keyInput.safeParse(await readJson(request))
+    if (!input.success) throw new HttpError(400, '请填写有效的 LlamaCloud 项目 Key')
+    const data = await savePersonalKey(userId, input.data.key)
     return sendJson({ data })
   } catch (error) {
     return sendError(error)

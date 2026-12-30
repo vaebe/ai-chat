@@ -3,7 +3,7 @@ import { hash } from 'node:crypto'
 import { logFailure } from '@/lib/log'
 import { FilesError } from 'files-sdk'
 import { z } from 'zod'
-import { getLlamaSettings, getPersonalKey } from '@/app/ai/config/server/llamaparse'
+import { availableCloudSource, getPersonalKey } from '@/app/api/config/llamaparse'
 import { pluginFor } from '@/app/ai/knowledge/import/formats'
 import { HttpError } from '@/lib/http'
 import type { ImportStore } from '@/app/ai/knowledge/server/documents'
@@ -157,11 +157,6 @@ export function llamaParse(key: string, request = fetch, source: CloudSource = '
       return { status: 'ready', pages, credits }
     }
   }
-}
-
-export async function availableCloudSource(userId: string) {
-  const { source } = await getLlamaSettings(userId)
-  return source === 'personal' || process.env.LLAMA_CLOUD_API_KEY?.trim() ? source : null
 }
 
 // 新任务按登录账号选择来源。已有版本只查原来源，不跟随用户之后的配置切换。

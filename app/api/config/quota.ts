@@ -1,6 +1,6 @@
 import 'server-only'
 import { z } from 'zod'
-import { getLlamaSettings, getPersonalKey } from '@/app/ai/config/server/llamaparse'
+import { getLlamaSettings, getPersonalKey } from '@/app/api/config/llamaparse'
 
 const monthly = 'limit_monthly_usage_credits'
 const metrics = z.object({
@@ -57,17 +57,24 @@ export async function getProjectQuota(userId: string) {
     )
   ])
   const bucket = metrics.safeParse(usage).data?.buckets[0]
+  const result = projectQuota(projectId, bucket, limits.safeParse(quota).data?.items)
+  return result && { ...result, updatedAt }
+}
+
+export function projectQuota(
+  projectId: string,
+  bucket: z.infer<typeof metrics>['buckets'][number] | undefined,
+  items: z.infer<typeof limits>['items'] = []
+) {
   if (!bucket || bucket.dimensions.project_id !== projectId) return null
   const used = bucket.total_credits
-  const active = limits
-    .safeParse(quota)
-    .data?.items.filter(
-      (item) =>
-        item.source_type === 'project' &&
-        item.source_id === projectId &&
-        item.configuration_type === monthly &&
-        item.status === 'ACTIVE'
-    )
-  const limit = active?.length === 1 ? active[0].configuration_value.numerator : null
-  return { used, remaining: limit === null ? null : Math.max(0, limit - used), updatedAt }
+  const active = items.filter(
+    (item) =>
+      item.source_type === 'project' &&
+      item.source_id === projectId &&
+      item.configuration_type === monthly &&
+      item.status === 'ACTIVE'
+  )
+  const limit = active.length === 1 ? active[0].configuration_value.numerator : null
+  return { used, remaining: limit === null ? null : Math.max(0, limit - used) }
 }

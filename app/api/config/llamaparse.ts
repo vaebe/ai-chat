@@ -3,9 +3,17 @@ import { z } from 'zod'
 import { sql } from '@/lib/db'
 import { HttpError } from '@/lib/http'
 
-export type LlamaSettings = { source: 'site' | 'personal'; last4: string | null }
+export const sourceInput = z.strictObject({ source: z.enum(['site', 'personal']) })
+export type LlamaSettings = z.infer<typeof sourceInput> & { last4: string | null }
+
+export const keyInput = z.strictObject({
+  key: z
+    .string()
+    .trim()
+    .regex(/^[!-~]{5,512}$/)
+})
 const personalKey = z.object({
-  key: z.string().regex(/^[!-~]{5,512}$/),
+  key: keyInput.shape.key,
   projectId: z.string().min(1),
   organizationId: z.string().min(1)
 })
@@ -15,6 +23,11 @@ const defaults: LlamaSettings = { source: 'site', last4: null }
 export async function getLlamaSettings(userId: string): Promise<LlamaSettings> {
   const [row] = await sql<LlamaSettings>('SELECT source, last4 FROM llamaparse_settings WHERE "userId" = $1', [userId])
   return row ?? defaults
+}
+
+export async function availableCloudSource(userId: string) {
+  const { source } = await getLlamaSettings(userId)
+  return source === 'personal' || process.env.LLAMA_CLOUD_API_KEY?.trim() ? source : null
 }
 
 // 只供服务端复测、查额度和解析使用，不能把返回值传给客户端。
@@ -59,9 +72,7 @@ async function checkProject(key: string): Promise<PersonalKey> {
   }
 }
 
-export async function savePersonalKey(userId: string, input: string) {
-  const key = typeof input === 'string' ? input.trim() : ''
-  if (!personalKey.shape.key.safeParse(key).success) throw new HttpError(400, '请填写有效的 LlamaCloud 项目 Key')
+export async function savePersonalKey(userId: string, key: string) {
   const credential = JSON.stringify(await checkProject(key))
   const [settings] = await sql<LlamaSettings>(
     `INSERT INTO llamaparse_settings ("userId", source, last4, credential)
@@ -80,7 +91,6 @@ export async function testPersonalKey(userId: string) {
 }
 
 export async function switchSource(userId: string, source: LlamaSettings['source']) {
-  if (source !== 'site' && source !== 'personal') throw new HttpError(400, '请选择解析来源')
   const [settings] = await sql<LlamaSettings>(
     'UPDATE llamaparse_settings SET source = $2 WHERE "userId" = $1 RETURNING source, last4',
     [userId, source]
