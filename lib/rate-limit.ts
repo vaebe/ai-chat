@@ -44,6 +44,19 @@ export type RateLimitRetryOptions = {
   diagnostics?: { entry: string; model: string; requestId: string; source: string }
 }
 
+// 查库和回答各创建一份。串行步骤读取当前余额，只有实际安排的等待才扣减本轮额度。
+export function createTurnRetryBudget(maxRetries: number, maxTotalWaitMs: number) {
+  const remaining = {
+    maxRetries,
+    maxTotalWaitMs,
+    onRetry({ delayMs }: { delayMs: number }) {
+      remaining.maxRetries--
+      remaining.maxTotalWaitMs -= delayMs
+    }
+  }
+  return remaining
+}
+
 export function retryBudget({ maxRetries, maxTotalWaitMs }: RateLimitRetryOptions) {
   if (!Number.isSafeInteger(maxRetries) || maxRetries < 0) throw new RangeError('重试次数无效')
   const budget =

@@ -2,7 +2,40 @@ import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { HttpError } from '../lib/http.ts'
 import { ApiError } from '../lib/request.ts'
-import { isRateLimited, RateLimitError, retryAfterMs, retryBudget, retryDecision } from '../lib/rate-limit.ts'
+import {
+  createTurnRetryBudget,
+  isRateLimited,
+  RateLimitError,
+  retryAfterMs,
+  retryBudget,
+  retryDecision
+} from '../lib/rate-limit.ts'
+
+test('同轮换关键词从首次退避开始，共享已安排的次数和等待时间，不影响其他入口和下一轮', () => {
+  const lookup = createTurnRetryBudget(5, 90_000)
+  const independent = createTurnRetryBudget(2, 21_000)
+  const first = { ...lookup }
+  first.onRetry({ attempt: 1, delayMs: 6000 })
+  first.onRetry({ attempt: 2, delayMs: 78000 })
+  const second = { ...lookup }
+  assert.equal(second.maxRetries, 3)
+  assert.equal(second.maxTotalWaitMs, 6000)
+  const decision = retryDecision({
+    attempt: 1,
+    random: 0,
+    maxRetries: second.maxRetries,
+    remainingMs: second.maxTotalWaitMs
+  })
+  assert.equal(decision.delayMs, 6000)
+  second.onRetry({ attempt: 1, delayMs: decision.delayMs })
+  assert.equal(lookup.maxTotalWaitMs, 0)
+  assert.equal(lookup.maxRetries, 2)
+  assert.equal(independent.maxRetries, 2)
+  assert.equal(independent.maxTotalWaitMs, 21000)
+  const next = createTurnRetryBudget(5, 90_000)
+  assert.equal(next.maxRetries, 5)
+  assert.equal(next.maxTotalWaitMs, 90000)
+})
 
 test('只接受服务端、SDK 或客户端明确的数值 429', () => {
   for (const error of [

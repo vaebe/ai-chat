@@ -24,7 +24,13 @@ test('选库与联网独立，四种组合的提示只列出实际可用工具�
     assert.deepEqual(prompt.match(/(?:github|web|search)_\w+/g), names)
     assert.equal(prompt.includes('不要输出外部图片或链接'), !!baseId)
     assert.doesNotMatch(prompt, /引用[^。]*编号/)
-    if (baseId) assert.match(tools.search_knowledge.description, /\[K\d+\]/)
+    if (baseId) {
+      const { description } = tools.search_knowledge
+      assert.match(description, /\[K\d+\]/)
+      assert.match(description, /rate_limited.*prior_rate_limit.*停止.*查库/)
+      assert.match(description, /问题向量化.*HTTP 429.*检索未完成/)
+      assert.match(description, /无法确认/)
+    }
     if (web) {
       assert.match(tools.web_search.description, /\[W\d+\]/)
       assert.match(tools.web_fetch.description, /\[W\d+\]/)
@@ -33,6 +39,75 @@ test('选库与联网独立，四种组合的提示只列出实际可用工具�
 })
 
 const { emptySearch } = await import('@/app/api/knowledge/search/retrieval')
+
+test('裁剪后模型仍能区分问题向量化限流、后续跳过和普通失败，保留已交付的报告和引用', async () => {
+  const { buildSearchReport, rankPassages } = await import('@/app/api/knowledge/search/retrieval')
+  const sources = createTurnSources()
+  const turn = { id: 'c', userId: 'u', turnId: 't', scope: { ...emptyScope(), baseId: 'a' } }
+  const { search_knowledge: search } = getChatTools(turn, false, sources, new AbortController())
+  const part = (toolCallId, output) => ({
+    type: 'tool-result',
+    toolName: 'search_knowledge',
+    toolCallId,
+    output: search.toModelOutput({ toolCallId, output })
+  })
+  const hit = {
+    documentId: 'd',
+    versionId: 'v',
+    chunkId: 'c',
+    name: '手册',
+    headingPath: '',
+    text: '年假规定',
+    vectorRank: 1,
+    vector: [1],
+    score: 0.9,
+    keywordScore: 0
+  }
+  const result = buildSearchReport(rankPassages([hit]), [], undefined, 5)
+  const first = part('a', sources.addKnowledge('a', result))
+  sources.recordStep([{ role: 'tool', content: [first] }])
+  const report = sources.retrieval
+  assert.equal(sources.knowledge[0].ref, 'K1')
+
+  const failed = sources.addKnowledge('b', emptySearch('failed'))
+  const limited = sources.addKnowledgeLimit('c', 'rate_limited')
+  const skipped = sources.addKnowledgeLimit('d', 'skipped')
+  assert.deepEqual(limited, { status: 'rate_limited', count: 0 })
+  assert.deepEqual(skipped, { status: 'skipped', reason: 'prior_rate_limit', count: 0 })
+  const content = [part('b', failed), part('c', limited), part('d', skipped)]
+  const expected = [
+    { status: 'failed', passages: [] },
+    {
+      status: 'rate_limited',
+      httpStatus: 429,
+      stage: 'query_embedding',
+      retryableThisTurn: false,
+      notice: '问题向量化请求收到 HTTP 429，检索因限流未完成，尚未查询知识库片段。',
+      passages: []
+    },
+    {
+      status: 'skipped',
+      reason: 'prior_rate_limit',
+      previousHttpStatus: 429,
+      retryableThisTurn: false,
+      notice: '本轮此前的问题向量化请求收到 HTTP 429，本次检索未执行。',
+      passages: []
+    }
+  ]
+  const values = (parts) => parts.map(({ output }) => JSON.parse(output.value))
+  assert.deepEqual(values(content), expected)
+  const web = sources.addWeb('w', [{ url: 'https://example.org', content: '网页'.repeat(2000) }])
+  const page = { ...part('w', web), toolName: 'web_fetch' }
+  const fitted = fitToolStep([{ role: 'tool', content: [...content, page] }], 600)
+  assert.equal(JSON.parse(fitted[0].content.at(-1).output.value).truncated, true)
+  assert.deepEqual(values(fitted[0].content.slice(0, 3)), expected)
+  sources.recordStep(fitted)
+  assert.deepEqual(sources.retrieval, report)
+  assert.deepEqual(
+    sources.knowledge.map(({ ref }) => ref),
+    ['K1']
+  )
+})
 
 test('同轮多次查库的原因各自保留，后续裁剪至空也不改变原有入选结果', async () => {
   const { buildSearchReport, rankPassages } = await import('@/app/api/knowledge/search/retrieval')
@@ -230,6 +305,19 @@ test('跨查询复用段落编号并累计用量，所有入选版本都受保�
     ]
   )
   assert.equal('versionId' in answer.passages[0], false)
+})
+
+test('建流换步后从首次退避开始，沿用剩余等待额度，查库单独计数', async () => {
+  const { createTurnRetryBudget, retryDecision } = await import('@/lib/rate-limit')
+  const answer = createTurnRetryBudget(5, 90000)
+  const search = createTurnRetryBudget(5, 90000)
+  answer.onRetry({ delayMs: 84000 })
+  const nextStep = { attempt: 1, random: 0, maxRetries: answer.maxRetries, remainingMs: answer.maxTotalWaitMs }
+  assert.equal(answer.maxRetries, 4)
+  assert.deepEqual(retryDecision(nextStep), { delayMs: 6000 })
+  assert.deepEqual(retryDecision({ ...nextStep, hintMs: 6001 }), { stop: 'wait_budget_exceeded' })
+  assert.equal(search.maxRetries, 5)
+  assert.equal(search.maxTotalWaitMs, 90000)
 })
 
 test('多步回答用量按整轮相加，未提交或明确拒绝的调用不计，已提交但缺用量时不能把部分数字当总数', async () => {
