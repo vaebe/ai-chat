@@ -1,7 +1,7 @@
 import { HttpError } from '@/lib/http'
 import { sendJson, sendError } from '@/lib/response'
 import { timingSafeEqual } from 'node:crypto'
-import { runChatMaintenance } from '@/app/ai/server/maintenance'
+import { runChatMaintenance } from '@/app/api/chat/maintenance'
 import { runMaintenance } from '@/app/ai/knowledge/server/jobs'
 
 export const maxDuration = 300

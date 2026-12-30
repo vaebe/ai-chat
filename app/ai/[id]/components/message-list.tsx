@@ -126,9 +126,7 @@ const IMessage = ({ message, isDone, isLastMessage, messageIndex }: IMessageProp
     if (part.type === 'step-start' || isToolUIPart(part)) text = ''
     else if (part.type === 'text') text += part.text
   }
-  // 仅发送附件时，新旧消息都可能带有发送端补上的占位文本。
-  const isPlaceholder = message.role === 'user' && files.length > 0 && text === 'Sent with attachments'
-  const showText = text.trim() !== '' && !isPlaceholder
+  const showText = text.trim() !== ''
   if (!showText && !files.length && !info?.answerStatus) return null
 
   const showCopyAction = showText && (isLastMessage ? isDone : message.role === 'assistant')

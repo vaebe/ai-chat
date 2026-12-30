@@ -3,7 +3,7 @@ import { FilesError } from 'files-sdk'
 import { sql } from '@/lib/db'
 import { db } from '@/lib/prisma'
 import { chatObjectKey } from './attachments.ts'
-import { storedChatParts } from '@/app/ai/message-parts'
+import { chatParts } from '@/app/ai/message-parts'
 import { getChatAttachments } from '@/lib/object-storage'
 
 // 进度存在私有桶，跨 Vercel 实例接着扫。浏览器签名只允许写入 messages/ 下的指定对象。
@@ -57,7 +57,7 @@ export async function cleanChatAttachments(files = getChatAttachments(), read = 
       // 同一轮可能有多次上传，只保留实际落库的引用。记录异常时整轮留待复查。
       try {
         if (conversation?.userId !== userId) throw new Error('消息归属异常')
-        for (const part of storedChatParts.parse(JSON.parse(parts))) {
+        for (const part of chatParts.parse(JSON.parse(parts))) {
           if (part.type !== 'file') continue
           const key = chatObjectKey(userId, conversationId, id, part)
           if (!key) throw new Error('附件引用异常')

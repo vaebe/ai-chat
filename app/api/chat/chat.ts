@@ -13,7 +13,7 @@ import {
   type UIMessageStreamWriter
 } from 'ai'
 import { HttpError } from '@/lib/http'
-import { modelMessage } from '@/app/ai/server/attachments'
+import { loadMessageAttachments } from './attachments.ts'
 import { storedReport } from '@/app/ai/knowledge/server/citations'
 import { isRateLimited, reserveUsage, settleUsage } from '@/app/api/_shared/usage'
 import { estimateTokens } from '@/app/api/_shared/token-budget'
@@ -45,11 +45,9 @@ export async function chat(
   let missingHistoryFile = false
   for (const item of previous) {
     signal.throwIfAborted()
-    restored.push(
-      await modelMessage(turn.userId, turn.id, item, true, () => {
-        missingHistoryFile = true
-      })
-    )
+    const { message, missing } = await loadMessageAttachments(turn.userId, turn.id, item, 'history')
+    restored.push(message)
+    if (missing) missingHistoryFile = true
   }
   const messages = fitToolStep(await convertToModelMessages([...restored, current]), budget)
   const start = {

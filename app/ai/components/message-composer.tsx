@@ -44,13 +44,12 @@ function MessageSubmit({
   status,
   onStop,
   disabled,
-  draftId,
-  scope
-}: Pick<MessageComposerProps, 'status' | 'onStop' | 'disabled' | 'draftId' | 'scope'>) {
+  draftId
+}: Pick<MessageComposerProps, 'status' | 'onStop' | 'disabled' | 'draftId'>) {
   const inputText = useInputStore((state) => state.drafts[draftId] ?? '')
   const { files, preparing, submitting } = usePromptInputAttachments()
   const stoppingAllowed = !!onStop && (status === 'streaming' || status === 'submitted')
-  const blocked = disabled || preparing || submitting || scope.needsReselection || (!!scope.baseId && !!files.length)
+  const blocked = disabled || preparing || submitting
   return (
     <PromptInputSubmit
       className="ml-1 rounded-full"
@@ -73,22 +72,17 @@ function AttachmentStatus() {
   )
 }
 
-function FailedDraft({ id, disabled, usingKnowledge }: { id: string; disabled: boolean; usingKnowledge: boolean }) {
+function FailedDraft({ id, disabled }: { id: string; disabled: boolean }) {
   const entry = useConversationStore((state) => state.failedDrafts[id]?.[0])
   const dismiss = useConversationStore((state) => state.dismissFailedDraft)
   const { files, add, preparing, submitting } = usePromptInputAttachments()
   if (!entry) return null
   const { turnId, draft } = entry
-  const blocked =
-    disabled ||
-    submitting ||
-    preparing ||
-    (draft.files.length > 0 && usingKnowledge) ||
-    files.length + draft.files.length > maxAttachments
+  const blocked = disabled || submitting || preparing || files.length + draft.files.length > maxAttachments
   function restore() {
     const input = useInputStore.getState()
     const next = restoreDraft(draft.text, input.drafts[id])
-    if (next.length > (usingKnowledge ? 1800 : 100000)) {
+    if (next === undefined) {
       toast.error('合并后超过字数限制，请先处理当前输入')
       return
     }
@@ -164,12 +158,9 @@ export function MessageComposer({
 
   const active = status === 'submitted' || status === 'streaming'
   const locked = disabled || active
-  const usingKnowledge = !!scope.baseId || scope.needsReselection
-  const blocked = scope.needsReselection
-  const tooLong = usingKnowledge && inputText.length > 1800
+  const blocked = locked || scope.needsReselection
   async function submit(message: PromptInputMessage) {
-    if (locked || tooLong || blocked || (usingKnowledge && message.files.length)) throw new Error('当前无法发送')
-    if (!message.text.trim() && !message.files.length) return
+    if (blocked) throw new Error('当前无法发送')
     const issue = draftError(message)
     if (issue) {
       toast.error(issue)
@@ -181,8 +172,8 @@ export function MessageComposer({
   return (
     <PromptInput
       onSubmit={submit}
-      submitDisabled={locked || blocked || tooLong}
-      attachmentsDisabled={usingKnowledge || locked}
+      submitDisabled={blocked}
+      attachmentsDisabled={locked}
       accept={attachmentAccept}
       maxFiles={maxAttachments}
       prepareFile={prepareChatFile}
@@ -192,13 +183,8 @@ export function MessageComposer({
       multiple
     >
       <PromptInputBody>
-        <FailedDraft id={draftId} disabled={!!locked} usingKnowledge={usingKnowledge} />
+        <FailedDraft id={draftId} disabled={!!locked} />
         <SelectedBase scope={scope} disabled={locked} onChangeScope={onChangeScope} />
-        {tooLong && (
-          <p role="alert" className="order-first w-full px-5 pt-2 text-xs text-destructive">
-            当前 {inputText.length} 字，请缩短到 1,800 字以内。
-          </p>
-        )}
         <AttachmentStatus />
         <PromptInputAttachments className="pt-2">
           {(attachment) => <PromptInputAttachment data={attachment} />}
@@ -215,11 +201,7 @@ export function MessageComposer({
       <PromptInputFooter className="flex-wrap">
         <PromptInputTools className="shrink-0 gap-1">
           <PromptInputActionMenu>
-            <PromptInputActionMenuTrigger
-              aria-label="添加附件"
-              className="size-9"
-              disabled={locked || usingKnowledge}
-            />
+            <PromptInputActionMenuTrigger aria-label="添加附件" className="size-9" disabled={locked} />
             <PromptInputActionMenuContent className="w-max max-w-sm">
               <PromptInputActionAddAttachments label="添加文件" />
               <p className="mt-1 border-t px-2 pt-2 pb-1 text-xs leading-5 whitespace-pre-line text-muted-foreground">
@@ -246,13 +228,7 @@ export function MessageComposer({
         <PromptInputTools className="ml-auto gap-3">
           <ModelSelectorDropdown />
           <ReasoningEffortMenu />
-          <MessageSubmit
-            draftId={draftId}
-            disabled={disabled || tooLong}
-            scope={scope}
-            status={status}
-            onStop={onStop}
-          />
+          <MessageSubmit draftId={draftId} disabled={blocked} status={status} onStop={onStop} />
         </PromptInputTools>
       </PromptInputFooter>
     </PromptInput>

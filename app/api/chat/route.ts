@@ -10,10 +10,11 @@ import { ZodError } from 'zod'
 import { HttpError, readJson, requireSameOrigin } from '@/lib/http'
 import { readConversation } from '@/app/api/chat/conversations'
 import { getModelContextWindow } from '@/app/api/chat/model-catalog'
-import { modelMessage } from '@/app/ai/server/attachments'
+import { loadMessageAttachments } from './attachments.ts'
 import { checkActive, startTurn, saveTurnReply, failRecordedTurn, fingerprint, type Turn } from './turns.ts'
 import { pickDisplayMetadata } from '@/app/api/chat/client-messages'
-import { ChatRequestSchema, validateQuestion } from './request.ts'
+import { checkRevision } from '@/app/api/_shared/conversation-knowledge'
+import { ChatRequestSchema } from './request.ts'
 import { estimateMessageTokens, inputBudget } from './context.ts'
 import { chat } from './chat.ts'
 import { createTurnSources } from './tools/sources.ts'
@@ -72,12 +73,12 @@ export async function POST(request: Request) {
     const input = ChatRequestSchema.parse(await readJson(request))
     const { id, message, model } = input
     const { history, scope } = await loadChatHistory(userId, id)
-    validateQuestion(input, scope)
+    checkRevision(scope, input.scopeRevision)
     const budget = inputBudget(model, message.parts, await getModelContextWindow(model))
-    if (message.parts.some((part) => part.type === 'file') && estimateMessageTokens(message.parts) > budget)
+    if (estimateMessageTokens(message.parts) > budget)
       throw new HttpError(400, '本轮内容超出模型上下文，请减少附件或缩小提问范围')
     // 校验原件成功后才保存消息。包含字节的副本仅用于本次模型调用。
-    const current = await modelMessage(userId, id, message)
+    const { message: current } = await loadMessageAttachments(userId, id, message, 'current')
     const turn = { id, userId, turnId: message.id, scope }
     const previous = await startTurn(turn, message, fingerprint(input))
     if (previous) {

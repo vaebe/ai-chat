@@ -6,7 +6,8 @@ const { linkCitations, webSourcesForTurn } = await import('@/app/ai/knowledge/ci
 const { latestRequest } = await import('@/app/ai/hooks/latest-request')
 const { useInputStore } = await import('@/app/ai/store/input-store')
 const { useConversationStore } = await import('@/app/ai/store/conversation-store')
-const { attachmentError, attachmentLimit, draftError, uploadInput } = await import('@/app/ai/message-parts')
+const { attachmentError, attachmentLimit, attachmentReference, draftError, uploadInput } =
+  await import('@/app/ai/message-parts')
 const { ChatRequestSchema } = await import('@/app/api/chat/request')
 const { documentLocation } = await import('@/app/ai/knowledge/excerpts')
 const { documentProgress } = await import('@/app/ai/knowledge/[baseId]/document-progress')
@@ -107,6 +108,25 @@ test('删除选库后禁止继续发送，清空选库请求保留当前范围�
   assert.deepEqual(chooseBase(missing, null), { ...ordinaryScope, scopeRevision: 4 })
 })
 
+test('选库前后都能只发文件、带图提问和发长文，原文和附件保持不变', () => {
+  const image = new File(['图'], '图.png', { type: 'image/png' })
+  const file = { type: 'file', mediaType: image.type, filename: image.name, url: 'blob:preview', localFile: image }
+  const long = '文'.repeat(100000)
+  for (const scope of [ordinaryScope, selected]) {
+    for (const [text, files] of [
+      ['', [file]],
+      ['看图', [file]],
+      [long, []]
+    ]) {
+      const question = { ...draft, text, files }
+      assert.equal(draftError(question), undefined)
+      const { parts, body } = prepareTurn(question, scope)
+      assert.deepEqual(parts, text ? [...files, { type: 'text', text }] : files)
+      assert.equal(body.scopeRevision, scope.scopeRevision)
+    }
+  }
+})
+
 test('首页提交前指出错误文件并保留原稿，聊天请求拒收未直传的本地附件', () => {
   const file = {
     type: 'file',
@@ -176,6 +196,13 @@ test('聊天按类型限制单个文件大小，选择、签名和提交引用�
       assert.equal(ChatRequestSchema.shape.message.safeParse(message).success, accepted)
     }
   }
+})
+
+test('回放和发送都不再接受超过当前最大文件大小的旧引用或内嵌内容', () => {
+  const reference = (size) => `/api/chat/attachments?message=u&file=${Date.now()}-0-${size}-${'a'.repeat(64)}`
+  assert.equal(attachmentReference(reference(10485760)).size, 10485760)
+  assert.equal(attachmentReference(reference(10485761)), undefined)
+  assert.equal(attachmentReference('data:image/png;base64,AA=='), undefined)
 })
 
 test('20 个附件和提问可同时提交，超出数量或序号非法均拒绝', () => {
@@ -449,6 +476,19 @@ test('未发送草稿按会话和轮次恢复，不能让离页后到达的错�
   store.keepFailedDraft('A', 'chat', 'q3', draft)
   assert.deepEqual(useConversationStore.getState().failedDrafts, {})
   store.resetConversationState()
+})
+
+test('恢复失败草稿保留附件与新输入，合并正文含换行最多十万字', () => {
+  const file = new File(['附件内容'], '说明.txt', { type: 'text/plain' })
+  const files = [{ type: 'file', mediaType: file.type, filename: file.name, localFile: file, url: 'blob:preview' }]
+  const original = '文'.repeat(99998)
+  const text = restoreDraft(original, '问')
+  assert.equal(text, original + '\n问')
+  for (const scope of [ordinaryScope, selected]) {
+    const { parts } = prepareTurn({ ...draft, text, files }, scope)
+    assert.deepEqual(parts, [...files, { type: 'text', text }])
+  }
+  assert.equal(restoreDraft(original, '再问'), undefined)
 })
 
 test('首页草稿记录本轮选库，清空后不带到新对话', () => {

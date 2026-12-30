@@ -3,9 +3,8 @@ import type { AiConversation, ConversationListItem } from './conversation'
 import type { ClientMessage } from './context/chat-state'
 import type { KnowledgeScope } from './knowledge/types'
 import type { ChatModel } from './store/input-store'
-import type { authorizeAttachments } from './server/attachments'
-import type { uploadInput } from './message-parts'
-import type { z } from 'zod'
+import type { authorizeAttachments } from '@/app/api/chat/attachments'
+import type { AttachmentUpload } from './message-parts'
 import type { TurnKey, TurnStatus } from '@/app/api/chat/turns'
 
 type TurnRequest = Pick<TurnKey, 'id' | 'turnId'>
@@ -57,10 +56,6 @@ export async function getAiGatewayModels(signal: AbortSignal): Promise<ChatModel
 
 type Tickets = Awaited<ReturnType<typeof authorizeAttachments>>
 
-export function requestAttachmentTickets(
-  input: z.input<typeof uploadInput>,
-  sendRequest: typeof fetch,
-  signal?: AbortSignal
-) {
+export function requestAttachmentTickets(input: AttachmentUpload, sendRequest: typeof fetch, signal?: AbortSignal) {
   return request.post<Tickets>('/api/chat/attachments', input, { fetch: sendRequest, signal })
 }

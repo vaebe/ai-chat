@@ -1,5 +1,6 @@
 import { ApiError } from '@/lib/request'
 import { getTurnStatus } from '@/app/ai/api'
+import { maxMessageLength } from '@/app/ai/message-parts'
 import type { UIMessage } from 'ai'
 import type { ChatDraft } from '@/app/ai/conversation'
 import type { KnowledgeScope, KnowledgeCitation, RetrievalReport, UsageDetails } from '@/app/ai/knowledge/types'
@@ -33,8 +34,8 @@ export function chooseBase(scope: KnowledgeScope, base: { id: string; name: stri
 // 只提交版本和本轮设置，选库以服务端保存的记录为准。
 export function prepareTurn(draft: ChatDraft, scope: KnowledgeScope) {
   if (scope.needsReselection) throw new Error('所选知识库已删除，请重新选择')
-  if (scope.baseId && draft.files.length) throw new Error('请先移除附件或导入知识库')
-  const parts: UIMessage['parts'] = [...draft.files, { type: 'text', text: draft.text || 'Sent with attachments' }]
+  const parts: UIMessage['parts'] = [...draft.files]
+  if (draft.text) parts.push({ type: 'text', text: draft.text })
   return {
     parts,
     body: {
@@ -51,7 +52,8 @@ export function isScopeConflict(error: unknown) {
 }
 
 export function restoreDraft(text: string, next?: string) {
-  return [text, next].filter(Boolean).join('\n')
+  const merged = [text, next].filter(Boolean).join('\n')
+  if (merged.length <= maxMessageLength) return merged
 }
 
 export function interruptedTurn(

@@ -5,7 +5,7 @@ import assert from 'node:assert/strict'
 const { normalizeVectors } = await import('@/app/api/knowledge/search/embedding')
 const { emptyScope } = await import('@/app/ai/knowledge/types')
 const { nextScope, checkRevision, scopeInput } = await import('@/app/api/_shared/conversation-knowledge')
-const { ChatRequestSchema, validateQuestion } = await import('@/app/api/chat/request')
+const { ChatRequestSchema } = await import('@/app/api/chat/request')
 const { fitToolStep, historyWithin } = await import('@/app/api/chat/context')
 const { fingerprint, repeatStatus, transition } = await import('@/app/api/chat/turns')
 
@@ -68,7 +68,6 @@ test('服务端只接受新用户输入，不接受客户端身份、来源、�
   })
   assert.deepEqual(parsed, input)
   assert.equal(fingerprint({ ...input, publicQuery: '额外参数' }), fingerprint(input))
-  assert.equal(validateQuestion(parsed, selected), user.parts[0].text)
   for (const extra of [
     { role: 'assistant' },
     { role: 'system' },
@@ -78,22 +77,44 @@ test('服务端只接受新用户输入，不接受客户端身份、来源、�
   ]) {
     assert.equal(ChatRequestSchema.safeParse({ ...input, message: { ...user, ...extra } }).success, false)
   }
-  const attachment = ChatRequestSchema.parse({
-    ...input,
-    message: {
-      ...user,
-      parts: [
-        {
-          type: 'file',
-          mediaType: 'image/png',
-          url: `/api/chat/attachments?message=u&file=${Date.now()}-0-1-${'a'.repeat(64)}`
-        }
-      ]
+})
+
+test('服务端按同一规则接受纯附件、图文和长文，仍拒绝过期选择', () => {
+  const file = {
+    type: 'file',
+    mediaType: 'image/png',
+    url: `/api/chat/attachments?message=u&file=${Date.now()}-0-1-${'a'.repeat(64)}`
+  }
+  const long = { type: 'text', text: '文'.repeat(100000) }
+  for (const scope of [emptyScope(), selected]) {
+    for (const parts of [[file], [file, long], [long]]) {
+      const parsed = ChatRequestSchema.parse({
+        ...input,
+        scopeRevision: scope.scopeRevision,
+        message: { ...user, parts }
+      })
+      assert.deepEqual(parsed.message.parts, parts)
+      assert.doesNotThrow(() => checkRevision(scope, parsed.scopeRevision))
     }
-  })
-  assert.throws(() => validateQuestion(attachment, selected), { status: 400 })
-  assert.doesNotThrow(() => validateQuestion({ ...attachment, scopeRevision: 0 }, emptyScope()))
-  assert.throws(() => validateQuestion({ ...input, scopeRevision: undefined }, selected), { status: 409 })
+    assert.throws(() => checkRevision(scope, 2), { status: 409 })
+  }
+  assert.throws(() => checkRevision(selected, undefined), { status: 409 })
+})
+
+test('选库前后均拒绝空问题、超限附件和合计超过十万字的正文', () => {
+  const blank = { type: 'text', text: '  \n' }
+  const large = {
+    type: 'file',
+    mediaType: 'image/png',
+    url: `/api/chat/attachments?message=u&file=${Date.now()}-0-1048577-${'a'.repeat(64)}`
+  }
+  const text = { type: 'text', text: '文'.repeat(50001) }
+  for (const { scopeRevision } of [emptyScope(), selected]) {
+    for (const parts of [[], [blank], [large], [text, text]]) {
+      const parsed = ChatRequestSchema.safeParse({ ...input, scopeRevision, message: { ...user, parts } })
+      assert.equal(parsed.success, false)
+    }
+  }
 })
 
 test('创建和改选只接受一个知识库 ID 或明确清空，拒绝多选和额外字段', () => {
