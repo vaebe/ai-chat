@@ -1,5 +1,5 @@
 import { RateLimitError, isRateLimited } from '@/app/api/_shared/usage'
-import { knowledgeError } from '@/app/ai/knowledge/server/response'
+import { knowledgeError } from '@/app/api/knowledge/response'
 import { z } from 'zod'
 import { readJson, HttpError, requireSameOrigin } from '@/lib/http'
 import { requireUserId } from '@/lib/auth'

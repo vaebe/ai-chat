@@ -69,6 +69,24 @@ export type KnowledgeDocument = {
   pending: VersionProgress | null
 }
 
+export type DocumentPreview = { name: string; text: string; pages?: number; startOffset?: number }
+
+export type ListedChunk = Pick<KnowledgeCitation, 'headingPath' | 'page' | 'paragraph'> & {
+  id: string
+  ordinal: number
+  text: string
+  startOffset: number
+  overlap: number
+}
+
+export type ChunkPage = {
+  name: string
+  totalChunks: number
+  page: number
+  pages: number
+  items: ListedChunk[]
+}
+
 export type PageCounts = { total: number; cloud: number }
 
 export type VersionProgress = {

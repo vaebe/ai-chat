@@ -1,20 +1,22 @@
 import { useCallback, useState } from 'react'
 import { ChevronRight, ListFilter, Search } from 'lucide-react'
-import { testRetrieval, type RetrievalTestResult } from './api'
+import { readExcerpt, testRetrieval, type RetrievalTestResult } from './api'
 import type { KnowledgeCitation, RetrievalPreview, RetrievalReport, UsageDetails } from '@/app/ai/knowledge/types'
 import { Button } from '@/components/ui/button'
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from '@/components/ui/dialog'
 import { Input } from '@/components/ui/input'
 import { ChunkList } from './document-viewer'
 import { ResourceStatus, useResource } from '@/app/ai/components/resource'
-import { documentLocation, readExcerpt } from './excerpts'
+import { documentLocation, excerptUnavailable } from './excerpts'
 
 function Candidate({ messageId, chunkId }: { messageId: string; chunkId: string }) {
   const load = useCallback(() => readExcerpt('candidates', messageId, chunkId), [messageId, chunkId])
   const { data, error, refresh } = useResource(load)
   if (!data)
-    return error === '来源不可用' ? (
-      <p className="text-muted-foreground">{error}</p>
+    return excerptUnavailable(error) ? (
+      <p className="text-muted-foreground" role="alert">
+        来源不可用
+      </p>
     ) : (
       <ResourceStatus error={error} refresh={refresh} />
     )

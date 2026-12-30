@@ -58,8 +58,3 @@ export function retryDelay(value: string | null | undefined, now = Date.now()) {
   const ms = /^\d+$/.test(text) ? Number(text) * 1000 : Date.parse(text) - now
   if (ms > 0 && Number.isFinite(new Date(now + ms).getTime())) return ms
 }
-
-export function resultOf<T>(response: ApiResponse<T>) {
-  if (response.code !== 0 || response.data === undefined) throw new Error(response.msg || '暂时无法读取资料')
-  return response.data
-}

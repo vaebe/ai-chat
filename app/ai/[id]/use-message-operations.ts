@@ -51,7 +51,7 @@ export function useMessageOperations(id: string) {
   const { messages, status, setMessages } = useChat({ chat })
   const [scope, setScope] = useState<KnowledgeScope>()
   const [loading, setLoading] = useState(true)
-  const [error, setError] = useState('')
+  const [error, setError] = useState<Error>()
   const [unavailable, setUnavailable] = useState(false)
   const [saving, setSaving] = useState(false)
   const [cancelling, setCancelling] = useState(false)
@@ -62,7 +62,7 @@ export function useMessageOperations(id: string) {
   const reload = useCallback(async () => {
     const current = requests.start()
     setLoading(true)
-    setError('')
+    setError(undefined)
     try {
       const { data } = await getAiMessages(id)
       if (!current() || data.userId !== useConversationStore.getState().accountId) return
@@ -73,7 +73,7 @@ export function useMessageOperations(id: string) {
     } catch (error) {
       if (!current()) return
       if (error instanceof ApiError && error.statusCode === 404) setUnavailable(true)
-      else setError(error instanceof Error ? error.message : '获取对话失败')
+      else setError(error instanceof Error ? error : new Error('获取对话失败'))
     } finally {
       if (current()) setLoading(false)
     }

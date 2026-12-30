@@ -1,4 +1,4 @@
-import { knowledgeError } from '@/app/ai/knowledge/server/response'
+import { knowledgeError } from '@/app/api/knowledge/response'
 import { requireUserId } from '@/lib/auth'
 import { sendError } from '@/lib/response'
 import { requireSameOrigin } from '@/lib/http'

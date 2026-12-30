@@ -8,9 +8,10 @@ import dayjs from 'dayjs'
 import {
   createKnowledgeBase,
   deleteKnowledgeBase,
+  isDeleteConflict,
   listKnowledgeBases,
   updateKnowledgeBase
-} from '@/app/ai/knowledge/actions'
+} from '@/app/ai/knowledge/api'
 import { Button } from '@/components/ui/button'
 import {
   Dialog,
@@ -115,27 +116,22 @@ function BaseDialog({
     if (busy || (!removing && !name.trim())) return
     setBusy(true)
     try {
-      const payload = { name: name.trim(), description: description.trim() }
-      const response =
-        action.type === 'delete'
-          ? await deleteKnowledgeBase(action.base)
-          : action.type === 'edit'
-            ? await updateKnowledgeBase({ id: action.base.id, ...payload })
-            : await createKnowledgeBase(payload)
-      if (removing && (response.code === 409 || response.code === 404)) {
-        toast.error(response.msg)
-        await onSaved()
-        onClose()
-        return
+      if (action.type === 'delete') {
+        const { id, name, updatedAt, documentCount, conversationCount } = action.base
+        await deleteKnowledgeBase(id, { name, updatedAt, documentCount, conversationCount })
+      } else if (action.type === 'edit') {
+        await updateKnowledgeBase(action.base.id, { name, description })
+      } else {
+        await createKnowledgeBase({ name, description })
       }
-      if (response.code !== 0) throw new Error(response.msg)
-      void onSaved()
-      onClose()
     } catch (error) {
       toast.error(error instanceof Error ? error.message : '操作失败，请重试')
+      if (!removing || !isDeleteConflict(error)) return
     } finally {
       setBusy(false)
     }
+    onClose()
+    void onSaved()
   }
 
   return (
