@@ -1,6 +1,6 @@
 # JSON 接口与调用方式
 
-页面通过[会话](../app/ai/api.ts)、[知识库](../app/ai/knowledge/api.ts)和[个人配置](../app/ai/config/api.ts)各自的 `api.ts` 发请求。原有 22 个 Server Action 已迁至 17 个 HTTP 路由，方法、路径和函数名见[接口对照表](./ai-architecture-simplification.md#endpoints)。
+页面通过[会话](../app/ai/api.ts)、[知识库](../app/ai/knowledge/api.ts)和[个人配置](../app/ai/config/api.ts)各自的 `api.ts` 发请求。常用操作的函数名和请求路径见[接口对照表](#endpoints)。
 
 项目的普通 JSON 接口使用 [ApiResponse<T>](../lib/http.ts)。成功时返回 `{ code: 0, msg: '成功', data }`，没有内容时用 `data: null`。失败时保留 HTTP 错误状态，返回例如 `{ code: 409, msg: '会话范围已更新，请确认后重发' }`。业务错误详情放在可选的 `data` 中。
 
@@ -26,3 +26,48 @@
 - 附件 GET 跳转、对象存储直传和第三方协议保持各自格式。
 
 更新导入协议时，先等旧标签页完成导入，再刷新页面加载新版 Worker。
+
+<a id="endpoints"></a>
+
+## 接口对照表
+
+路径中的 `[id]` 代表对应资源的 ID。同一路径的 GET 和 POST 共用一个 `route.ts`。
+
+### 会话
+
+| 操作 | 前端函数 | HTTP 入口 |
+| --- | --- | --- |
+| 侧栏加载、翻页 | `getAiConversationList` | `GET /api/chat/conversations?offset=…` |
+| 创建会话，同时保存单选结果 | `createAiConversation` | `POST /api/chat/conversations` |
+| 打开会话，读消息和选库 | `getAiMessages` | `GET /api/chat/conversations/[id]` |
+| 改名或描述 | `updateAiConversation` | `POST /api/chat/conversations/[id]` |
+| 删除会话 | `removeAiConversation` | `POST /api/chat/conversations/[id]/delete` |
+| 首次发送结束后尝试起标题 | `generateAiConversationTitle` | `POST /api/chat/conversations/[id]/title` |
+| 换库或取消选库 | `updateConversationKnowledge` | `POST /api/chat/conversations/[id]/knowledge` |
+| 刷新后查看未完成回答 | `getTurnStatus` | `GET /api/chat/turns/status?id=…&turnId=…` |
+| 停止本次回答 | `cancelTurn` | `POST /api/chat/turns/cancel` |
+
+### 知识库
+
+| 操作 | 前端函数 | HTTP 入口 |
+| --- | --- | --- |
+| 列表、聊天选库器 | `listKnowledgeBases` | `GET /api/knowledge/bases` |
+| 创建库 | `createKnowledgeBase` | `POST /api/knowledge/bases` |
+| 打开库 | `getKnowledgeBase` | `GET /api/knowledge/bases/[id]` |
+| 编辑库 | `updateKnowledgeBase` | `POST /api/knowledge/bases/[id]` |
+| 删库 | `deleteKnowledgeBase` | `POST /api/knowledge/bases/[id]/delete` |
+| 删除文档 | `deleteKnowledgeDocument` | `POST /api/knowledge/documents/[id]/delete` |
+| 文档预览 | `previewKnowledgeDocument` | `GET /api/knowledge/versions/[id]/preview?page=…` |
+| 分页或定位某段 | `listKnowledgeChunks` | `GET /api/knowledge/versions/[id]/chunks?baseId=…`，另传 `page` 或 `chunkId` |
+| 测试检索 | `testRetrieval` | `POST /api/knowledge/search`，手动测试单个库 |
+
+### 个人配置
+
+另有 [GET 和 POST /api/config/llamaparse](../app/api/config/llamaparse/route.ts)，分别查询额度和保存密钥。
+
+| 操作 | 前端函数 | HTTP 入口 |
+| --- | --- | --- |
+| 读取解析来源和密钥末四位 | `readLlamaSettings` | `GET /api/config/llamaparse/settings` |
+| 切换站点默认或个人来源 | `setLlamaSource` | `POST /api/config/llamaparse/settings`，提交 `{ source }` |
+| 测试已保存的个人密钥 | `testLlamaKey` | `POST /api/config/llamaparse/test` |
+| 移除个人密钥并恢复站点默认 | `removeLlamaKey` | `POST /api/config/llamaparse/remove-key` |

@@ -85,7 +85,7 @@ cp .env.example .env
 
 知识库默认开启，需要支持 pgvector 的 PostgreSQL。新数据库在同一事务中依次执行 [knowledge.sql](prisma/knowledge.sql) 和 [rag-chat.sql](prisma/rag-chat.sql)，再用 [llamaparse.sql](prisma/llamaparse.sql) 创建个人配置表。已有库按实际缺失的字段和表核对[云解析配置](docs/features/rag-memory/pdf.md#启用与部署)。
 
-**共享数据库已完成单库切换。** [chat-single-base.sql](prisma/chat-single-base.sql) 只用于旧版的一次性切换。它要求事务内旧聊天六表已清空，移除旧模式字段和约束，并将选库关联表主键改成 `conversationId`。脚本不清表、不删附件，日常升级无需重跑。详见[切换记录](.scratch/chat-knowledge/cutover.md)。
+**共享数据库已完成单库切换。** [chat-single-base.sql](prisma/chat-single-base.sql) 只用于旧版的一次性切换。它要求事务内旧聊天六表已清空，移除旧模式字段和约束，并将选库关联表主键改成 `conversationId`。脚本不清表、不删附件，日常升级无需重跑。详见[切换记录](docs/records/chat-knowledge-cutover.md)。
 
 站点默认 Key 使用服务端变量 `LLAMA_CLOUD_API_KEY`。用户也可以在「个人配置」中填写自己的 LlamaCloud 项目 Key。
 
@@ -99,13 +99,13 @@ pnpm dev
 
 ## 开发与测试
 
-从[聊天入口](app/api/chat/route.ts)可以跟到[模型作答](app/api/chat/chat.ts)和[回复保存](app/api/chat/turns.ts)。页面请求见[接口约定](docs/api-conventions.md)和[接口对照表](docs/ai-architecture-simplification.md#endpoints)。
+从[聊天入口](app/api/chat/route.ts)可以跟到[模型作答](app/api/chat/chat.ts)和[回复保存](app/api/chat/turns.ts)。页面请求见[接口约定与对照表](docs/api-conventions.md#endpoints)。
 
 想了解文档如何分片、检索和引用，可以从[知识库架构](docs/features/rag-memory/architecture.md)开始。扩展文件格式时可以参考[解析方案对比](docs/features/rag-memory/file-parsing-comparison.md)。
 
 功能验收只用真实桌面浏览器、已登录账号、实际文件和已配置的真实服务。禁止模拟任务、替换服务、拦截请求或伪造响应。开发和线上共用数据库，导入和对话会写入数据，也可能产生费用。
 
-以下命令检查本地函数、文件解析、类型和代码风格。文中截图用于举例，本次重构的实测结果见[验收记录](.scratch/chat-knowledge/acceptance.md)。
+以下命令检查本地函数、文件解析、类型和代码风格。文中截图用于举例，本次重构的实测结果见[验收记录](docs/records/chat-knowledge-acceptance.md)。
 
 ```bash
 pnpm test:rag
