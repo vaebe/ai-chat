@@ -307,6 +307,19 @@ test('跨查询复用段落编号并累计用量，所有入选版本都受保�
   assert.equal('versionId' in answer.passages[0], false)
 })
 
+test('建流换步后从首次退避开始，沿用剩余等待额度，查库单独计数', async () => {
+  const { createTurnRetryBudget, retryDecision } = await import('@/lib/rate-limit')
+  const answer = createTurnRetryBudget(5, 90000)
+  const search = createTurnRetryBudget(5, 90000)
+  answer.onRetry({ delayMs: 84000 })
+  const nextStep = { attempt: 1, random: 0, maxRetries: answer.maxRetries, remainingMs: answer.maxTotalWaitMs }
+  assert.equal(answer.maxRetries, 4)
+  assert.deepEqual(retryDecision(nextStep), { delayMs: 6000 })
+  assert.deepEqual(retryDecision({ ...nextStep, hintMs: 6001 }), { stop: 'wait_budget_exceeded' })
+  assert.equal(search.maxRetries, 5)
+  assert.equal(search.maxTotalWaitMs, 90000)
+})
+
 test('多步回答用量按整轮相加，未提交或明确拒绝的调用不计，已提交但缺用量时不能把部分数字当总数', async () => {
   const { answerUsage } = await import('@/app/api/chat/model')
   const first = { inputTokens: 100, outputTokens: 7 }

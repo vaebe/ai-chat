@@ -14,7 +14,7 @@ import {
 import { HttpError } from '@/lib/http'
 import { citationStream } from '@/app/ai/knowledge/citation-text'
 import { citationIds, storedReport } from '@/app/api/knowledge/citations'
-import { isRateLimited } from '@/lib/rate-limit'
+import { createTurnRetryBudget, isRateLimited, withRateLimitRetry } from '@/lib/rate-limit'
 import { reserveUsage, settleUsage } from '@/app/api/_shared/usage'
 import { withoutProviderMetadata } from './client-messages.ts'
 import { checkActive } from './turns.ts'
@@ -49,6 +49,7 @@ export async function chat({
 
   const key = { userId: turn.userId, operation: 'answer' as const, requestId: turn.turnId }
   const steps: LanguageModelUsage[] = []
+  const streamBudget = createTurnRetryBudget(5, 90_000)
   let submitted = 0
   let usage: ReturnType<typeof answerUsage>
   let finishReason: FinishReason
@@ -61,16 +62,30 @@ export async function chat({
     const result = streamText({
       ...modelSettings(input, signal, {
         async wrapStream({ doStream }) {
-          // 每一步实际发给网关前核对，覆盖工具调用、等待额度期间发生的停止和删除。
-          await checkActive(turn, sources.versionIds)
-          signal.throwIfAborted()
-          submitted++
+          async function openStream() {
+            // 与轮次监控一致，权限或状态检查失败直接终止，不能当作网关限流。
+            await checkActive(turn, sources.versionIds).catch((error) => controller.abort(error))
+            signal.throwIfAborted()
+            submitted++
+            try {
+              return await doStream()
+            } catch (error) {
+              if (isRateLimited(error)) submitted--
+              throw error
+            }
+          }
+
+          // 只重试当前步骤建流。返回流后的错误由原来的消费流程处理，不能重放工具。
           try {
-            return await doStream()
+            return await withRateLimitRetry(openStream, {
+              ...streamBudget,
+              signal,
+              diagnostics: { entry: 'answer_stream', source: 'gateway', model: input.model, requestId: turn.turnId }
+            })
           } catch (error) {
+            signal.throwIfAborted()
             if (!isRateLimited(error)) throw error
-            submitted--
-            throw new HttpError(429, '回答模型繁忙，请稍后再试')
+            throw new HttpError(429, '回答模型限流，请稍后重试')
           }
         }
       }),
@@ -100,7 +115,10 @@ export async function chat({
   } finally {
     // 后续步骤被拒绝时，仍需结算先前已完成的步骤。
     usage = answerUsage(submitted, steps)
-    if (turn.scope.baseId) await settleUsage(key, usage.totalTokens, submitted === 0)
+    if (turn.scope.baseId) {
+      const status = await settleUsage(key, usage.totalTokens, submitted === 0)
+      console.info('回答用量', JSON.stringify({ requestId: turn.turnId, model: input.model, submitted, status }))
+    }
   }
   signal.throwIfAborted()
   // 模型可能在返回首段文字前就触发长度限制或内容过滤，仍需保存原因供回放。
