@@ -8,11 +8,11 @@ import {
 } from 'ai'
 import { ZodError } from 'zod'
 import { HttpError, readJson, requireSameOrigin } from '@/lib/http'
-import { readConversation } from '@/app/ai/server/conversations'
+import { readConversation } from '@/app/api/chat/conversations'
 import { getModelContextWindow } from '@/app/api/chat/model-catalog'
 import { modelMessage } from '@/app/ai/server/attachments'
 import { checkActive, startTurn, saveTurnReply, failRecordedTurn, fingerprint, type Turn } from './turns.ts'
-import { pickDisplayMetadata } from '@/app/ai/server/chat-display'
+import { pickDisplayMetadata } from '@/app/api/chat/client-messages'
 import { ChatRequestSchema, validateQuestion } from './request.ts'
 import { estimateMessageTokens, inputBudget } from './context.ts'
 import { chat } from './chat.ts'
@@ -98,9 +98,7 @@ export async function POST(request: Request) {
         try {
           const context = { writer, input, turn, history, budget, signal: monitor.signal }
           const answer =
-            scope.knowledgeMode === 'off'
-              ? await chat(context, current)
-              : await knowledgeChat(context, question, monitor.track)
+            scope.baseId === null ? await chat(context, current) : await knowledgeChat(context, question, monitor.track)
           monitor.signal.throwIfAborted()
           await saveTurnReply(turn, answer)
           const visible = pickDisplayMetadata(answer.displayMetadata)

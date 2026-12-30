@@ -1,4 +1,7 @@
 import { request } from '@/lib/request'
+import type { AiConversation } from './conversation'
+import type { ClientMessage } from './context/chat-state'
+import type { KnowledgeScope } from './knowledge/types'
 import type { ChatModel } from './store/input-store'
 import type { authorizeAttachments } from './server/attachments'
 import type { uploadInput } from './message-parts'
@@ -13,6 +16,20 @@ export function getTurnStatus(key: TurnRequest) {
 
 export function cancelTurn(key: TurnRequest) {
   return request.post<{ status: TurnStatus }>('/api/chat/turns/cancel', key)
+}
+
+export function createAiConversation(input: { baseId: string | null }) {
+  return request.post<AiConversation & KnowledgeScope>('/api/chat/conversations', input)
+}
+
+export function getAiMessages(id: string) {
+  return request.get<AiConversation & KnowledgeScope & { messages: ClientMessage[] }>(
+    `/api/chat/conversations/${encodeURIComponent(id)}`
+  )
+}
+
+export function updateConversationKnowledge(id: string, input: { baseId: string | null; expectedRevision: number }) {
+  return request.post<KnowledgeScope>(`/api/chat/conversations/${encodeURIComponent(id)}/knowledge`, input)
 }
 
 export async function getAiGatewayModels(signal: AbortSignal): Promise<ChatModel[]> {

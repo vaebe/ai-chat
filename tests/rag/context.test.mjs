@@ -4,7 +4,6 @@ import assert from 'node:assert/strict'
 import { convertToModelMessages } from 'ai'
 
 const { estimateMessageTokens, fitToolStep, historyWithin, inputBudget } = await import('@/app/api/chat/context')
-const { emptyScope } = await import('@/app/ai/knowledge/server/scope')
 
 test('目录缺少数据时保留默认模型的附件预算，已知窗口优先', () => {
   const model = 'deepseek/deepseek-v4.1-flash-1214'
@@ -33,11 +32,11 @@ test('普通聊天图片按媒体预留预算，首轮和追问都不按 Base64 
   const budget = 8000
   assert.equal(estimateMessageTokens([file]), estimateMessageTokens([{ ...file, url: 'data:image/png;base64,AA==' }]))
   assert.ok(estimateMessageTokens(user.parts) < budget)
-  const kept = historyWithin([user, reply], emptyScope(), budget - estimateMessageTokens(next.parts))
+  const kept = historyWithin([user, reply], budget - estimateMessageTokens(next.parts))
   assert.deepEqual(kept, [user, reply])
   const input = await convertToModelMessages([...kept, next])
   assert.deepEqual(fitToolStep(input, budget), input)
-  const withoutFile = historyWithin([user, reply], emptyScope(), 500)
+  const withoutFile = historyWithin([user, reply], 500)
   assert.equal(withoutFile[0].parts[0].text, '解释截图')
   assert.match(withoutFile[0].parts[1].text, /已省略/)
   assert.equal(user.parts[0], file)

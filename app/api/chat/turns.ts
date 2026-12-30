@@ -5,7 +5,7 @@ import type { ChatInput } from './request.ts'
 import { HttpError, missing } from '@/lib/http'
 import type { KnowledgeScope } from '@/app/ai/knowledge/types'
 import { sql, transaction, type Query } from '@/lib/db'
-import { lockImports, checkRevision, lockConversation, readScope } from '@/app/ai/knowledge/server/scope'
+import { lockImports, checkRevision, lockConversation, readScope } from '@/app/api/_shared/conversation-knowledge'
 import { availableVersions } from '@/app/ai/knowledge/server/citations'
 
 export type TurnStatus = 'processing' | 'completed' | 'cancelled' | 'failed'
@@ -14,7 +14,7 @@ export type Turn = TurnKey & { scope: KnowledgeScope }
 export type TurnMeta = {
   turnId: string
   scopeRevision: number
-  knowledgeMode: KnowledgeScope['knowledgeMode']
+  baseId: string | null
   turnStatus: TurnStatus
   requestDigest?: string
   documentVersionIds?: string[]
@@ -88,7 +88,7 @@ export function startTurn(turn: Turn, message: UIMessage, digest: string) {
     await insert(q, turn, message, {
       turnId: turn.turnId,
       scopeRevision: scope.scopeRevision,
-      knowledgeMode: scope.knowledgeMode,
+      baseId: scope.baseId,
       requestDigest: digest,
       turnStatus: cancelled.length ? 'cancelled' : 'processing'
     })
@@ -118,7 +118,7 @@ export function cancelRecordedTurn(key: TurnKey) {
 export async function checkActive(turn: Turn, versions: string[]) {
   const state = await userRecord(sql, turn, false)
   if (!state || state.turnStatus !== 'processing') throw new HttpError(409, '本轮已停止')
-  if (!(await availableVersions(sql, turn.userId, turn.scope.baseIds, versions)))
+  if (!(await availableVersions(sql, turn.userId, turn.scope.baseId, versions)))
     throw new HttpError(404, '资料已删除，请重新提问')
 }
 
@@ -137,7 +137,7 @@ export async function saveTurnReply(
   const invalid = await transaction(async (q) => {
     // 与发布、删除采用相同的账号锁顺序，避免在不同的表上交叉等待。
     if (dependencies.length) await lockImports(q, turn.userId)
-    const valid = await availableVersions(q, turn.userId, turn.scope.baseIds, dependencies, true)
+    const valid = await availableVersions(q, turn.userId, turn.scope.baseId, dependencies, true)
     await lockConversation(q, turn.userId, turn.id)
     const previous = await userRecord(q, turn)
     if (!previous) missing()

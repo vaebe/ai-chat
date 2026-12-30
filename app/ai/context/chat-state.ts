@@ -1,7 +1,7 @@
 import { ApiError } from '@/lib/request'
 import { getTurnStatus } from '@/app/ai/api'
 import type { UIMessage } from 'ai'
-import type { AiMessage, ChatDraft } from '@/app/ai/conversation'
+import type { ChatDraft } from '@/app/ai/conversation'
 import type { KnowledgeScope, KnowledgeCitation, RetrievalReport, UsageDetails } from '@/app/ai/knowledge/types'
 
 export type KnowledgeStage = 'uploading' | 'searching' | 'answering' | 'verifying'
@@ -12,7 +12,7 @@ export type ChatMetadata = {
   turnStatus?: string
   deadline?: number
   scopeRevision?: number
-  knowledgeMode?: KnowledgeScope['knowledgeMode']
+  baseId?: string | null
   answerStatus?: 'answered' | 'partial' | 'insufficient' | 'unverified' | 'failed' | 'cancelled'
   citations?: KnowledgeCitation[]
   webSources?: { url: string; title: string; order?: number }[]
@@ -21,29 +21,19 @@ export type ChatMetadata = {
   notice?: string
 }
 
-export const ordinaryScope: KnowledgeScope = {
-  knowledgeMode: 'off',
-  scopeRevision: 0,
-  baseIds: [],
-  bases: [],
-  needsReselection: false
-}
-
-export function chooseBases(scope: KnowledgeScope, bases: KnowledgeScope['bases']): KnowledgeScope {
+export function chooseBase(scope: KnowledgeScope, base: { id: string; name: string } | null): KnowledgeScope {
   return {
-    ...scope,
+    scopeRevision: scope.scopeRevision,
     needsReselection: false,
-    bases,
-    baseIds: bases.map((base) => base.id),
-    knowledgeMode: !bases.length ? 'off' : scope.knowledgeMode === 'mixed' ? 'mixed' : 'strict'
+    baseId: base?.id ?? null,
+    baseName: base?.name ?? null
   }
 }
 
-// 只发用户消息和本轮已确认的查询词，选库范围以服务端保存的版本为准。
+// 只提交版本和本轮设置，选库以服务端保存的记录为准。
 export function prepareTurn(draft: ChatDraft, scope: KnowledgeScope) {
   if (scope.needsReselection) throw new Error('所选知识库已删除，请重新选择')
-  if (scope.knowledgeMode !== 'off' && draft.files.length) throw new Error('请先移除附件或导入知识库')
-  const query = scope.knowledgeMode === 'mixed' ? draft.publicQuery?.trim() : undefined
+  if (scope.baseId && draft.files.length) throw new Error('请先移除附件或导入知识库')
   const parts: UIMessage['parts'] = [...draft.files, { type: 'text', text: draft.text || 'Sent with attachments' }]
   return {
     parts,
@@ -51,8 +41,7 @@ export function prepareTurn(draft: ChatDraft, scope: KnowledgeScope) {
       model: draft.model,
       reasoningEffort: draft.reasoningEffort,
       scopeRevision: scope.scopeRevision,
-      userTools: { enableWebSearch: scope.knowledgeMode === 'off' && draft.webSearchEnabled },
-      ...(query ? { publicQuery: query } : {})
+      userTools: { enableWebSearch: draft.webSearchEnabled }
     }
   }
 }
@@ -81,7 +70,7 @@ export function interruptedTurn(
     turnStatus: status,
     answerStatus: status === 'local' ? undefined : status,
     citations: [],
-    knowledgeMode: current?.knowledgeMode,
+    baseId: current?.baseId,
     thinkingDurationMs: current?.thinkingDurationMs
   }
   if (status === 'failed') metadata.notice = '未能确认保存，请先复制需要的文字。'
@@ -94,21 +83,30 @@ export function interruptedTurn(
   return [...messages.slice(0, -1), { ...last, parts, metadata }]
 }
 
-export function replayMessages(messages: AiMessage[], now = Date.now()): UIMessage[] {
-  return messages.map(({ parts, metadata, id, role, createdAt }) => {
-    const meta = JSON.parse(metadata ?? '{}')
-    if (role === 'user' && meta?.turnId === id && meta.turnStatus === 'processing') {
-      // 路由最长运行 300 秒。刷新不会给已经卡住的轮次重置等待时间。
-      const started = new Date(createdAt).getTime()
-      meta.deadline = Math.min(now, Number.isFinite(started) ? started : now) + 300_000
-      if (meta.deadline <= now) meta.turnStatus = 'timeout'
-    }
-    return { parts: JSON.parse(parts), metadata: meta, role: role as UIMessage['role'], id }
+export type ClientMessage = Pick<UIMessage, 'id' | 'role' | 'parts'> & {
+  createdAt: string
+  metadata: ChatMetadata
+}
+
+export function replayMessages(messages: ClientMessage[], now = Date.now()): UIMessage[] {
+  return messages.map((message) => {
+    const { id, role, createdAt, metadata } = message
+    if (role !== 'user' || metadata.turnId !== id || metadata.turnStatus !== 'processing') return message
+    // 路由最长运行 300 秒。刷新不会给已经卡住的轮次重置等待时间。
+    const deadline = Math.min(now, Date.parse(createdAt)) + 300_000
+    const turnStatus = deadline <= now ? 'timeout' : 'processing'
+    return { ...message, metadata: { ...metadata, deadline, turnStatus } }
   })
 }
 
 export function canStopLocally(error: unknown, scope: KnowledgeScope | undefined, sending: boolean) {
-  return sending && scope?.knowledgeMode === 'off' && error instanceof ApiError && error.statusCode === 501
+  return (
+    sending &&
+    scope?.baseId === null &&
+    !scope.needsReselection &&
+    error instanceof ApiError &&
+    error.statusCode === 501
+  )
 }
 
 export function retryTurnStatus(error: unknown) {

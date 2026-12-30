@@ -129,7 +129,7 @@ const IMessage = ({ message, isDone, isLastMessage, messageIndex }: IMessageProp
   const completed = !isLastMessage || isDone
   const citations = completed && info?.answerStatus === 'answered' ? (info.citations ?? []) : []
   const web = completed && info?.answerStatus === 'answered' ? webSourcesForTurn(info.webSources) : []
-  const scopedAnswer = info?.knowledgeMode === 'strict' || info?.knowledgeMode === 'mixed'
+  const scopedAnswer = !!info?.baseId
   const files = message.parts.filter(isFileUIPart)
   // 同一步可能拆成多个文本块。展示和复制都只取最后一次工具调用后的完整正文。
   let text = ''

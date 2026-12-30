@@ -1,22 +1,15 @@
--- 本地设计，待在隔离库核对 Prisma 基线后与 knowledge.sql 一同纳入迁移。
 -- 范围按会话一对一扩展，保留已有会话表和未选库会话的默认行为。
 CREATE TABLE IF NOT EXISTS conversation_scope (
   "conversationId" text PRIMARY KEY REFERENCES ai_conversation(id) ON DELETE CASCADE,
   "userId" text NOT NULL,
-  "knowledgeMode" text NOT NULL,
   "scopeRevision" integer NOT NULL CHECK ("scopeRevision" >= 0),
   "needsReselection" boolean NOT NULL DEFAULT false,
   UNIQUE ("userId","conversationId")
 );
 
--- 第一阶段已建表时同步放宽旧的模式约束。迁移时与其余变更放在同一事务内执行。
-ALTER TABLE conversation_scope DROP CONSTRAINT IF EXISTS "conversation_scope_knowledgeMode_check";
-ALTER TABLE conversation_scope ADD CONSTRAINT "conversation_scope_knowledgeMode_check"
-  CHECK ("knowledgeMode" IN ('off','strict','mixed'));
-
 CREATE TABLE IF NOT EXISTS conversation_knowledge_base (
   "conversationId" text NOT NULL, "userId" text NOT NULL, "baseId" text NOT NULL,
-  PRIMARY KEY ("conversationId","baseId"),
+  PRIMARY KEY ("conversationId"),
   FOREIGN KEY ("userId","conversationId") REFERENCES conversation_scope ("userId","conversationId") ON DELETE CASCADE,
   FOREIGN KEY ("userId","baseId") REFERENCES knowledge_base ("userId",id)
 );

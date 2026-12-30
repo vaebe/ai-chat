@@ -1,19 +1,18 @@
 'use client'
 
 import { useRouter, useSearchParams } from 'next/navigation'
-import Link from 'next/link'
 import { Suspense, useEffect, useState } from 'react'
 import { toast } from 'sonner'
-import { nanoid } from 'nanoid'
 import { BookMark } from '@/components/brand'
 import { useConversationStore } from '@/app/ai/store/conversation-store'
 import { useInputStore } from '@/app/ai/store/input-store'
 import { MessageComposer } from '@/app/ai/components/message-composer'
-import { createAiConversation } from '@/app/ai/actions'
+import { createAiConversation } from '@/app/ai/api'
+import { ApiError } from '@/lib/request'
 import { listKnowledgeBases } from '@/app/ai/knowledge/actions'
-import type { KnowledgeScope } from '@/app/ai/knowledge/types'
-import { DEFAULT_CONVERSATION_NAME, type ChatDraft } from '@/app/ai/conversation'
-import { chooseBases, ordinaryScope } from '@/app/ai/context/chat-state'
+import { emptyScope, type KnowledgeScope } from '@/app/ai/knowledge/types'
+import type { ChatDraft } from '@/app/ai/conversation'
+import { chooseBase } from '@/app/ai/context/chat-state'
 import { latestRequest } from '@/app/ai/hooks/latest-request'
 import { ResourceStatus, useResource } from '@/app/ai/components/resource'
 
@@ -37,13 +36,7 @@ function NewConversation({ initialScope, draftId }: { initialScope: KnowledgeSco
     const current = requests.start()
     setCreating(true)
     try {
-      const { code, data, msg } = await createAiConversation({
-        name: DEFAULT_CONVERSATION_NAME,
-        uid: nanoid(),
-        knowledgeMode: scope.knowledgeMode,
-        baseIds: scope.baseIds
-      })
-      if (code !== 0 || !data) throw new Error(msg || '创建对话失败')
+      const { data } = await createAiConversation({ baseId: scope.baseId })
       if (data.userId !== useConversationStore.getState().accountId) return
       startConversation(data, message)
       if (!current()) {
@@ -55,6 +48,9 @@ function NewConversation({ initialScope, draftId }: { initialScope: KnowledgeSco
     } catch (error) {
       setCreating(false)
       if (!current()) return
+      if (error instanceof ApiError && error.statusCode === 404 && scope.baseId) {
+        changeScope({ ...emptyScope(), needsReselection: true })
+      }
       toast.error(error instanceof Error ? error.message : '创建对话失败，请重试')
       // PromptInput 在提交失败时保留附件，方便直接重试。
       throw error
@@ -74,21 +70,11 @@ function NewConversation({ initialScope, draftId }: { initialScope: KnowledgeSco
   )
 }
 
-function PreselectedBase({ ids, draftId, saved }: { ids: string[]; draftId: string; saved?: KnowledgeScope }) {
+function PreselectedBase({ baseId, draftId }: { baseId: string; draftId: string }) {
   const { data, error, refresh } = useResource(listKnowledgeBases)
   if (!data) return <ResourceStatus error={error} refresh={refresh} />
-  const bases = data.filter((base) => ids.includes(base.id)).map(({ id, name }) => ({ id, name }))
-  if (!saved && !bases.length)
-    return (
-      <p role="alert" className="text-sm text-muted-foreground">
-        所选知识库不可用。
-        <Link href="/ai/knowledge" className="text-gold underline">
-          重新选择
-        </Link>
-      </p>
-    )
-  const scope = chooseBases(saved ?? ordinaryScope, bases)
-  if (saved?.needsReselection || bases.length !== ids.length) scope.needsReselection = true
+  const base = data.find((item) => item.id === baseId)
+  const scope = base ? chooseBase(emptyScope(), base) : { ...emptyScope(), needsReselection: true }
   return <NewConversation draftId={draftId} initialScope={scope} />
 }
 
@@ -99,11 +85,11 @@ function DraftInput({ baseId }: { baseId: string }) {
     const { drafts, draftScopes } = useInputStore.getState()
     return drafts[draftId] ? draftScopes[draftId] : undefined
   })
-  const ids = saved?.baseIds ?? (baseId ? [baseId] : [])
-  return ids.length ? (
-    <PreselectedBase ids={ids} saved={saved} draftId={draftId} />
+  const selectedId = saved ? saved.baseId : baseId
+  return selectedId ? (
+    <PreselectedBase baseId={selectedId} draftId={draftId} />
   ) : (
-    <NewConversation draftId={draftId} initialScope={saved ?? ordinaryScope} />
+    <NewConversation draftId={draftId} initialScope={saved ?? emptyScope()} />
   )
 }
 

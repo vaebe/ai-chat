@@ -6,7 +6,7 @@ import type { z } from 'zod'
 import { getChatAttachments, signUpload } from '@/lib/object-storage'
 import { db } from '@/lib/prisma'
 import { sql } from '@/lib/db'
-import { checkRevision, readScope } from '../knowledge/server/scope.ts'
+import { checkRevision, readScope } from '@/app/api/_shared/conversation-knowledge'
 import { HttpError, missing } from '@/lib/http'
 import { attachmentLimit, attachmentReference, uploadInput } from '@/app/ai/message-parts'
 
@@ -25,7 +25,7 @@ export async function authorizeAttachments(userId: string, body: unknown) {
   if (!conversation) missing()
   const scope = await readScope(sql, userId, input.id)
   checkRevision(scope, input.scopeRevision)
-  if (scope.knowledgeMode !== 'off') throw new HttpError(400, '选库后不支持附件')
+  if (scope.baseId) throw new HttpError(400, '选库后不支持附件')
   return signChatAttachments(userId, input)
 }
 

@@ -1,11 +1,9 @@
 import 'server-only'
 import { db } from '@/lib/prisma'
-import { DEFAULT_CONVERSATION_NAME, type AiConversation, type AiMessage } from '@/app/ai/conversation'
+import { DEFAULT_CONVERSATION_NAME, type AiMessage } from '@/app/ai/conversation'
 import { type ModelMessage, type UIMessage, generateText } from 'ai'
-import { sql, transaction } from '@/lib/db'
-import { readScope, emptyScope, saveScope } from '@/app/ai/knowledge/server/scope'
+import { transaction } from '@/lib/db'
 import { HttpError } from '@/lib/http'
-import type { KnowledgeScope } from '@/app/ai/knowledge/types'
 import type { TurnMeta } from '@/app/api/chat/turns'
 
 export interface GetAiConversationListProps {
@@ -77,7 +75,7 @@ export async function generateTitle(
     list.every((item) => {
       const meta: Partial<TurnMeta> = JSON.parse(item.metadata ?? '{}') ?? {}
       return (
-        (meta.knowledgeMode ?? 'off') === 'off' &&
+        meta.baseId === null &&
         (meta.turnId ?? list[0].id) === list[0].id &&
         (meta.turnStatus ?? 'completed') === 'completed' &&
         meta.answerStatus !== 'partial'
@@ -108,25 +106,6 @@ export async function generateTitle(
   return updated ? info : null
 }
 
-export async function createConversation(
-  userId: string,
-  input: { name: string; uid: string } & Pick<KnowledgeScope, 'knowledgeMode' | 'baseIds'>
-) {
-  const { name, uid, knowledgeMode } = input
-  if (knowledgeMode === 'off') {
-    const info = await db.orm.public.AiConversation.create({ id: uid, name, userId })
-    return { ...info, ...emptyScope() }
-  }
-  return transaction(async (q) => {
-    const [conversation] = await q<AiConversation>(
-      'INSERT INTO ai_conversation (id,name,"userId","createdAt","updatedAt") VALUES ($1,$2,$3,now(),now()) RETURNING *',
-      [uid, name, userId]
-    )
-    const scope = await saveScope(q, userId, uid, input, 0)
-    return { ...conversation, ...scope }
-  })
-}
-
 export async function removeConversation(userId: string, id: string) {
   return transaction(async (q) => {
     const rows = await q(
@@ -151,16 +130,4 @@ export async function updateConversation(
     name,
     ...(desc ? { desc } : {})
   })
-}
-
-export async function readConversation(userId: string, id: string) {
-  const conversation = await db.orm.public.AiConversation.where({ id, userId, deletedAt: null })
-    .include('messages', (messages) =>
-      messages.where({ userId, deletedAt: null }).orderBy((item) => item.createdAt.asc())
-    )
-    .first()
-  if (!conversation) throw new HttpError(404, '对话不存在或已删除')
-
-  const scope = await readScope(sql, userId, id)
-  return { conversation, scope }
 }

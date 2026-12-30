@@ -3,8 +3,9 @@ import { Chat, useChat } from '@ai-sdk/react'
 import type { UIMessage } from 'ai'
 import { nanoid } from 'nanoid'
 import { toast } from 'sonner'
-import { generateAiConversationTitle, getAiMessages, updateConversationKnowledge } from '@/app/ai/actions'
-import { cancelTurn } from '@/app/ai/api'
+import { generateAiConversationTitle } from '@/app/ai/actions'
+import { cancelTurn, getAiMessages, updateConversationKnowledge } from '@/app/ai/api'
+import { ApiError } from '@/lib/request'
 import type { KnowledgeScope } from '@/app/ai/knowledge/types'
 import { DEFAULT_CONVERSATION_NAME, type ChatDraft } from '@/app/ai/conversation'
 import { useConversationStore } from '@/app/ai/store/conversation-store'
@@ -67,19 +68,16 @@ export function useMessageOperations(id: string) {
     setLoading(true)
     setError('')
     try {
-      const { code, data, msg } = await getAiMessages(id)
-      if (!current()) return
-      if (code === 404) {
-        setUnavailable(true)
-        return
-      }
-      if (code !== 0 || !data) throw new Error(msg || '获取对话失败')
+      const { data } = await getAiMessages(id)
+      if (!current() || data.userId !== useConversationStore.getState().accountId) return
       const { messages, ...conversation } = data
       setMessages(replayMessages(messages))
       useConversationStore.getState().setCurrentConversation(conversation)
       setScope(conversation)
     } catch (error) {
-      if (current()) setError(error instanceof Error ? error.message : '获取对话失败')
+      if (!current()) return
+      if (error instanceof ApiError && error.statusCode === 404) setUnavailable(true)
+      else setError(error instanceof Error ? error.message : '获取对话失败')
     } finally {
       if (current()) setLoading(false)
     }
@@ -174,22 +172,20 @@ export function useMessageOperations(id: string) {
     const current = requests.start()
     setSaving(true)
     try {
-      const { code, msg, data } = await updateConversationKnowledge({
-        id,
-        knowledgeMode: next.knowledgeMode,
-        baseIds: next.baseIds,
+      const { data } = await updateConversationKnowledge(id, {
+        baseId: next.baseId,
         expectedRevision: scope.scopeRevision
       })
+      if (current()) setScope(data)
+    } catch (error) {
       if (!current()) return
-      if (code === 409) {
-        toast.warning('会话范围已更新，请重新确认')
+      if (error instanceof ApiError && error.statusCode === 409) {
+        toast.warning('会话选库已更新，请重新确认')
         await reload()
         return
       }
-      if (code !== 0 || !data) throw new Error(msg || '选库失败，请重试')
-      setScope(data)
-    } catch (error) {
-      if (current()) toast.error(error instanceof Error ? error.message : '选库失败，请重试')
+      toast.error(error instanceof Error ? error.message : '选库失败，请重试')
+      if (error instanceof ApiError && error.statusCode === 404) await reload()
     } finally {
       setSaving(false)
     }

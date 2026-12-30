@@ -2,7 +2,7 @@ import { z } from 'zod'
 import { reasoningEffortSchema } from '@/app/ai/reasoning'
 import { HttpError } from '@/lib/http'
 import type { KnowledgeScope } from '@/app/ai/knowledge/types'
-import { checkRevision } from '@/app/ai/knowledge/server/scope'
+import { checkRevision } from '@/app/api/_shared/conversation-knowledge'
 import { chatParts } from '@/app/ai/message-parts'
 
 const id = z.string().trim().min(1).max(128)
@@ -24,10 +24,10 @@ export type ChatInput = z.infer<typeof ChatRequestSchema>
 
 export function validateQuestion(input: ChatInput, scope: KnowledgeScope) {
   checkRevision(scope, input.scopeRevision)
-  if (input.publicQuery && scope.knowledgeMode !== 'mixed') throw new HttpError(400, '当前模式不支持公开搜索')
+  if (input.publicQuery && !scope.baseId) throw new HttpError(400, '当前模式不支持公开搜索')
   const question = input.message.parts.flatMap((part) => (part.type === 'text' ? [part.text] : [])).join('\n')
   if (
-    scope.knowledgeMode !== 'off' &&
+    scope.baseId &&
     (input.message.parts.some((part) => part.type === 'file') || !question.trim() || question.length > 1800)
   )
     throw new HttpError(400, '选库后只支持 1 至 1800 字的文本问题')

@@ -1,5 +1,5 @@
 import 'server-only'
-import { lockImports } from './scope.ts'
+import { lockImports } from '@/app/api/_shared/conversation-knowledge'
 import { hash, randomUUID } from 'node:crypto'
 import { HttpError, missing } from '@/lib/http'
 import { z } from 'zod'

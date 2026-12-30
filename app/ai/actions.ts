@@ -2,22 +2,15 @@
 
 import { auth } from '@clerk/nextjs/server'
 import { z } from 'zod'
-import { sql, transaction } from '@/lib/db'
-import { saveScope, scopeInput } from '@/app/ai/knowledge/server/scope'
 import { HttpError, type ApiResponse, type PaginationResponse } from '@/lib/http'
-import type { KnowledgeScope } from '@/app/ai/knowledge/types'
 import {
-  createConversation,
   generateTitle,
   listConversations,
-  readConversation,
   removeConversation,
   updateConversation,
   type GetAiConversationListProps
 } from '@/app/ai/server/conversations'
-import { restoreCitations } from '@/app/ai/knowledge/server/citations'
-import { displayMessage } from '@/app/ai/server/chat-display'
-import type { AiConversation, AiMessage } from '@/app/ai/conversation'
+import type { AiConversation } from '@/app/ai/conversation'
 
 async function action<T>(
   run: (userId: string) => Promise<ApiResponse<T>>,
@@ -43,22 +36,6 @@ export async function getAiConversationList(
   )
 }
 
-// 一并返回对话信息，页头无需依赖侧栏分页。只有页面回放才需要补齐全部来源标签。
-export async function getAiMessages(
-  id: string
-): Promise<ApiResponse<AiConversation & KnowledgeScope & { messages: AiMessage[] }>> {
-  return action(async (userId) => {
-    if (!id) return { code: 400, msg: '参数不正确!' }
-    const { conversation, scope } = await readConversation(userId, id)
-    await restoreCitations(sql, userId, conversation.messages)
-    return {
-      code: 0,
-      msg: '获取AI消息详情成功',
-      data: { ...conversation, ...scope, messages: conversation.messages.map(displayMessage) }
-    }
-  }, '获取AI消息详情失败')
-}
-
 export async function generateAiConversationTitle(id: string): Promise<ApiResponse<{ name: string; desc: string }>> {
   return action(async (userId) => {
     if (!id) return { code: 400, msg: '参数不正确!' }
@@ -67,23 +44,6 @@ export async function generateAiConversationTitle(id: string): Promise<ApiRespon
     if (!data) return { code: -1, msg: '对话已改名或删除，已跳过自动标题' }
     return { code: 0, msg: '生成对话名称成功', data }
   }, '生成对话名称失败')
-}
-
-const CreateAiConversationSchema = z
-  .object({
-    name: z.string().min(1, { message: '对话名称不能为空' }),
-    uid: z.string().min(1, { message: 'uid不能为空' }).max(128)
-  })
-  .and(scopeInput)
-
-export async function createAiConversation(
-  props: z.input<typeof CreateAiConversationSchema>
-): Promise<ApiResponse<AiConversation & KnowledgeScope>> {
-  return action(async (userId) => {
-    const parsed = CreateAiConversationSchema.safeParse(props)
-    if (!parsed.success) return { code: 400, msg: parsed.error.issues[0].message }
-    return { code: 0, msg: '创建对话成功', data: await createConversation(userId, parsed.data) }
-  }, '创建对话失败')
 }
 
 export async function removeAiConversation(id: string): Promise<ApiResponse> {
@@ -107,23 +67,4 @@ export async function updateAiConversation(
     if (!data) return { code: -1, msg: '对话不存在' }
     return { code: 0, msg: '更新对话成功', data }
   }, '更新对话失败!')
-}
-
-const update = z.object({ id: z.string().min(1), expectedRevision: z.number().int().nonnegative() }).and(scopeInput)
-
-export async function updateConversationKnowledge(
-  input: z.output<typeof update>
-): Promise<ApiResponse<KnowledgeScope>> {
-  return action(
-    async (userId) => {
-      const result = update.safeParse(input)
-      if (!result.success) return { code: 400, msg: '请选择至多三个知识库' }
-      const data = await transaction((q) =>
-        saveScope(q, userId, result.data.id, result.data, result.data.expectedRevision)
-      )
-      return { code: 0, msg: '范围已更新', data }
-    },
-    '保存失败，请重试',
-    503
-  )
 }

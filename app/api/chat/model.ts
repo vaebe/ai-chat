@@ -10,7 +10,6 @@ import {
   type UIMessageStreamWriter
 } from 'ai'
 import { getReasoningEfforts } from '@/app/ai/reasoning'
-import { assistantText } from '@/app/ai/server/chat-display'
 import type { Turn } from '@/app/api/chat/turns'
 import type { ChatInput } from './request.ts'
 import { summaryProvider } from './thinking-summary.ts'
@@ -22,6 +21,34 @@ export type ChatContext = {
   history: UIMessage[]
   budget: number
   signal: AbortSignal
+}
+
+// 同一条回答可能有多个文本块。只暂存可能是标签开头的几个字符，其余正文立即返回。
+function assistantText() {
+  let pending = ''
+  let depth = 0
+  return {
+    write(text: string) {
+      let visible = ''
+      for (const char of text) {
+        if (char === '<') {
+          if (!depth) visible += pending
+          pending = '<'
+          continue
+        }
+        pending += char
+        if (pending === '<think>') depth++
+        else if (depth && pending === '</think>') depth--
+        else if ('<think>'.startsWith(pending) || (depth && '</think>'.startsWith(pending))) continue
+        else if (!depth) visible += pending
+        pending = ''
+      }
+      return visible
+    },
+    get tail() {
+      return depth ? '' : pending
+    }
+  }
 }
 
 function visibleText() {

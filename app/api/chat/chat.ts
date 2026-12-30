@@ -9,7 +9,7 @@ import {
 } from 'ai'
 import { HttpError } from '@/lib/http'
 import { modelMessage } from '@/app/ai/server/attachments'
-import { withoutProviderMetadata } from '@/app/ai/server/chat-display'
+import { withoutProviderMetadata } from '@/app/api/chat/client-messages'
 import { estimateTokens } from '@/app/ai/token-budget'
 import { checkActive } from '@/app/api/chat/turns'
 import { estimateMessageTokens, fitToolStep, historyWithin } from './context.ts'
@@ -26,7 +26,7 @@ export async function chat(
   const instructions = ordinaryPrompt(input.date, input.timestamp, toolsDescription)
   const availableTools = Object.keys(tools)
   const budget = inputLimit - estimateTokens(instructions) - availableTools.length * 200
-  const previous = historyWithin(history, turn.scope, budget - estimateMessageTokens(input.message.parts))
+  const previous = historyWithin(history, budget - estimateMessageTokens(input.message.parts))
   // 先按上下文预算筛选历史，避免为已省略的附件下载原件。
   const restored: UIMessage[] = []
   let missingHistoryFile = false
@@ -59,7 +59,7 @@ export async function chat(
     model: input.model,
     availableTools,
     turnId: turn.turnId,
-    knowledgeMode: turn.scope.knowledgeMode,
+    baseId: turn.scope.baseId,
     scopeRevision: turn.scope.scopeRevision
   }
   let reply: UIMessage | undefined

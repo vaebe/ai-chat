@@ -1,5 +1,6 @@
 import { sql, type Query } from '@/lib/db'
 import { missing } from '@/lib/http'
+import type { ClientMessage } from '@/app/ai/context/chat-state'
 import type { KnowledgeCitation, RetrievalItem, RetrievalReport } from '../types.ts'
 import { passageText } from '@/app/api/knowledge/search/retrieval'
 
@@ -38,37 +39,28 @@ const liveVersions = `
   AND ((v.status='ready' AND d."activeVersionId"=v.id) OR
        (v.status='superseded' AND (v."purgeAt" IS NULL OR v."purgeAt">now())))`
 
-export async function availableVersions(q: Query, userId: string, baseIds: string[], ids: string[], lock = false) {
+export async function availableVersions(q: Query, userId: string, baseId: string | null, ids: string[], lock = false) {
   if (!ids.length) return true
   const versions = await q<{ id: string }>(
     'SELECT v.id FROM document_version v ' +
       liveVersions +
-      ' AND b.id=ANY($2::text[]) AND v.id=ANY($3::text[])' +
+      ' AND b.id=$2 AND v.id=ANY($3::text[])' +
       (lock ? ' FOR SHARE OF b,d,v' : ''),
-    [userId, baseIds, ids]
+    [userId, baseId, ids]
   )
   return new Set(ids).size === versions.length
 }
 
 // 数据库存不可变 ID。回放时按账号批量补标题，失效时保留原回答及编号。
-export async function restoreCitations(
-  q: Query,
-  userId: string,
-  messages: { role: string; metadata: string | null }[]
-) {
+export async function restoreCitations(q: Query, userId: string, messages: ClientMessage[]) {
   const refs = new Map<string, (KnowledgeCitation | RetrievalItem)[]>()
-  const updates = []
-  for (const message of messages) {
-    if (message.role !== 'assistant' || !message.metadata) continue
-    const metadata = JSON.parse(message.metadata)
-    if (!['strict', 'mixed'].includes(metadata?.knowledgeMode) || !Array.isArray(metadata.citations)) continue
-    const candidates = Array.isArray(metadata.retrieval?.items) ? metadata.retrieval.items : []
-    for (const ref of [...metadata.citations, ...candidates] as (KnowledgeCitation | RetrievalItem)[]) {
+  for (const { role, metadata } of messages) {
+    if (role !== 'assistant') continue
+    for (const ref of [...(metadata.citations ?? []), ...(metadata.retrieval?.items ?? [])]) {
       const entries = refs.get(ref.chunkId) ?? []
       entries.push(ref)
       refs.set(ref.chunkId, entries)
     }
-    updates.push({ message, metadata })
   }
   if (!refs.size) return
   const rows = await q<Omit<KnowledgeCitation, 'order' | 'ref'>>(
@@ -88,7 +80,6 @@ export async function restoreCitations(
       ref.page = found ? (label.page ?? undefined) : undefined
       ref.paragraph = found ? (label.paragraph ?? undefined) : undefined
     }
-  for (const { message, metadata } of updates) message.metadata = JSON.stringify(metadata)
 }
 
 export function readCitation(userId: string, messageId: string, ref: string, q: Query = sql) {
@@ -107,7 +98,7 @@ async function excerpt(q: Query, userId: string, messageId: string, target: { re
   )
   if (!message) missing()
   const meta = JSON.parse(message.metadata ?? '{}')
-  if (!['strict', 'mixed'].includes(meta?.knowledgeMode) || meta.turnStatus !== 'completed') missing()
+  if (!meta?.baseId || meta.turnStatus !== 'completed') missing()
   const citation =
     'ref' in target
       ? meta.answerStatus === 'answered' &&
@@ -128,11 +119,11 @@ async function excerpt(q: Query, userId: string, messageId: string, target: { re
     `
     SELECT c.text,c."tableHeader",v.name,c."headingPath",c.page,c.paragraph,(v.id IS DISTINCT FROM d."activeVersionId") AS outdated
     FROM document_chunk c JOIN document_version v ON v.id=c."versionId" ${liveVersions}
-    AND d.id=$2 AND v.id=$3 AND c.id=$4
+    AND d.id=$2 AND v.id=$3 AND c.id=$4 AND b.id=$7
     AND EXISTS(SELECT 1 FROM ai_message m JOIN ai_conversation a ON a.id=m."conversationId" AND a."userId"=$1
       WHERE m.id=$5 AND m."userId"=$1 AND m.role='assistant' AND m."deletedAt" IS NULL AND a."deletedAt" IS NULL
         AND m.metadata=$6)`,
-    [userId, citation.documentId, citation.versionId, citation.chunkId, messageId, message.metadata]
+    [userId, citation.documentId, citation.versionId, citation.chunkId, messageId, message.metadata, meta.baseId]
   )
   if (!source) missing()
   const { tableHeader, ...excerpt } = source

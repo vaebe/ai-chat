@@ -105,11 +105,11 @@ export async function knowledgeChat(chat: ChatContext, question: string, track: 
     history,
     signal
   } = chat
-  const { knowledgeMode, baseIds, scopeRevision } = turn.scope
-  if (baseIds.length !== 1) throw new HttpError(409, '请重新选择一个知识库')
+  const { baseId, scopeRevision } = turn.scope
+  if (!baseId) throw new HttpError(409, '请重新选择一个知识库')
   const messageId = createMessageId()
   const stage = (stage: string) => writer.write({ type: 'data-knowledge', data: { stage }, transient: true })
-  const start = { model, availableTools: [], createdAt: Date.now(), turnId: turn.turnId, scopeRevision, knowledgeMode }
+  const start = { model, availableTools: [], createdAt: Date.now(), turnId: turn.turnId, scopeRevision, baseId }
   writer.write({ type: 'start', messageId, messageMetadata: start })
   stage('searching')
   const web = await publicSearch(publicQuery, signal, budget)
@@ -121,7 +121,7 @@ export async function knowledgeChat(chat: ChatContext, question: string, track: 
     const overhead = estimateTokens(JSON.stringify({ question, web: web.pages })) + 640
     result = await searchKnowledge({
       userId: turn.userId,
-      baseId: baseIds[0],
+      baseId,
       query: question,
       requestId: turn.turnId,
       guard: { signal, check: () => checkActive(turn, context.versionIds) },
@@ -161,7 +161,7 @@ export async function knowledgeChat(chat: ChatContext, question: string, track: 
     append(noEvidence)
   } else {
     stage('answering')
-    const input = knowledgePrompt(question, selected, context.history, turn.scope, budget, {
+    const input = knowledgePrompt(question, selected, context.history, budget, {
       summary: context.summary,
       web: web.pages,
       notice: notices.filter(Boolean).join(' ')

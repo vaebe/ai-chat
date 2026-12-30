@@ -5,7 +5,7 @@ import { HttpError, missing } from '@/lib/http'
 import type { KnowledgeBase, KnowledgeDocument } from '../types.ts'
 import { sql, transaction, type Query } from '@/lib/db'
 import { id, progress, type Version } from './versions.ts'
-import { lockImports, invalidateBase } from './scope.ts'
+import { lockImports, invalidateBase } from '@/app/api/_shared/conversation-knowledge'
 import { documentChunks } from '../import/limits.ts'
 import type { Chunk } from '../import/split.ts'
 

@@ -123,14 +123,14 @@ export function checkClaim(v: Version, claimId: string | null, now: number) {
 const activeDocuments = `
   JOIN knowledge_document d ON d.id=v."documentId" AND d."userId"=v."userId" AND d."activeVersionId"=v.id
   JOIN knowledge_base b ON b.id=d."baseId" AND b."userId"=d."userId"
-  WHERE v."userId"=$1 AND b.id=ANY($2::text[]) AND v.status='ready' AND v.uploaded
+  WHERE v."userId"=$1 AND b.id=$2 AND v.status='ready' AND v.uploaded
     AND v."deletedAt" IS NULL AND v."cleanedAt" IS NULL AND d."deletedAt" IS NULL AND b."deletedAt" IS NULL`
 
-export async function activeVersions(q: Query, userId: string, baseIds: string[], ids: string[]) {
+export async function activeVersions(q: Query, userId: string, baseId: string | null, ids: string[]) {
   if (!ids.length) return []
   const rows = await q<{ id: string }>(
     `SELECT v.id FROM document_version v ${activeDocuments} AND v.id=ANY($3::text[])`,
-    [userId, baseIds, ids]
+    [userId, baseId, ids]
   )
   return rows.map((row) => row.id)
 }
@@ -138,14 +138,14 @@ export async function activeVersions(q: Query, userId: string, baseIds: string[]
 export type CitationRef = Pick<KnowledgeCitation, 'documentId' | 'versionId' | 'chunkId'>
 
 // 历史记录只存引用标识。逐项核对分片、版本和文档，忽略未引用的候选和回放时补齐的标签。
-export async function citationTitles(q: Query, userId: string, baseIds: string[], refs: CitationRef[]) {
+export async function citationTitles(q: Query, userId: string, baseId: string | null, refs: CitationRef[]) {
   const titles = new Map<CitationRef, string>()
   if (!refs.length) return titles
   const rows = await q<CitationRef & { name: string }>(
     `SELECT v.name,c.id AS "chunkId",d.id AS "documentId",v.id AS "versionId"
     FROM document_chunk c JOIN document_version v ON v.id=c."versionId" ${activeDocuments}
     AND c.id=ANY($3::text[])`,
-    [userId, baseIds, [...new Set(refs.map((ref) => ref.chunkId))]]
+    [userId, baseId, [...new Set(refs.map((ref) => ref.chunkId))]]
   )
   const labels = new Map(rows.map((row) => [row.chunkId, row]))
   for (const ref of refs) {

@@ -1,9 +1,9 @@
 import type { UIMessage } from 'ai'
 import { HttpError } from '@/lib/http'
-import type { KnowledgeScope, UsageDetails } from '@/app/ai/knowledge/types'
+import type { UsageDetails } from '@/app/ai/knowledge/types'
 import { estimateTokens } from '@/app/ai/token-budget'
 import type { Evidence } from '@/app/api/knowledge/search/retrieval'
-import { sameScopeHistory } from '@/app/ai/server/history'
+import { completedTurns } from '@/app/ai/server/history'
 import type { PublicPage } from '@/app/api/chat/context'
 
 export function ordinaryPrompt(date: string, timestamp: number, toolsDescription: string) {
@@ -53,7 +53,6 @@ export function knowledgePrompt(
   question: string,
   evidence: Evidence[],
   history: UIMessage[],
-  scope: KnowledgeScope,
   budget: number,
   extra: ExtraContext = {}
 ) {
@@ -72,7 +71,7 @@ export function knowledgePrompt(
   const format = () => JSON.stringify({ question, previousQuestions, summary, sources, web, notice: extra.notice })
   const cost = () => estimateTokens(instructions) + estimateTokens(format()) + 128
   if (cost() > budget) throw new HttpError(400, '本轮资料超出模型上下文，请缩短问题或减少选库')
-  for (const [user] of sameScopeHistory(history, scope)
+  for (const [user] of completedTurns(history)
     .slice(extra.summary ? -5 : -3)
     .reverse()) {
     const text = user.parts

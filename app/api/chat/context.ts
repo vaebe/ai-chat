@@ -1,7 +1,6 @@
 import type { UIMessage, ModelMessage } from 'ai'
-import { sameScopeHistory } from '@/app/ai/server/history'
+import { completedTurns } from '@/app/ai/server/history'
 import { HttpError } from '@/lib/http'
-import type { KnowledgeScope } from '@/app/ai/knowledge/types'
 import { estimateTokens } from '@/app/ai/token-budget'
 import { attachmentReference, maxAttachments } from '@/app/ai/message-parts'
 
@@ -46,9 +45,9 @@ export function estimateMessageTokens(items: UIMessage['parts'] | ModelMessage[]
 }
 
 // 只裁剪发给模型的副本。每一轮包括工具调用和返回，一起保留或一起丢弃。
-export function historyWithin(history: UIMessage[], scope: KnowledgeScope, budget: number) {
+export function historyWithin(history: UIMessage[], budget: number) {
   const kept: UIMessage[] = []
-  for (const [user, assistant] of sameScopeHistory(history, scope).reverse()) {
+  for (const [user, assistant] of completedTurns(history).reverse()) {
     const parts = assistant.parts.map((part) => {
       if (!('output' in part) || part.state !== 'output-available') return part
       const serialized = JSON.stringify(part.output)

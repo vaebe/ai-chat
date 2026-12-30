@@ -2,10 +2,9 @@ import 'server-only'
 import { createHash } from 'node:crypto'
 import type { UIMessage } from 'ai'
 import { sql, transaction } from '@/lib/db'
-import { lockImports, lockConversation, readScope } from '@/app/ai/knowledge/server/scope'
+import { lockImports, lockConversation, readScope } from '@/app/api/_shared/conversation-knowledge'
 import { activeVersions, citationTitles, type CitationRef } from '@/app/ai/knowledge/server/versions'
 import type { Turn, TurnMeta } from '@/app/api/chat/turns'
-import type { KnowledgeScope } from '@/app/ai/knowledge/types'
 
 type Pair = [UIMessage, UIMessage]
 type SummaryKey = { turn: Turn; throughId: string; sourceKey: string; versionIds: string[] }
@@ -16,16 +15,13 @@ export type HistoryStore = {
   save: (key: SummaryKey, content: string) => Promise<void>
 }
 
-export function sameScopeHistory(history: UIMessage[], scope: KnowledgeScope) {
+// 选库版本只用于防止过期写入。同一会话的问答按轮次配对，换库不截断历史。
+export function completedTurns(history: UIMessage[]) {
   const users = new Map<string, UIMessage>()
   const pairs: Pair[] = []
   let last: string | undefined
   for (const message of history) {
     const meta = message.metadata as Partial<TurnMeta> | undefined
-    if ((meta?.scopeRevision ?? 0) !== scope.scopeRevision || (meta?.knowledgeMode ?? 'off') !== scope.knowledgeMode)
-      continue
-    // 只有旧版普通聊天没有轮次标识。选库问答须明确配对且双方都已完成。
-    if (scope.knowledgeMode !== 'off' && (!meta?.turnId || meta.turnStatus !== 'completed')) continue
     if ((meta?.turnStatus && meta.turnStatus !== 'completed') || meta?.answerStatus === 'partial') continue
     if (message.role === 'user') {
       if (meta?.turnId && meta.turnId !== message.id) continue
@@ -42,8 +38,8 @@ export function sameScopeHistory(history: UIMessage[], scope: KnowledgeScope) {
 }
 
 const store: HistoryStore = {
-  active: (turn, ids) => activeVersions(sql, turn.userId, turn.scope.baseIds, ids),
-  titles: (turn, refs) => citationTitles(sql, turn.userId, turn.scope.baseIds, refs),
+  active: (turn, ids) => activeVersions(sql, turn.userId, turn.scope.baseId, ids),
+  titles: (turn, refs) => citationTitles(sql, turn.userId, turn.scope.baseId, refs),
   async read({ turn, throughId, sourceKey, versionIds }) {
     const [row] = await sql<{ content: string }>(
       `
@@ -56,7 +52,7 @@ const store: HistoryStore = {
   async save({ turn, throughId, sourceKey, versionIds }, content) {
     await transaction(async (q) => {
       await lockImports(q, turn.userId)
-      if ((await activeVersions(q, turn.userId, turn.scope.baseIds, versionIds)).length !== versionIds.length) return
+      if ((await activeVersions(q, turn.userId, turn.scope.baseId, versionIds)).length !== versionIds.length) return
       await lockConversation(q, turn.userId, turn.id)
       const current = await readScope(q, turn.userId, turn.id)
       if (current.needsReselection || current.scopeRevision !== turn.scope.scopeRevision) return
@@ -96,7 +92,7 @@ async function subjects(turn: Turn, pairs: Pair[], services: HistoryStore) {
 
 // 摘要按三个已完成轮次一组更新，覆盖最近的早期话题。只摘取用户问题和已验证的标题，不复述旧答案。
 export async function conversationContext(turn: Turn, history: UIMessage[], services: HistoryStore = store) {
-  const all = sameScopeHistory(history, turn.scope).filter((pair) => meta(pair)?.answerStatus === 'answered')
+  const all = completedTurns(history).filter((pair) => meta(pair)?.answerStatus === 'answered')
   const ids = versionsOf(all)
   const live = new Set(ids.length ? await services.active(turn, ids).catch(() => []) : [])
   const pairs = all.filter((pair) => (meta(pair).documentVersionIds ?? []).every((id) => live.has(id)))

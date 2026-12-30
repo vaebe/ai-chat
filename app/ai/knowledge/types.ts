@@ -1,11 +1,12 @@
-export type KnowledgeMode = 'off' | 'strict' | 'mixed'
-
 export type KnowledgeScope = {
-  knowledgeMode: KnowledgeMode
-  baseIds: string[]
-  bases: { id: string; name: string }[]
+  baseId: string | null
+  baseName: string | null
   scopeRevision: number
   needsReselection: boolean
+}
+
+export function emptyScope(): KnowledgeScope {
+  return { baseId: null, baseName: null, scopeRevision: 0, needsReselection: false }
 }
 
 export type KnowledgeCitation = {
