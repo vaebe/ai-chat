@@ -14,7 +14,7 @@ import {
 import { HttpError } from '@/lib/http'
 import { citationStream } from '@/app/ai/knowledge/citation-text'
 import { citationIds, storedReport } from '@/app/api/knowledge/citations'
-import { createTurnRetryBudget, isRateLimited, withRateLimitRetry } from '@/lib/rate-limit'
+import { isRateLimited, withRateLimitRetry } from '@/lib/rate-limit'
 import { reserveUsage, settleUsage } from '@/app/api/_shared/usage'
 import { withoutProviderMetadata } from './client-messages.ts'
 import { checkActive } from './turns.ts'
@@ -23,6 +23,7 @@ import { answerUsage, modelSettings, type ChatContext } from './model.ts'
 import { summaryDelta, thinkingSummary } from './thinking-summary.ts'
 
 const maxSteps = 10
+export const streamRetry = { maxRetries: 5 } as const
 
 export async function chat({
   writer,
@@ -49,7 +50,6 @@ export async function chat({
 
   const key = { userId: turn.userId, operation: 'answer' as const, requestId: turn.turnId }
   const steps: LanguageModelUsage[] = []
-  const streamBudget = createTurnRetryBudget(5, 90_000)
   let submitted = 0
   let usage: ReturnType<typeof answerUsage>
   let finishReason: FinishReason
@@ -78,7 +78,7 @@ export async function chat({
           // 只重试当前步骤建流。返回流后的错误由原来的消费流程处理，不能重放工具。
           try {
             return await withRateLimitRetry(openStream, {
-              ...streamBudget,
+              ...streamRetry,
               signal,
               diagnostics: { entry: 'answer_stream', source: 'gateway', model: input.model, requestId: turn.turnId }
             })

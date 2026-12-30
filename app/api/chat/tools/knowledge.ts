@@ -2,7 +2,6 @@ import 'server-only'
 import { tool } from 'ai'
 import { z } from 'zod'
 import { HttpError } from '@/lib/http'
-import { createTurnRetryBudget } from '@/lib/rate-limit'
 import { QueryEmbeddingRateLimitError } from '@/app/api/knowledge/search/embedding'
 import { embeddingModel } from '@/app/api/knowledge/search/profile'
 import { searchKnowledge } from '@/app/api/knowledge/search/query'
@@ -10,8 +9,9 @@ import { emptySearch, searchQuery } from '@/app/api/knowledge/search/retrieval'
 import { checkActive, type Turn } from '../turns.ts'
 import type { TurnSources } from './sources.ts'
 
+export const searchRetry = { maxRetries: 5 } as const
+
 export function knowledgeTool(turn: Turn, baseId: string, sources: TurnSources, controller: AbortController) {
-  const remaining = createTurnRetryBudget(5, 90_000)
   let limited = false
   return tool({
     description:
@@ -37,7 +37,7 @@ export function knowledgeTool(turn: Turn, baseId: string, sources: TurnSources, 
           query,
           requestId,
           guard: { signal, check: () => checkActive(turn, sources.versionIds) },
-          retry: { ...remaining, diagnostics },
+          retry: { ...searchRetry, diagnostics },
           budget: sources.remainingTokens
         })
         return sources.addKnowledge(toolCallId, result)

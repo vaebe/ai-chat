@@ -50,25 +50,12 @@ export type RateLimitRetryOptions = {
   diagnostics?: { entry: string; model: string; requestId: string; source: string }
 }
 
-// 查库和回答各创建一份。串行步骤读取当前余额，只有实际安排的等待才扣减本轮额度。
-export function createTurnRetryBudget(maxRetries: number, maxTotalWaitMs: number) {
-  const remaining = {
-    maxRetries,
-    maxTotalWaitMs,
-    onRetry({ delayMs }: { delayMs: number }) {
-      remaining.maxRetries--
-      remaining.maxTotalWaitMs -= delayMs
-    }
-  }
-  return remaining
-}
-
 export function retryBudget({ maxRetries, maxTotalWaitMs }: RateLimitRetryOptions) {
   if (!Number.isSafeInteger(maxRetries) || maxRetries < 0) throw new RangeError('重试次数无效')
-  const budget =
-    maxTotalWaitMs === undefined ? 2500 * maxRetries * (maxRetries + 1) + 3000 * maxRetries : maxTotalWaitMs
-  if (!Number.isSafeInteger(budget) || budget < 0) throw new RangeError('累计等待上限无效')
-  return budget
+  // 未设置上限时由请求方的取消信号和重试次数控制，不额外截断服务端提示。
+  if (maxTotalWaitMs === undefined) return Infinity
+  if (!Number.isSafeInteger(maxTotalWaitMs) || maxTotalWaitMs < 0) throw new RangeError('累计等待上限无效')
+  return maxTotalWaitMs
 }
 
 export function retryDecision(input: {

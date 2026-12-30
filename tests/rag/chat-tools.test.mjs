@@ -307,17 +307,24 @@ test('跨查询复用段落编号并累计用量，所有入选版本都受保�
   assert.equal('versionId' in answer.passages[0], false)
 })
 
-test('建流换步后从首次退避开始，沿用剩余等待额度，查库单独计数', async () => {
-  const { createTurnRetryBudget, retryDecision } = await import('@/lib/rate-limit')
-  const answer = createTurnRetryBudget(5, 90000)
-  const search = createTurnRetryBudget(5, 90000)
-  answer.onRetry({ delayMs: 84000 })
-  const nextStep = { attempt: 1, random: 0, maxRetries: answer.maxRetries, remainingMs: answer.maxTotalWaitMs }
-  assert.equal(answer.maxRetries, 4)
-  assert.deepEqual(retryDecision(nextStep), { delayMs: 6000 })
-  assert.deepEqual(retryDecision({ ...nextStep, hintMs: 6001 }), { stop: 'wait_budget_exceeded' })
-  assert.equal(search.maxRetries, 5)
-  assert.equal(search.maxTotalWaitMs, 90000)
+test('同轮每次检索和建流都从第一次退避开始，前一次等待不占后一次的次数或时间', async () => {
+  const { retryBudget, retryDecision } = await import('@/lib/rate-limit')
+  const { searchRetry } = await import('@/app/api/chat/tools/knowledge')
+  const { streamRetry } = await import('@/app/api/chat/chat')
+  for (const policy of [searchRetry, streamRetry]) {
+    const { maxRetries } = policy
+    assert.equal(maxRetries, 5)
+    const first = { attempt: 1, maxRetries, remainingMs: retryBudget(policy), random: 0 }
+    assert.deepEqual(retryDecision({ ...first, hintMs: 27_000 }), { delayMs: 27_000 })
+    const next = { attempt: 1, maxRetries, remainingMs: retryBudget(policy), random: 0 }
+    assert.deepEqual(retryDecision(next), { delayMs: 6000 })
+    assert.deepEqual(retryDecision({ ...next, hintMs: 60_000 }), { delayMs: 60_000 })
+    assert.deepEqual(retryDecision({ ...next, attempt: 2, remainingMs: next.remainingMs - 60_000, hintMs: 60_000 }), {
+      delayMs: 60_000
+    })
+    assert.deepEqual(retryDecision({ ...next, attempt: 5 }), { delayMs: 26_000 })
+    assert.deepEqual(retryDecision({ ...next, attempt: 6 }), { stop: 'retries_exhausted' })
+  }
 })
 
 test('多步回答用量按整轮相加，未提交或明确拒绝的调用不计，已提交但缺用量时不能把部分数字当总数', async () => {

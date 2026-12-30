@@ -3,7 +3,6 @@ import { test } from 'node:test'
 import { HttpError } from '../lib/http.ts'
 import { ApiError } from '../lib/request.ts'
 import {
-  createTurnRetryBudget,
   errorStatusCode,
   isRateLimited,
   RateLimitError,
@@ -12,30 +11,15 @@ import {
   retryDecision
 } from '../lib/rate-limit.ts'
 
-test('同轮换关键词从首次退避开始，共享已安排的次数和等待时间，不影响其他入口和下一轮', () => {
-  const lookup = createTurnRetryBudget(5, 90_000)
-  const independent = createTurnRetryBudget(2, 21_000)
-  const first = { ...lookup }
-  first.onRetry({ attempt: 1, delayMs: 6000 })
-  first.onRetry({ attempt: 2, delayMs: 78000 })
-  const second = { ...lookup }
-  assert.equal(second.maxRetries, 3)
-  assert.equal(second.maxTotalWaitMs, 6000)
-  const decision = retryDecision({
-    attempt: 1,
-    random: 0,
-    maxRetries: second.maxRetries,
-    remainingMs: second.maxTotalWaitMs
-  })
-  assert.equal(decision.delayMs, 6000)
-  second.onRetry({ attempt: 1, delayMs: decision.delayMs })
-  assert.equal(lookup.maxTotalWaitMs, 0)
-  assert.equal(lookup.maxRetries, 2)
-  assert.equal(independent.maxRetries, 2)
-  assert.equal(independent.maxTotalWaitMs, 21000)
-  const next = createTurnRetryBudget(5, 90_000)
-  assert.equal(next.maxRetries, 5)
-  assert.equal(next.maxTotalWaitMs, 90000)
+test('不设累计等待上限时，连续两次 60 秒提示仍允许重试，直到用完 5 次', () => {
+  const maxRetries = 5
+  let remainingMs = retryBudget({ maxRetries })
+  for (let attempt = 1; attempt <= 5; attempt++) {
+    const decision = retryDecision({ attempt, maxRetries, remainingMs, random: 0, hintMs: 60_000 })
+    assert.deepEqual(decision, { delayMs: 60_000 })
+    remainingMs -= decision.delayMs
+  }
+  assert.deepEqual(retryDecision({ attempt: 6, maxRetries, remainingMs, random: 0 }), { stop: 'retries_exhausted' })
 })
 
 test('只接受服务端、SDK 或客户端明确的数值 429', () => {
@@ -82,10 +66,10 @@ test('多个等待提示取最大值，支持毫秒、秒、HTTP 日期和不同
   }
 })
 
-test('默认预算取每次最长等待之和，次数和预算均为非负安全整数', () => {
-  assert.equal(retryBudget({ maxRetries: 0 }), 0)
-  assert.equal(retryBudget({ maxRetries: 2 }), 21000)
-  assert.equal(retryBudget({ maxRetries: 5 }), 90000)
+test('省略等待上限时只限制次数，显式上限和次数必须是非负安全整数', () => {
+  assert.equal(retryBudget({ maxRetries: 0 }), Infinity)
+  assert.equal(retryBudget({ maxRetries: 2, maxTotalWaitMs: 21_000 }), 21_000)
+  assert.equal(retryBudget({ maxRetries: 5, maxTotalWaitMs: 90_000 }), 90_000)
   assert.equal(retryBudget({ maxRetries: 5, maxTotalWaitMs: 0 }), 0)
   for (const invalid of [-1, 0.1, NaN, Infinity, Number.MAX_SAFE_INTEGER + 1, null, '5']) {
     assert.throws(() => retryBudget({ maxRetries: invalid }), RangeError)
