@@ -54,15 +54,18 @@ DOCX 默认选择「浏览器提取文字」，按段落引用。选择「云端
 
 用混合 PDF 做桌面验证时，先对照浏览器提取和云端识别的页数，再点开回答中的引用核对原页码。真实云端解析和向量请求可能产生费用。
 
-## 更换插件
+## 浏览器检查和云端任务
 
-[统一接口](../../../app/ai/knowledge/import/pdf.ts) 接收文件字节或已有任务编号。云端首次处理 PDF 时收到整份原件或按原页序抽出的子文档，以及实际发送的页数。云端每次调用返回以下两种结果之一。
+当前[浏览器实现](../../../app/ai/knowledge/import/browser-pdf.ts)和云端实现都使用 `PdfParser`。[重构清单](../../ai-architecture-simplification.md)计划将两者分开。
+
+- **浏览器检查**用 `inspectPdf(file)` 返回总页数 `pageCount`、全部页面 `pages` 和待识别清单 `needsRecognition`。页码从 1 连续递增，保留空页。清单使用原页码，原因只在浏览器显示。
+- **选择处理方式**沿用[格式入口](../../../app/ai/knowledge/import/formats.ts)的规则。选择「云端」时返回 `null`。「自动」模式下有待识别页就返回整个检查结果，即使所有页都要识别。没有待识别页时直接返回页数组。
+- **云端任务**接收文件字节或已有任务编号。首次处理 PDF 时，云端收到整份原件或按原页序抽出的子文档，以及实际发送的页数。只有云端需要区分[两种任务状态](../../../app/ai/knowledge/import/pdf.ts)。
 
 ```ts
-{ status: 'ready', pages: [{ page: 1, text: '第一页' }, { page: 2, text: '' }] }
-{ status: 'pending', jobId: '任务编号' }
+const ready = { status: 'ready', pages: [{ page: 1, text: '第一页' }, { page: 2, text: '' }] }
+const pending = { status: 'pending', jobId: '任务编号' }
 ```
 
-- **浏览器**　替换 [browserPdf](../../../app/ai/knowledge/import/browser-pdf.ts) 的实现，一次调用返回 `ready`、原始总页数 `pageCount`、全部页面 `pages` 和待识别清单 `needsRecognition`。页码从 1 连续递增，保留空页。清单使用原页码，原因只在浏览器显示。
-- **云端**　实现 `CloudPdfParser`，在 [cloudPdf](../../../app/ai/knowledge/import/server/cloud.ts) 返回新的实例。为每个平台分配独立的英文标识，保留 `browser` 给浏览器。将平台返回值转换为统一结构。当前实现参考 [LlamaParse REST API](https://developers.llamaindex.ai/llamaparse/parse/guides/api-reference/) 和[逐页结果格式](https://developers.llamaindex.ai/llamaparse/parse/guides/response-format/)。
+- **更换云端服务**时，为每个平台分配独立标识，将新服务的结果转换为上述结构。[现有实现](../../../app/ai/knowledge/import/server/cloud.ts)参考 [LlamaParse REST API](https://developers.llamaindex.ai/llamaparse/parse/guides/api-reference/) 和[逐页结果格式](https://developers.llamaindex.ai/llamaparse/parse/guides/response-format/)。
 - **切换前**　先让旧平台的识别请求完成。不要在轮询期间更换平台，以免把一个平台的任务号交给另一个平台。解析完成后按版本保存正文，预览不再请求解析平台。切换后用 `pnpm test:rag` 回归，并用经授权的真实样本核对页码、表格和计费。
