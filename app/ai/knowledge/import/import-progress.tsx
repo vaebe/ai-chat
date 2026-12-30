@@ -293,7 +293,7 @@ function FloatingTasks({ tasks }: { tasks: ImportTask[] }) {
           </span>
         </button>
       ) : (
-        <section className="flex max-h-[calc(100vh-24px)] w-[432px] max-w-full flex-col overflow-hidden rounded-2xl border bg-card shadow-panel">
+        <section className="flex max-h-[calc(100vh-24px)] w-108 max-w-full flex-col overflow-hidden rounded-2xl border bg-card shadow-panel">
           <header className="flex h-13 shrink-0 items-center border-b pr-2.5">
             <div
               {...handle}
