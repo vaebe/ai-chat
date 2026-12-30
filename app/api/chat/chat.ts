@@ -1,6 +1,5 @@
 import 'server-only'
 import {
-  convertToModelMessages,
   createIdGenerator,
   isStepCount,
   streamText,
@@ -13,47 +12,34 @@ import {
   type UIMessageStreamWriter
 } from 'ai'
 import { HttpError } from '@/lib/http'
-import { loadMessageAttachments } from './attachments.ts'
 import { storedReport } from '@/app/ai/knowledge/server/citations'
 import { isRateLimited, reserveUsage, settleUsage } from '@/app/api/_shared/usage'
-import { estimateTokens } from '@/app/api/_shared/token-budget'
 import { withoutProviderMetadata } from './client-messages.ts'
 import { checkActive } from './turns.ts'
-import { estimateMessageTokens, fitToolStep, historyWithin, maxAnswerTokens } from './context.ts'
+import { estimateMessageTokens, fitToolStep, maxAnswerTokens } from './context.ts'
 import { answerUsage, modelSettings, type ChatContext } from './model.ts'
-import { getChatTools } from './tools/index.ts'
-import { chatPrompt } from './prompts.ts'
 import { summaryDelta, thinkingSummary } from './thinking-summary.ts'
 
 const maxSteps = 10
 
-export async function chat(
-  { writer, input, turn, history, budget: inputLimit, controller, sources }: ChatContext,
-  current: UIMessage
-) {
+export async function chat({
+  writer,
+  input,
+  turn,
+  context,
+  tools,
+  instructions,
+  overhead,
+  budget,
+  controller,
+  sources
+}: ChatContext) {
   const { signal } = controller
-  const tools = getChatTools(turn, !!input.userTools?.enableWebSearch, sources, controller)
-  const instructions = chatPrompt(input.date, input.timestamp, tools)
-  const availableTools = Object.keys(tools)
-  const systemTokens = estimateTokens(instructions)
-  const toolTokens = availableTools.length * 200
-  const budget = inputLimit - systemTokens - toolTokens
-  const questionTokens = estimateMessageTokens(input.message.parts)
-  const previous = historyWithin(history, budget - questionTokens)
-  // 先按上下文预算筛选历史，避免为已省略的附件下载原件。
-  const restored: UIMessage[] = []
-  let missingHistoryFile = false
-  for (const item of previous) {
-    signal.throwIfAborted()
-    const { message, missing } = await loadMessageAttachments(turn.userId, turn.id, item, 'history')
-    restored.push(message)
-    if (missing) missingHistoryFile = true
-  }
-  const messages = fitToolStep(await convertToModelMessages([...restored, current]), budget)
+  const { messages, missingHistoryFile, questionTokens, summaryTokens, inputTokens } = context
   const start = {
     createdAt: Date.now(),
     model: input.model,
-    availableTools,
+    availableTools: Object.keys(tools),
     turnId: turn.turnId,
     baseId: turn.scope.baseId,
     scopeRevision: turn.scope.scopeRevision
@@ -67,7 +53,7 @@ export async function chat(
   let reply: UIMessage | undefined
   const summary = thinkingSummary(writer)
   if (turn.scope.baseId)
-    await reserveUsage(key, systemTokens + toolTokens + estimateMessageTokens(messages) + maxAnswerTokens)
+    await reserveUsage(key, overhead.system + overhead.tools + inputTokens + summaryTokens + maxAnswerTokens)
   try {
     const result = streamText({
       ...modelSettings(input, signal, {
@@ -131,11 +117,10 @@ export async function chat(
     documentVersionIds: versionIds,
     retrieval: retrieval && storedReport(retrieval),
     usageDetails: retrieval && {
-      system: systemTokens,
-      tools: toolTokens,
+      ...overhead,
       question: questionTokens,
-      history: Math.max(0, estimateMessageTokens(messages) - questionTokens),
-      summary: 0,
+      history: Math.max(0, inputTokens - questionTokens),
+      summary: summaryTokens,
       documents: retrieval.estimatedTokens,
       web: sources.webTokens,
       inputTokens: usage.inputTokens,
@@ -144,7 +129,7 @@ export async function chat(
     ...(notices.length ? { notice: notices.join('') } : {}),
     endAt: Date.now()
   }
-  return { reply, metadata, displayMetadata: { ...metadata, retrieval }, dependencies: versionIds, finishReason }
+  return { reply, metadata, displayMetadata: { ...metadata, retrieval }, finishReason }
 }
 
 async function streamReply(

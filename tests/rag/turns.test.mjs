@@ -155,13 +155,15 @@ test('上下文按完整轮次裁剪，旧工具缩短但不拆开，换库不�
     input: {},
     output: 'x'.repeat(9000)
   }
-  const ordinary = [user, { ...reply, parts: [tool] }]
   const history = [
-    ...ordinary,
-    { ...user, id: 'new', metadata: { ...completed, turnId: 'new' } },
-    { ...reply, id: 'next', metadata: { ...completed, turnId: 'new' } }
+    { user, assistant: { ...reply, parts: [tool, ...reply.parts] } },
+    { user: { ...user, id: 'new' }, assistant: { ...reply, id: 'next' }, meta: { ...completed, turnId: 'new' } }
   ]
   assert.equal(historyWithin(history, 1).length, 0)
+  assert.deepEqual(
+    historyWithin(history, 500).map((m) => m.id),
+    ['new', 'next']
+  )
   const retained = historyWithin(history, 4000)
   assert.equal(retained.length, 4)
   assert.match(retained[1].parts[0].output, /截短/)

@@ -6,12 +6,12 @@ import {
   type LanguageModelMiddleware,
   type TextStreamPart,
   type ToolSet,
-  type UIMessage,
   type UIMessageStreamWriter
 } from 'ai'
 import { getReasoningEfforts } from '@/app/ai/reasoning'
 import type { Turn } from '@/app/api/chat/turns'
 import type { TurnSources } from './tools/sources.ts'
+import type { prepareHistory } from './history.ts'
 import type { ChatInput } from './request.ts'
 import { summaryProvider } from './thinking-summary.ts'
 
@@ -19,7 +19,10 @@ export type ChatContext = {
   writer: UIMessageStreamWriter
   input: ChatInput
   turn: Turn
-  history: UIMessage[]
+  context: Awaited<ReturnType<typeof prepareHistory>>
+  tools: ToolSet
+  instructions: string
+  overhead: { system: number; tools: number }
   budget: number
   controller: AbortController
   sources: TurnSources

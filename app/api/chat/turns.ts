@@ -6,11 +6,12 @@ import { HttpError, missing } from '@/lib/http'
 import type { KnowledgeScope } from '@/app/ai/knowledge/types'
 import { sql, transaction, type Query } from '@/lib/db'
 import { lockImports, checkRevision, lockConversation, readScope } from '@/app/api/_shared/conversation-knowledge'
+import type { VersionSource } from '@/app/api/knowledge/versions'
 import { availableVersions } from '@/app/ai/knowledge/server/citations'
 
 export type TurnStatus = 'processing' | 'completed' | 'cancelled' | 'failed'
 export type TurnKey = { userId: string; id: string; turnId: string }
-export type Turn = TurnKey & { scope: KnowledgeScope }
+export type Turn = TurnKey & { scope: KnowledgeScope; history: VersionSource[] }
 export type TurnMeta = {
   turnId: string
   scopeRevision: number
@@ -115,10 +116,16 @@ export function cancelRecordedTurn(key: TurnKey) {
   })
 }
 
+// 只在检查时合并。写进新回复的版本清单始终只含本轮实际检索到的资料。
+export function turnVersions(turn: Turn, documentVersionIds: string[]) {
+  if (!documentVersionIds.length) return turn.history
+  return [...turn.history, { baseId: turn.scope.baseId, documentVersionIds }]
+}
+
 export async function checkActive(turn: Turn, versions: string[]) {
   const state = await userRecord(sql, turn, false)
   if (!state || state.turnStatus !== 'processing') throw new HttpError(409, '本轮已停止')
-  if (!(await availableVersions(sql, turn.userId, turn.scope.baseId, versions)))
+  if (!(await availableVersions(sql, turn.userId, turnVersions(turn, versions))))
     throw new HttpError(404, '资料已删除，请重新提问')
 }
 
@@ -130,14 +137,12 @@ export async function failRecordedTurn(turn: Turn) {
 }
 
 // 与取消共用同一行锁。轮次状态和回复在同一个事务内提交，不允许迟到的流复活已取消轮次。
-export async function saveTurnReply(
-  turn: Turn,
-  { reply, metadata, dependencies }: { reply: UIMessage; metadata: TurnMeta; dependencies: string[] }
-) {
+export async function saveTurnReply(turn: Turn, { reply, metadata }: { reply: UIMessage; metadata: TurnMeta }) {
+  const dependencies = turnVersions(turn, metadata.documentVersionIds ?? [])
   const invalid = await transaction(async (q) => {
     // 与发布、删除采用相同的账号锁顺序，避免在不同的表上交叉等待。
     if (dependencies.length) await lockImports(q, turn.userId)
-    const valid = await availableVersions(q, turn.userId, turn.scope.baseId, dependencies, true)
+    const valid = await availableVersions(q, turn.userId, dependencies, true)
     await lockConversation(q, turn.userId, turn.id)
     const previous = await userRecord(q, turn)
     if (!previous) missing()

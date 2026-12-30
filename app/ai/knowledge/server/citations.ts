@@ -2,6 +2,7 @@ import { sql, type Query } from '@/lib/db'
 import { missing } from '@/lib/http'
 import type { ClientMessage } from '@/app/ai/context/chat-state'
 import type { KnowledgeCitation, RetrievalItem, RetrievalReport } from '../types.ts'
+import { versionIds, versionsMatch, type VersionSource } from '@/app/api/knowledge/versions'
 import { passageText } from '@/app/api/knowledge/search/retrieval'
 
 export function citationIds(citations: KnowledgeCitation[]) {
@@ -39,16 +40,18 @@ const liveVersions = `
   AND ((v.status='ready' AND d."activeVersionId"=v.id) OR
        (v.status='superseded' AND (v."purgeAt" IS NULL OR v."purgeAt">now())))`
 
-export async function availableVersions(q: Query, userId: string, baseId: string | null, ids: string[], lock = false) {
+export async function availableVersions(q: Query, userId: string, sources: VersionSource[], lock = false) {
+  const ids = versionIds(sources)
   if (!ids.length) return true
-  const versions = await q<{ id: string }>(
-    'SELECT v.id FROM document_version v ' +
+  const versions = await q<{ id: string; baseId: string }>(
+    'SELECT v.id,d."baseId" FROM document_version v ' +
       liveVersions +
-      ' AND b.id=$2 AND v.id=ANY($3::text[])' +
+      ' AND v.id=ANY($2::text[])' +
       (lock ? ' FOR SHARE OF b,d,v' : ''),
-    [userId, baseId, ids]
+    [userId, ids]
   )
-  return new Set(ids).size === versions.length
+  const owners = new Map(versions.map((row) => [row.id, row.baseId]))
+  return sources.every((source) => versionsMatch(source, owners))
 }
 
 // 数据库存不可变 ID。回放时按账号批量补标题，失效时保留原回答及编号。
