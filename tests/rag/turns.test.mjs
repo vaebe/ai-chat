@@ -2,15 +2,15 @@ import './paths.mjs'
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 
-const { normalizeVectors } = await import('@/app/ai/knowledge/search/embedding')
-const { emptyScope, nextScope, checkRevision, scopeInput } = await import('@/app/ai/knowledge/server/scope')
-const { ChatRequestSchema, validateQuestion } = await import('@/app/api/chat/request')
-const { knowledgePrompt } = await import('@/app/api/chat/prompts')
+const { normalizeVectors } = await import('@/app/api/knowledge/search/embedding')
+const { emptyScope } = await import('@/app/ai/knowledge/types')
+const { nextScope, checkRevision, scopeInput } = await import('@/app/api/_shared/conversation-knowledge')
+const { ChatRequestSchema } = await import('@/app/api/chat/request')
 const { fitToolStep, historyWithin } = await import('@/app/api/chat/context')
+const { fingerprint, repeatStatus, transition } = await import('@/app/api/chat/turns')
 
-const bases = [{ id: 'books', name: '手册' }]
-const selection = { knowledgeMode: 'strict', baseIds: ['books'] }
-const strict = nextScope(emptyScope(), selection, bases, 0)
+const base = { id: 'books', name: '手册' }
+const selected = nextScope(emptyScope(), base, 0)
 const user = { id: 'u', role: 'user', parts: [{ type: 'text', text: '手册写了什么？' }] }
 const reply = { id: 'r', role: 'assistant', parts: [{ type: 'text', text: '答复〔1〕' }] }
 const input = {
@@ -26,20 +26,48 @@ const completed = {
   turnStatus: 'completed',
   answerStatus: 'answered',
   scopeRevision: 1,
-  knowledgeMode: 'strict',
+  baseId: 'books',
   documentVersionIds: ['v']
 }
+
+test('相同轮次只能登记一次，重复请求保留原状态，不能换内容、模型或选库版本', () => {
+  const digest = fingerprint(input)
+  assert.equal(repeatStatus(undefined, digest), undefined)
+  for (const turnStatus of ['processing', 'completed', 'cancelled', 'failed']) {
+    const previous = { turnStatus, requestDigest: digest }
+    assert.equal(
+      repeatStatus(previous, fingerprint({ ...input, timestamp: 1001, date: '2026-12-27 20:00:01' })),
+      turnStatus
+    )
+    for (const changed of [
+      { message: { ...user, parts: [] } },
+      { model: 'other' },
+      { scopeRevision: 2 },
+      { reasoningEffort: 'low' },
+      { userTools: { enableWebSearch: true } }
+    ]) {
+      assert.throws(() => repeatStatus(previous, fingerprint({ ...input, ...changed })), { status: 409 })
+    }
+  }
+})
+
+test('主动停止、失败和保存成功互斥，迟到的事件不能重启或改写已结束的轮次', () => {
+  for (const end of ['completed', 'cancelled', 'failed']) {
+    assert.equal(transition('processing', end), end)
+    for (const next of ['processing', 'completed', 'cancelled', 'failed']) assert.equal(transition(end, next), end)
+  }
+})
 
 test('服务端只接受新用户输入，不接受客户端身份、来源、工具或伪造角色', () => {
   const parsed = ChatRequestSchema.parse({
     ...input,
     userId: 'B',
-    baseIds: ['private'],
-    knowledgeMode: 'off',
+    publicQuery: '额外参数',
+    baseId: 'private',
     message: { ...user, metadata: { citations: ['K5'] } }
   })
   assert.deepEqual(parsed, input)
-  assert.equal(validateQuestion(parsed, strict), user.parts[0].text)
+  assert.equal(fingerprint({ ...input, publicQuery: '额外参数' }), fingerprint(input))
   for (const extra of [
     { role: 'assistant' },
     { role: 'system' },
@@ -49,42 +77,77 @@ test('服务端只接受新用户输入，不接受客户端身份、来源、�
   ]) {
     assert.equal(ChatRequestSchema.safeParse({ ...input, message: { ...user, ...extra } }).success, false)
   }
-  const attachment = ChatRequestSchema.parse({
-    ...input,
-    message: {
-      ...user,
-      parts: [
-        {
-          type: 'file',
-          mediaType: 'image/png',
-          url: `/api/chat/attachments?message=u&file=${Date.now()}-0-1-${'a'.repeat(64)}`
-        }
-      ]
-    }
-  })
-  assert.throws(() => validateQuestion(attachment, strict), { status: 400 })
-  assert.doesNotThrow(() => validateQuestion({ ...attachment, scopeRevision: 0 }, emptyScope()))
-  assert.throws(() => validateQuestion({ ...input, scopeRevision: undefined }, strict), { status: 409 })
 })
 
-test('拒绝未知模式、重复或过多选库、失效范围。清空版本也递增', () => {
+test('服务端按同一规则接受纯附件、图文和长文，仍拒绝过期选择', () => {
+  const file = {
+    type: 'file',
+    mediaType: 'image/png',
+    url: `/api/chat/attachments?message=u&file=${Date.now()}-0-1-${'a'.repeat(64)}`
+  }
+  const long = { type: 'text', text: '文'.repeat(100000) }
+  for (const scope of [emptyScope(), selected]) {
+    for (const parts of [[file], [file, long], [long]]) {
+      const parsed = ChatRequestSchema.parse({
+        ...input,
+        scopeRevision: scope.scopeRevision,
+        message: { ...user, parts }
+      })
+      assert.deepEqual(parsed.message.parts, parts)
+      assert.doesNotThrow(() => checkRevision(scope, parsed.scopeRevision))
+    }
+    assert.throws(() => checkRevision(scope, 2), { status: 409 })
+  }
+  assert.throws(() => checkRevision(selected, undefined), { status: 409 })
+})
+
+test('选库前后均拒绝空问题、超限附件和合计超过十万字的正文', () => {
+  const blank = { type: 'text', text: '  \n' }
+  const large = {
+    type: 'file',
+    mediaType: 'image/png',
+    url: `/api/chat/attachments?message=u&file=${Date.now()}-0-1048577-${'a'.repeat(64)}`
+  }
+  const text = { type: 'text', text: '文'.repeat(50001) }
+  for (const { scopeRevision } of [emptyScope(), selected]) {
+    for (const parts of [[], [blank], [large], [text, text]]) {
+      const parsed = ChatRequestSchema.safeParse({ ...input, scopeRevision, message: { ...user, parts } })
+      assert.equal(parsed.success, false)
+    }
+  }
+})
+
+test('创建和改选只接受一个知识库 ID 或明确清空，拒绝多选和额外字段', () => {
+  assert.deepEqual(scopeInput.parse({ baseId: 'books' }), { baseId: 'books' })
+  assert.deepEqual(scopeInput.parse({ baseId: null }), { baseId: null })
   for (const invalid of [
-    { ...selection, baseIds: ['a', 'a'] },
-    { ...selection, baseIds: ['a', 'b', 'c', 'd'] },
-    { ...selection, knowledgeMode: 'invalid' },
-    { ...selection, knowledgeMode: 'off' }
+    {},
+    { baseId: ' ' },
+    { baseId: ['a', 'b'] },
+    { baseIds: ['a', 'b'] },
+    { baseId: 'a', baseIds: ['b'] },
+    { baseId: null, enabled: true }
   ])
     assert.equal(scopeInput.safeParse(invalid).success, false)
-  assert.equal(nextScope(strict, selection, bases, 1), strict)
-  const cleared = nextScope(strict, emptyScope(), [], 1)
-  assert.equal(cleared.scopeRevision, 2)
-  assert.throws(() => nextScope(cleared, selection, bases, 1), { status: 409 })
-  const deleted = { ...strict, needsReselection: true }
-  assert.throws(() => checkRevision(deleted, 1), { status: 409 })
-  assert.equal(nextScope(deleted, selection, bases, 1).needsReselection, false)
 })
 
-test('上下文按完整轮次裁剪，旧工具缩短但不拆开，切库后不带入旧证据', () => {
+test('只在换库或清空时递增版本，拒绝旧页面覆盖新选择，失效后可以重选或清空', () => {
+  assert.deepEqual(selected, { baseId: 'books', baseName: '手册', scopeRevision: 1, needsReselection: false })
+  assert.deepEqual(nextScope(selected, base, 1), selected)
+  const replaced = nextScope(selected, { id: 'notes', name: '笔记' }, 1)
+  assert.deepEqual(replaced, { baseId: 'notes', baseName: '笔记', scopeRevision: 2, needsReselection: false })
+  assert.throws(() => nextScope(replaced, base, 1), { status: 409 })
+  assert.throws(() => checkRevision(replaced, 1), { status: 409 })
+  const cleared = nextScope(replaced, null, 2)
+  assert.deepEqual(cleared, { ...emptyScope(), scopeRevision: 3 })
+  assert.deepEqual(nextScope(cleared, null, 3), cleared)
+  const deleted = { ...emptyScope(), scopeRevision: 3, needsReselection: true }
+  assert.throws(() => checkRevision(deleted, 3), { status: 409 })
+  assert.deepEqual(nextScope(deleted, null, 3), { ...emptyScope(), scopeRevision: 4 })
+  assert.deepEqual(nextScope(deleted, base, 3), { ...selected, scopeRevision: 4 })
+})
+
+test('上下文按完整轮次裁剪，旧工具缩短但不拆开，换库不丢失早期问答', () => {
   const tool = {
     type: 'tool-web_fetch',
     toolCallId: 't',
@@ -92,22 +155,23 @@ test('上下文按完整轮次裁剪，旧工具缩短但不拆开，切库后�
     input: {},
     output: 'x'.repeat(9000)
   }
-  const ordinary = [user, { ...reply, parts: [tool] }]
   const history = [
-    ...ordinary,
-    { ...user, id: 'new', metadata: { ...completed, turnId: 'new' } },
-    { ...reply, metadata: { ...completed, turnId: 'new' } }
+    { user, assistant: { ...reply, parts: [tool, ...reply.parts] } },
+    { user: { ...user, id: 'new' }, assistant: { ...reply, id: 'next' }, meta: { ...completed, turnId: 'new' } }
   ]
-  assert.equal(historyWithin(history, emptyScope(), 1).length, 0)
-  const retained = historyWithin(history, emptyScope(), 4000)
-  assert.equal(retained.length, 2)
+  assert.equal(historyWithin(history, 1).length, 0)
+  assert.deepEqual(
+    historyWithin(history, 500).map((m) => m.id),
+    ['new', 'next']
+  )
+  const retained = historyWithin(history, 4000)
+  assert.equal(retained.length, 4)
   assert.match(retained[1].parts[0].output, /截短/)
   assert.equal(tool.output.length, 9000)
-  assert.equal(historyWithin(history, nextScope(strict, emptyScope(), [], 1), 5000).length, 0)
-  const prompt = knowledgePrompt('现在呢', [], history, strict, 5000)
-  assert.deepEqual(JSON.parse(prompt.prompt).previousQuestions, [user.parts[0].text])
-  assert.doesNotMatch(prompt.prompt, /答复/)
-  assert.throws(() => knowledgePrompt('现在呢', [], history, strict, 1), { status: 400 })
+  assert.deepEqual(
+    retained.map((m) => m.id),
+    ['u', 'r', 'new', 'next']
+  )
 })
 
 test('向量数量、维度与非法数值校验', () => {

@@ -1,12 +1,11 @@
 import { DefaultChatTransport, type ChatTransport, type UIMessage } from 'ai'
 import dayjs from 'dayjs'
+import { requestAttachmentTickets } from '../api'
 import { getFileHash, uploadFile } from '@/lib/browser-upload'
 import { draftFile, attachmentReference, maxAttachments } from '@/app/ai/message-parts'
 import { useConversationStore } from '@/app/ai/store/conversation-store'
-import { selectReasoningEffort, useInputStore } from '@/app/ai/store/input-store'
 
 type Send = Parameters<ChatTransport<UIMessage>['sendMessages']>[0]
-type Ticket = { expiresAt?: string; url: string; headers: Record<string, string>; reference: string }
 
 async function uploadAttachments(message: UIMessage, options: Send, request: typeof fetch) {
   const { abortSignal: signal } = options
@@ -21,22 +20,16 @@ async function uploadAttachments(message: UIMessage, options: Send, request: typ
     attachments.push({ file, info: { filename, mediaType, size: file.size, digest: await getFileHash(file) } })
   }
   async function authorize(start: number) {
-    const response = await request('/api/chat/attachments', {
-      method: 'POST',
-      signal,
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
+    const { data: tickets } = await requestAttachmentTickets(
+      {
         id: options.chatId,
         turnId: message.id,
         scopeRevision: (options.body as { scopeRevision?: number } | undefined)?.scopeRevision,
         files: attachments.slice(start).map(({ info }) => info)
-      })
-    })
-    if (!response.ok) {
-      const reason = response.status === 409 ? '会话范围已更新，请确认后重发' : '暂时无法上传附件，请稍后重试'
-      throw Object.assign(new Error(reason), { statusCode: response.status })
-    }
-    const tickets: Ticket[] = await response.json()
+      },
+      request,
+      signal
+    )
     if (tickets.length !== attachments.length - start) throw new Error('附件授权失败，请重试')
     return tickets
   }
@@ -62,15 +55,12 @@ async function uploadAttachments(message: UIMessage, options: Send, request: typ
 }
 
 // 历史和知识库由服务端恢复。只传本轮问题和已上传的附件引用。
-export function createChatTransport(
-  sendRequest = fetch,
-  uploading?: (active: boolean) => void
-): ChatTransport<UIMessage> {
+export function createChatTransport(onUploading: (active: boolean) => void): ChatTransport<UIMessage> {
   const { accountId } = useConversationStore.getState()
   // 计算摘要、续签或直传期间可能切换账号。旧会话不能沿用新登录态继续提交。
   const request: typeof fetch = (...args) => {
     if (useConversationStore.getState().accountId !== accountId) throw new Error('账号已切换')
-    return sendRequest(...args)
+    return fetch(...args)
   }
   const transport = new DefaultChatTransport<UIMessage>({
     api: '/api/chat',
@@ -87,7 +77,6 @@ export function createChatTransport(
           model: body?.model,
           reasoningEffort: body?.reasoningEffort,
           scopeRevision: body?.scopeRevision,
-          publicQuery: body?.publicQuery,
           userTools: body?.userTools
         }
       }
@@ -97,23 +86,15 @@ export function createChatTransport(
     resumeStreamIsReplay: transport.resumeStreamIsReplay,
     reconnectToStream: (options) => transport.reconnectToStream(options),
     async sendMessages(options) {
-      // 直接使用传输层的调用者也须在异步上传前确定本轮参数。
-      if (!options.body || !('model' in options.body)) {
-        const input = useInputStore.getState()
-        options = {
-          ...options,
-          body: { ...options.body, model: input.selectedModel, reasoningEffort: selectReasoningEffort(input) }
-        }
-      }
       const last = options.messages.at(-1)
       if (last?.role !== 'user') throw new Error('请重新输入问题')
       if (!last.parts.some((p) => p.type === 'file')) return transport.sendMessages(options)
-      uploading?.(true)
+      onUploading(true)
       try {
         const parts = await uploadAttachments(last, options, request)
         return transport.sendMessages({ ...options, messages: [{ ...last, parts }] })
       } finally {
-        uploading?.(false)
+        onUploading(false)
       }
     }
   }

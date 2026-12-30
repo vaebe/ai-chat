@@ -8,9 +8,10 @@ import dayjs from 'dayjs'
 import {
   createKnowledgeBase,
   deleteKnowledgeBase,
+  isDeleteConflict,
   listKnowledgeBases,
   updateKnowledgeBase
-} from '@/app/ai/knowledge/actions'
+} from '@/app/ai/knowledge/api'
 import { Button } from '@/components/ui/button'
 import {
   Dialog,
@@ -23,7 +24,7 @@ import {
 import { Input } from '@/components/ui/input'
 import { Textarea } from '@/components/ui/textarea'
 import type { KnowledgeBase } from '@/app/ai/knowledge/types'
-import { onImportChange } from './import/import-session'
+import { onDocumentsChanged } from './import/import-session'
 import { KnowledgeFrame } from './frame'
 import { ResourceStatus, useResource } from '@/app/ai/components/resource'
 
@@ -32,13 +33,7 @@ type BaseAction = { type: 'create' } | { type: 'edit' | 'delete'; base: Knowledg
 export default function KnowledgePage() {
   const { data: bases, error, refresh } = useResource(listKnowledgeBases)
   const [action, setAction] = useState<BaseAction>()
-  useEffect(
-    () =>
-      onImportChange((_, progress) => {
-        if (!progress) void refresh()
-      }),
-    [refresh]
-  )
+  useEffect(() => onDocumentsChanged(refresh), [refresh])
 
   return (
     <KnowledgeFrame onCreate={bases ? () => setAction({ type: 'create' }) : undefined}>
@@ -87,9 +82,9 @@ export default function KnowledgePage() {
                 </Link>
               </h2>
               <p className="mt-2 mb-5 line-clamp-2 text-sm wrap-anywhere text-muted-foreground">{base.description}</p>
-              <div className="mt-auto flex items-center justify-between gap-2 border-t pt-3 text-xs text-secondary-foreground">
+              <div className="mt-auto flex flex-wrap items-center justify-between gap-2 border-t pt-3 text-xs text-secondary-foreground">
                 <span>
-                  {base.documentCount} 份文档 · {base.readyCount} 份可用
+                  {base.documentCount} 份文档 · {base.readyCount} 份可用 · {base.conversationCount} 个关联对话
                 </span>
                 <time dateTime={base.updatedAt}>更新于 {dayjs(base.updatedAt).format('YYYY-MM-DD HH:mm')}</time>
               </div>
@@ -121,27 +116,22 @@ function BaseDialog({
     if (busy || (!removing && !name.trim())) return
     setBusy(true)
     try {
-      const payload = { name: name.trim(), description: description.trim() }
-      const response =
-        action.type === 'delete'
-          ? await deleteKnowledgeBase(action.base)
-          : action.type === 'edit'
-            ? await updateKnowledgeBase({ id: action.base.id, ...payload })
-            : await createKnowledgeBase(payload)
-      if (removing && (response.code === 409 || response.code === 404)) {
-        toast.error(response.msg)
-        await onSaved()
-        onClose()
-        return
+      if (action.type === 'delete') {
+        const { id, name, updatedAt, documentCount, conversationCount } = action.base
+        await deleteKnowledgeBase(id, { name, updatedAt, documentCount, conversationCount })
+      } else if (action.type === 'edit') {
+        await updateKnowledgeBase(action.base.id, { name, description })
+      } else {
+        await createKnowledgeBase({ name, description })
       }
-      if (response.code !== 0) throw new Error(response.msg)
-      void onSaved()
-      onClose()
     } catch (error) {
       toast.error(error instanceof Error ? error.message : '操作失败，请重试')
+      if (!removing || !isDeleteConflict(error)) return
     } finally {
       setBusy(false)
     }
+    onClose()
+    void onSaved()
   }
 
   return (

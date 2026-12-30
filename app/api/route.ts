@@ -1,7 +1,12 @@
-import { auth } from '@clerk/nextjs/server'
-import { sendJson } from '@/lib/utils'
+import { requireUserId } from '@/lib/auth'
+import { sendJson, sendError } from '@/lib/response'
 
 export async function GET() {
-  await auth.protect()
-  return sendJson({ data: 'hello world' })
+  try {
+    await requireUserId()
+    const data = 'hello world'
+    return sendJson({ data })
+  } catch (error) {
+    return sendError(error)
+  }
 }

@@ -1,14 +1,14 @@
 import { Brain, ChevronRight } from 'lucide-react'
 import { useEffect, useId, useLayoutEffect, useRef, useState } from 'react'
 import { getToolName, isToolUIPart, type UIMessage } from 'ai'
+import { answerText } from '@/app/ai/message-parts'
 import type { ChatMetadata, KnowledgeStage } from '@/app/ai/context/chat-state'
 import styles from './reply-progress.module.css'
 
 const stages = {
   uploading: '正在上传附件',
   searching: '正在查找资料',
-  answering: '正在思考',
-  verifying: '正在核对引用'
+  answering: '正在思考'
 }
 
 export function ReplyProgress({ stage = 'answering' }: { stage?: KnowledgeStage }) {
@@ -101,7 +101,7 @@ export function AssistantProgress({
   active: boolean
   stage?: KnowledgeStage
 }) {
-  const answered = message.parts.some((part) => part.type === 'text' && part.text.trim())
+  const answered = !!answerText(message.parts).trim()
   const summary = message.parts
     .map((part) => (part.type === 'data-thinking-summary' && typeof part.data === 'string' ? part.data : ''))
     .join('')
@@ -112,7 +112,7 @@ export function AssistantProgress({
       (part) =>
         isToolUIPart(part) &&
         (part.state === 'input-streaming' || part.state === 'input-available') &&
-        ['web_search', 'web_fetch'].includes(getToolName(part))
+        ['search_knowledge', 'web_search', 'web_fetch'].includes(getToolName(part))
     )
   const current = searching ? 'searching' : stage
   if (!summary.trim()) return thinking ? <ReplyProgress stage={current} /> : null

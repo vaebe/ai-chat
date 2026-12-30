@@ -3,13 +3,8 @@ import { Chat, useChat } from '@ai-sdk/react'
 import type { UIMessage } from 'ai'
 import { nanoid } from 'nanoid'
 import { toast } from 'sonner'
-import {
-  generateAiConversationTitle,
-  getAiMessages,
-  cancelTurn,
-  getTurnStatus,
-  updateConversationKnowledge
-} from '@/app/ai/actions'
+import { cancelTurn, generateAiConversationTitle, getAiMessages, updateConversationKnowledge } from '@/app/ai/api'
+import { ApiError } from '@/lib/request'
 import type { KnowledgeScope } from '@/app/ai/knowledge/types'
 import { DEFAULT_CONVERSATION_NAME, type ChatDraft } from '@/app/ai/conversation'
 import { useConversationStore } from '@/app/ai/store/conversation-store'
@@ -17,8 +12,9 @@ import { useInputStore } from '@/app/ai/store/input-store'
 import { latestRequest } from '@/app/ai/hooks/latest-request'
 import { createChatTransport } from './transport'
 import {
-  cancelResult,
+  canStopLocally,
   waitingTurn,
+  shouldTitleAfterReload,
   watchRecordedTurn,
   type KnowledgeStage,
   isScopeConflict,
@@ -30,23 +26,21 @@ import {
 
 async function generateTitle(id: string, accountId?: string) {
   try {
-    const res = await generateAiConversationTitle(id)
+    const { data } = await generateAiConversationTitle(id)
     const store = useConversationStore.getState()
-    if (accountId === store.accountId && res.code === 0 && res.data?.name) {
-      store.renameConversation(id, res.data.name, DEFAULT_CONVERSATION_NAME)
+    if (accountId === store.accountId && data) {
+      store.renameConversation(id, data.name, DEFAULT_CONVERSATION_NAME)
     }
-  } catch {
-    toast.error('自动生成标题失败')
+  } catch (error) {
+    if (accountId !== useConversationStore.getState().accountId) return
+    toast.error(error instanceof ApiError && error.code === 429 ? error.message : '自动生成标题失败')
   }
 }
 
 function createChat(conversationId: string, onStage: (stage?: KnowledgeStage) => void) {
   return new Chat<UIMessage>({
     id: conversationId,
-    transport: createChatTransport(undefined, (active) => onStage(active ? 'uploading' : undefined)),
-    onData(part) {
-      if (part.type === 'data-knowledge') onStage((part.data as { stage: KnowledgeStage }).stage)
-    },
+    transport: createChatTransport((active) => onStage(active ? 'uploading' : undefined)),
     onFinish() {
       onStage()
     }
@@ -59,7 +53,7 @@ export function useMessageOperations(id: string) {
   const { messages, status, setMessages } = useChat({ chat })
   const [scope, setScope] = useState<KnowledgeScope>()
   const [loading, setLoading] = useState(true)
-  const [error, setError] = useState('')
+  const [error, setError] = useState<Error>()
   const [unavailable, setUnavailable] = useState(false)
   const [saving, setSaving] = useState(false)
   const [cancelling, setCancelling] = useState(false)
@@ -70,54 +64,50 @@ export function useMessageOperations(id: string) {
   const reload = useCallback(async () => {
     const current = requests.start()
     setLoading(true)
-    setError('')
+    setError(undefined)
     try {
-      const { code, data, msg } = await getAiMessages(id)
-      if (!current()) return
-      if (code === 404) {
-        setUnavailable(true)
-        return
-      }
-      if (code !== 0 || !data) throw new Error(msg || '获取对话失败')
+      const { data } = await getAiMessages(id)
+      if (!current() || data.userId !== useConversationStore.getState().accountId) return
       const { messages, ...conversation } = data
+      if (shouldTitleAfterReload(conversation.name, chat.messages, messages[0])) void generateTitle(id, data.userId)
       setMessages(replayMessages(messages))
       useConversationStore.getState().setCurrentConversation(conversation)
       setScope(conversation)
     } catch (error) {
-      if (current()) setError(error instanceof Error ? error.message : '获取对话失败')
+      if (!current()) return
+      if (error instanceof ApiError && error.statusCode === 404) setUnavailable(true)
+      else setError(error instanceof Error ? error : new Error('获取对话失败'))
     } finally {
       if (current()) setLoading(false)
     }
-  }, [setMessages, id, requests])
+  }, [chat, setMessages, id, requests])
 
   const { turnId: recovering, deadline } = waitingTurn(messages) ?? {}
   useEffect(() => {
     if (!recovering || deadline === undefined || loading || error || unavailable || cancelling) return
-    return watchRecordedTurn(
-      deadline,
-      () => getTurnStatus({ id, turnId: recovering }),
-      (result) => {
-        if (result === 'reload') {
-          void reload()
-          return
-        }
-        setMessages((previous) =>
-          previous.map((message) =>
-            message.id === recovering
-              ? { ...message, metadata: { ...(message.metadata as ChatMetadata), turnStatus: result } }
-              : message
-          )
-        )
+    return watchRecordedTurn({ id, turnId: recovering }, deadline, (result) => {
+      if (result === 'reload') {
+        void reload()
+        return
       }
-    )
+      setMessages((previous) =>
+        previous.map((message) =>
+          message.id === recovering
+            ? { ...message, metadata: { ...(message.metadata as ChatMetadata), turnStatus: result } }
+            : message
+        )
+      )
+    })
   }, [id, recovering, deadline, loading, error, unavailable, cancelling, reload, setMessages])
 
   const send = useCallback(
-    async (draft: ChatDraft, range: KnowledgeScope, first = false) => {
+    async (draft: ChatDraft, range: KnowledgeScope) => {
       if (activeTurn.current) throw new Error('请等待本轮回答结束')
+      // 首次上传失败会移除未提交的消息，修正后重发仍是首问。
+      const first = chat.messages.length === 0
       const input = useInputStore.getState()
       const { accountId, keepFailedDraft } = useConversationStore.getState()
-      const { parts, body } = prepareTurn(draft, range, draft.webSearchEnabled)
+      const { parts, body } = prepareTurn(draft, range)
       const turnId = nanoid()
       activeTurn.current = turnId
       const current = requests.start()
@@ -173,7 +163,7 @@ export function useMessageOperations(id: string) {
       }
       setScope(first.scope)
       setLoading(false)
-      void send(first.message, first.scope, true).catch(() => {})
+      void send(first.message, first.scope).catch(() => {})
     })
     return requests.invalidate
   }, [id, reload, send, requests])
@@ -183,22 +173,20 @@ export function useMessageOperations(id: string) {
     const current = requests.start()
     setSaving(true)
     try {
-      const { code, msg, data } = await updateConversationKnowledge({
-        id,
-        knowledgeMode: next.knowledgeMode,
-        baseIds: next.baseIds,
+      const { data } = await updateConversationKnowledge(id, {
+        baseId: next.baseId,
         expectedRevision: scope.scopeRevision
       })
+      if (current()) setScope(data)
+    } catch (error) {
       if (!current()) return
-      if (code === 409) {
-        toast.warning('会话范围已更新，请重新确认')
+      if (error instanceof ApiError && error.statusCode === 409) {
+        toast.warning('会话选库已更新，请重新确认')
         await reload()
         return
       }
-      if (code !== 0 || !data) throw new Error(msg || '选库失败，请重试')
-      setScope(data)
-    } catch (error) {
-      if (current()) toast.error(error instanceof Error ? error.message : '选库失败，请重试')
+      toast.error(error instanceof Error ? error.message : '选库失败，请重试')
+      if (error instanceof ApiError && error.statusCode === 404) await reload()
     } finally {
       setSaving(false)
     }
@@ -211,9 +199,18 @@ export function useMessageOperations(id: string) {
     setCancelling(true)
     try {
       stopping.current = cancelTurn({ id, turnId })
-      const res = await stopping.current
+      let result
+      try {
+        const { data } = await stopping.current
+        result = data.status
+      } catch (error) {
+        const sending = activeTurn.current === turnId && (chat.status === 'submitted' || chat.status === 'streaming')
+        if (!canStopLocally(error, scope, sending)) throw error
+        result = 'local'
+      }
       if (!current()) return
-      const result = cancelResult(res, !recovering && scope?.knowledgeMode === 'off')
+      if (result !== 'completed' && result !== 'failed' && result !== 'cancelled' && result !== 'local')
+        throw new Error('未能确认停止状态，请重试')
       activeTurn.current = null
       await chat.stop()
       if (!current()) return

@@ -1,11 +1,12 @@
-export type KnowledgeMode = 'off' | 'strict' | 'mixed'
-
 export type KnowledgeScope = {
-  knowledgeMode: KnowledgeMode
-  baseIds: string[]
-  bases: { id: string; name: string }[]
+  baseId: string | null
+  baseName: string | null
   scopeRevision: number
   needsReselection: boolean
+}
+
+export function emptyScope(): KnowledgeScope {
+  return { baseId: null, baseName: null, scopeRevision: 0, needsReselection: false }
 }
 
 export type KnowledgeCitation = {
@@ -19,6 +20,8 @@ export type KnowledgeCitation = {
   page?: number
   paragraph?: number
 }
+
+export type RetrievalReason = 'no_match' | 'context_budget'
 
 export type RetrievalItem = Omit<KnowledgeCitation, 'order' | 'ref'> & {
   score: number
@@ -35,6 +38,7 @@ export type RetrievalReport = {
 }
 export type RetrievalPreview = Omit<RetrievalReport, 'items'> & {
   items: (RetrievalItem & { text: string; relevance: number; ordinal?: number })[]
+  allChunksSelected?: boolean
 }
 export type UsageDetails = {
   system: number
@@ -67,12 +71,30 @@ export type KnowledgeDocument = {
   pending: VersionProgress | null
 }
 
+export type DocumentPreview = { name: string; text: string; pages?: number; startOffset?: number }
+
+export type ListedChunk = Pick<KnowledgeCitation, 'headingPath' | 'page' | 'paragraph'> & {
+  id: string
+  ordinal: number
+  text: string
+  startOffset: number
+  overlap: number
+}
+
+export type ChunkPage = {
+  name: string
+  totalChunks: number
+  page: number
+  pages: number
+  items: ListedChunk[]
+}
+
 export type PageCounts = { total: number; cloud: number }
 
 export type VersionProgress = {
   id: string
   version: number
-  status: 'uploading' | 'pending' | 'indexing' | 'ready' | 'failed' | 'superseded'
+  status: 'uploading' | 'pending' | 'paused' | 'indexing' | 'ready' | 'failed' | 'superseded'
   completedChunks: number
   totalChunks: number
   canReplace: boolean

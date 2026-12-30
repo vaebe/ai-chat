@@ -5,13 +5,6 @@ export interface ApiResponse<T = unknown> {
   data?: T
 }
 
-export type PaginationResponse<T> = ApiResponse<{
-  list: T[]
-  total: number
-  currentPage: number
-  totalPages: number
-}>
-
 export class HttpError extends Error {
   status: number
   constructor(status: number, message: string) {
@@ -22,6 +15,12 @@ export class HttpError extends Error {
 
 export function missing(): never {
   throw new HttpError(404, '未找到该资源')
+}
+
+export function requireSameOrigin(request: Request) {
+  const url = new URL(request.url)
+  const host = request.headers.get('host') ?? url.host
+  if (request.headers.get('origin') !== `${url.protocol}//${host}`) throw new HttpError(403, '请求来源无效')
 }
 
 // 浏览器和服务端共用此上限，超过时分片数据走对象存储直传。
@@ -44,10 +43,21 @@ export async function readJson(request: Request): Promise<unknown> {
     }
     chunks.push(value)
   }
-  return JSON.parse(await new Blob(chunks).text())
+  const text = await new Blob(chunks).text()
+  try {
+    return JSON.parse(text)
+  } catch {
+    throw new HttpError(400, '请求体不是有效的 JSON')
+  }
 }
 
-export function resultOf<T>(response: ApiResponse<T>) {
-  if (response.code !== 0 || response.data === undefined) throw new Error(response.msg || '暂时无法读取资料')
-  return response.data
+// Retry-After 可以是秒数或 HTTP 日期。无效或过期时由调用方选择等待时间。
+export function retryDelay(value: string | null | undefined, now = Date.now()) {
+  const text = value?.trim()
+  if (!text) return
+  // Date.parse 会把 -45 等非法秒数解析成年份。HTTP 日期以星期开头。
+  const seconds = /^\d+$/.test(text)
+  if (!seconds && !/^(Mon|Tue|Wed|Thu|Fri|Sat|Sun)[a-z]*,? /i.test(text)) return
+  const ms = seconds ? Number(text) * 1000 : Date.parse(text) - now
+  if (ms > 0 && Number.isFinite(new Date(now + ms).getTime())) return ms
 }

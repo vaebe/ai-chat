@@ -1,7 +1,17 @@
-import { readJson } from '@/lib/http'
-import { respond } from '@/app/ai/knowledge/server/response'
-import { imports } from '@/app/ai/knowledge/import/server/imports'
+import { knowledgeError } from '@/app/api/knowledge/response'
+import { readJson, requireSameOrigin } from '@/lib/http'
+import { requireUserId } from '@/lib/auth'
+import { sendJson, sendError } from '@/lib/response'
+import { authorizeUpload } from './authorize'
 
-export function POST(request: Request) {
-  return respond(async (userId) => imports.authorize(userId, await readJson(request)))
+export async function POST(request: Request) {
+  try {
+    requireSameOrigin(request)
+    const userId = await requireUserId()
+    const input = await readJson(request)
+    const data = await authorizeUpload(userId, input)
+    return sendJson({ data })
+  } catch (error) {
+    return sendError(knowledgeError(error))
+  }
 }

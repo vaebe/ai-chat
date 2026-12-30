@@ -39,7 +39,7 @@ export const ModelSelectorDropdown = ({ placeholder = '选择模型' }: ModelSel
   const selectedModelName = selectedModelData?.name || placeholder
 
   const groupedModels = models.reduce<Record<string, typeof models>>((acc, modelItem) => {
-    const brand = modelItem.specification?.provider || 'other'
+    const brand = modelItem.brand || 'other'
     if (!acc[brand]) {
       acc[brand] = []
     }
@@ -72,13 +72,11 @@ export const ModelSelectorDropdown = ({ placeholder = '选择模型' }: ModelSel
                   data-checked={selectedModel === modelItem.id}
                   className="min-h-10 cursor-pointer gap-2 px-2 data-[checked=true]:bg-accent data-[checked=true]:font-medium [&>svg]:text-gold data-[checked=false]:[&>svg]:hidden"
                 >
-                  {modelItem.specification?.provider && (
-                    <ModelSelectorLogo provider={modelItem.specification.provider} />
-                  )}
+                  {modelItem.brand && <ModelSelectorLogo provider={modelItem.brand} />}
                   <ModelSelectorName className="wrap-anywhere whitespace-normal">{modelItem.name}</ModelSelectorName>
-                  {modelItem.specification?.apiProvider && (
+                  {modelItem.provider && (
                     <ModelSelectorLogoGroup className="order-last">
-                      <ModelSelectorLogo provider={modelItem.specification.apiProvider} />
+                      <ModelSelectorLogo provider={modelItem.provider} />
                     </ModelSelectorLogoGroup>
                   )}
                   {selectedModel === modelItem.id && <span className="sr-only">当前模型</span>}

@@ -39,13 +39,12 @@ const failures = {
   cloud: '云端识别失败',
   split: '分片失败',
   submit: '保存分片失败',
-  index: '索引已暂停'
+  index: '建立索引失败'
 }
 
 function summary(task: ImportTask) {
-  if (task.error) return task.progress ? '导入暂停' : '导入失败'
+  if (task.error) return task.paused ? '导入已暂停' : '导入失败'
   if (task.endedAt) return '已可检索'
-  if (task.progress?.retry) return '等待重试'
   if (task.progress) return '建立索引中 · ' + percentage(task.progress) + '%'
   if (task.stage === 'cloud' && task.pages) return '云端识别中 · ' + task.pages.cloud + ' 页'
   return stages[task.stage]
@@ -139,7 +138,7 @@ function Details({ task }: { task: ImportTask }) {
   const local = pages ? pages.total - pages.cloud : undefined
   const percent = progress ? percentage(progress) : 0
   const indexing = !preparing && stage !== 'cloud'
-  const indexLabel = progress?.retry && !error ? '等待重试' : label
+  const indexLabel = task.paused ? '导入已暂停' : label
   return (
     <div className="px-5 pb-4">
       <Separator />
@@ -189,8 +188,8 @@ function Details({ task }: { task: ImportTask }) {
   )
 }
 
-function Footer({ task }: { task: ImportTask }) {
-  const { endedAt, error, progress, pages } = task
+export function ImportElapsed({ task }: { task: ImportTask }) {
+  const { endedAt } = task
   const [now, setNow] = useState(Date.now)
   useEffect(() => {
     if (endedAt) return
@@ -198,15 +197,23 @@ function Footer({ task }: { task: ImportTask }) {
     return () => clearInterval(timer)
   }, [endedAt])
   const elapsed = Math.max(0, Math.floor(((endedAt ?? now) - task.startedAt) / 1000))
-  const retry = progress?.retry
+  return (
+    <>
+      {endedAt ? '耗时' : '已用'}{' '}
+      <time className="text-foreground">
+        {String(Math.floor(elapsed / 60)).padStart(2, '0')}:{String(elapsed % 60).padStart(2, '0')}
+      </time>
+    </>
+  )
+}
+
+function Footer({ task }: { task: ImportTask }) {
+  const { endedAt, error, progress, pages } = task
   return (
     <footer className="flex min-h-12 shrink-0 items-center justify-between gap-2 border-t bg-secondary/55 px-5 py-2 text-[13px] text-muted-foreground">
       <span className="flex shrink-0 items-center gap-1.5 tabular-nums">
         <Clock3 className="size-4" />
-        {endedAt ? '耗时' : '已用'}{' '}
-        <time className="text-foreground">
-          {String(Math.floor(elapsed / 60)).padStart(2, '0')}:{String(elapsed % 60).padStart(2, '0')}
-        </time>
+        <ImportElapsed task={task} />
       </span>
       {endedAt ? (
         <div className="flex items-center gap-2">
@@ -224,16 +231,12 @@ function Footer({ task }: { task: ImportTask }) {
               重试
             </Button>
           )}
-          {error && progress && (
+          {error && progress && task.canResume && (
             <Button size="sm" onClick={() => resumeImport(task, progress, pages)}>
               继续导入
             </Button>
           )}
         </div>
-      ) : retry ? (
-        <span className="text-gold tabular-nums">
-          服务繁忙，{Math.max(0, Math.ceil((retry.at - now) / 1000))} 秒后重试（{retry.attempt}/{retry.limit}）
-        </span>
       ) : (
         '请保持当前标签页打开'
       )}
@@ -251,11 +254,13 @@ function FloatingTasks({ tasks }: { tasks: ImportTask[] }) {
   const [selected, setSelected] = useState<string>()
   const { ref, handle, moved, onKeyDown } = useFloatingPosition()
   const running = tasks.filter((t) => !t.endedAt)
-  const failed = tasks.filter((t) => t.error).length
+  const failed = tasks.filter((t) => t.error && !t.paused).length
+  const paused = tasks.filter((t) => t.paused).length
   const task = tasks.find((t) => t.id === selected) ?? running[0] ?? tasks[0]
   const count =
-    [running.length && running.length + ' 份进行中', failed && failed + ' 份失败'].filter(Boolean).join(' · ') ||
-    tasks.length + ' 份已完成'
+    [running.length && running.length + ' 份进行中', paused && paused + ' 份暂停', failed && failed + ' 份失败']
+      .filter(Boolean)
+      .join(' · ') || tasks.length + ' 份已完成'
   return (
     <div
       ref={ref}
@@ -280,7 +285,7 @@ function FloatingTasks({ tasks }: { tasks: ImportTask[] }) {
           }}
           className="flex h-12 touch-none items-center gap-2.5 rounded-full border bg-card px-4 font-medium shadow-panel transition-colors select-none hover:border-gold active:cursor-grabbing"
         >
-          <Indicator state={running.length ? 'active' : failed ? 'error' : 'done'} />
+          <Indicator state={running.length ? 'active' : failed || paused ? 'error' : 'done'} />
           {tasks.length === 1 ? summary(task) : count}
           <span className="flex items-center gap-1 border-l pl-3 text-[13px] text-gold">
             点击展开
@@ -288,7 +293,7 @@ function FloatingTasks({ tasks }: { tasks: ImportTask[] }) {
           </span>
         </button>
       ) : (
-        <section className="flex max-h-[calc(100vh-24px)] w-[432px] max-w-full flex-col overflow-hidden rounded-2xl border bg-card shadow-panel">
+        <section className="flex max-h-[calc(100vh-24px)] w-108 max-w-full flex-col overflow-hidden rounded-2xl border bg-card shadow-panel">
           <header className="flex h-13 shrink-0 items-center border-b pr-2.5">
             <div
               {...handle}
@@ -329,7 +334,7 @@ function FloatingTasks({ tasks }: { tasks: ImportTask[] }) {
                 </button>
               ))}
           </div>
-          <Footer key={task.progress?.retry?.at ?? task.id} task={task} />
+          <Footer key={task.id} task={task} />
         </section>
       )}
     </div>

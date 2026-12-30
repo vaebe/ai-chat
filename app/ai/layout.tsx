@@ -10,25 +10,9 @@ import { LayoutSidebar } from '@/app/ai/components/layout-sidebar'
 import { stopImports } from '@/app/ai/knowledge/import/import-session'
 import { ImportProgress } from '@/app/ai/knowledge/import/import-progress'
 import KnowledgeLoading from '@/app/ai/knowledge/loading'
-import { useInputStore, type ChatModel } from '@/app/ai/store/input-store'
+import { getAiGatewayModels } from './api'
+import { useInputStore } from '@/app/ai/store/input-store'
 import { useConversationStore } from '@/app/ai/store/conversation-store'
-
-async function getAiGatewayModels(signal: AbortSignal): Promise<ChatModel[]> {
-  const response = await fetch('/api/models', { signal })
-  if (!response.ok) throw new Error(`获取模型列表失败 (HTTP ${response.status})`)
-
-  const { models }: { models: ChatModel[] } = await response.json()
-  if (!Array.isArray(models) || !models.length) throw new Error('没有可用的模型')
-
-  return models.map((model) => ({
-    ...model,
-    specification: {
-      ...model.specification,
-      apiProvider: model.specification.provider,
-      provider: (model.specification.modelId || model.id).split('/')[0]?.toLowerCase() || ''
-    }
-  }))
-}
 
 export default function AiLayout({ children }: { children: React.ReactNode }) {
   const setModels = useInputStore((state) => state.setModels)

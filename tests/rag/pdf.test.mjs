@@ -4,9 +4,9 @@ import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { pdfSample } from './file-samples.mjs'
 
-const { pdfPages } = await import('@/app/ai/knowledge/import/pdf')
+const { pdfPages, mergePdfPages } = await import('@/app/ai/knowledge/import/pdf')
 const { makePlan } = await import('@/app/ai/knowledge/import/split')
-const { validatePlan } = await import('@/app/ai/knowledge/import/server/validate-plan')
+const { validatePlan, validateRecognition } = await import('@/app/api/knowledge/uploads/validate-plan')
 const { validateUpload } = await import('@/app/ai/knowledge/import/formats')
 const { pdfBytes, fileBytes } = await import('@/app/ai/knowledge/import/limits')
 
@@ -59,4 +59,83 @@ test('解析结果不可越过页边界，不接受错版本、越界切点、�
     change(plan)
     assert.throws(() => validatePlan('d.pdf', digest, bytes, plan, false), { status: 400 })
   }
+})
+
+test('自动补页整页替换并保留空页和原始页码，不改变重试时的本地文字', () => {
+  const inspection = {
+    pageCount: 4,
+    pages: [
+      { page: 1, text: '封面' },
+      { page: 2, text: '缺图' },
+      { page: 3, text: '' },
+      { page: 4, text: '旧文字' }
+    ],
+    needsRecognition: [
+      { page: 2, reason: '存在未提取的图文' },
+      { page: 4, reason: '文字层含乱码' }
+    ]
+  }
+  const selected = [
+    { page: 1, text: '完整图文' },
+    { page: 2, text: '' }
+  ]
+  const merged = mergePdfPages(inspection, selected)
+  assert.deepEqual(merged, [
+    { page: 1, text: '封面' },
+    { page: 2, text: '完整图文' },
+    { page: 3, text: '' },
+    { page: 4, text: '' }
+  ])
+  assert.equal(inspection.pages[1].text, '缺图')
+  assert.throws(() => mergePdfPages(inspection, selected.slice(0, 1)), /缺页/)
+  assert.throws(() => mergePdfPages(inspection, selected.toReversed()), /页码/)
+})
+
+test('确认分片时按原页码核对识别正文，拒绝未识别、缺页或错位的结果', () => {
+  const selection = { pageCount: 3, pages: [2, 3] }
+  const merged = [
+    { page: 1, text: '本地文字' },
+    { page: 2, text: '图文' },
+    { page: 3, text: '' }
+  ]
+  validateRecognition(merged, selection, ['图文', ''])
+  validateRecognition(merged, null, ['本地文字', '图文', ''])
+  for (const invalid of [undefined, ['图文'], ['', '图文'], ['错误', '']])
+    assert.throws(() => validateRecognition(merged, selection, invalid), { status: 400 })
+  assert.throws(() => validateRecognition(merged.slice(0, 2), selection, ['图文', '']), { status: 400 })
+})
+
+test('云端还未接收原件时，刷新重选文件需要重新签发，当前标签页已上传则直接继续', async () => {
+  const { canReuseCloudUpload } = await import('@/app/api/knowledge/versions')
+  assert.equal(canReuseCloudUpload(undefined, null), false)
+  assert.equal(canReuseCloudUpload(undefined, null, true), true)
+  assert.equal(canReuseCloudUpload({ jobId: 'job', staged: false }, null), true)
+  assert.equal(canReuseCloudUpload({ jobId: null, staged: true }, null), true)
+  for (const uploadedInTab of [false, true]) {
+    assert.throws(() => canReuseCloudUpload({ jobId: null, staged: false }, null, uploadedInTab), { status: 409 })
+  }
+})
+
+test('云端识别终态失败时保留原额度来源，未返回点数与实际消耗零点分开显示', async () => {
+  const { CloudParseError } = await import('@/app/api/knowledge/uploads/cloud')
+  const { HttpError } = await import('@/lib/http')
+  const error = new HttpError(400, '解析缺页')
+  assert.deepEqual(new CloudParseError(error, 'personal', null).usage, { source: 'personal', credits: null })
+  assert.deepEqual(new CloudParseError(error, 'site', 0).usage, { source: 'site', credits: 0 })
+})
+
+test('云端已发送但尚未收到任务号，上传过期后仍不引导重新上传或重试', async () => {
+  const { progress } = await import('@/app/api/knowledge/versions')
+  const version = {
+    preparation: 'worker-cloud',
+    status: 'uploading',
+    uploaded: false,
+    cloudBlocked: true,
+    uploadUntil: new Date(0)
+  }
+  const state = progress(version)
+  assert.equal(state.retryCloud, undefined)
+  assert.equal(state.canReplace, false)
+  assert.match(state.error, /核对/)
+  assert.doesNotMatch(state.error, /重新|重试/)
 })

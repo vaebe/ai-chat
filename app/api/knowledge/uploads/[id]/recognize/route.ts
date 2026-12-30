@@ -1,35 +1,26 @@
-import { authorized } from '@/app/ai/knowledge/server/response'
-import { imports } from '@/app/ai/knowledge/import/server/imports'
-import { CloudParseError, UnconfirmedSubmission } from '@/app/ai/knowledge/import/server/cloud'
+import { knowledgeError } from '@/app/api/knowledge/response'
+import { requireUserId } from '@/lib/auth'
+import { sendError } from '@/lib/response'
+import { requireSameOrigin } from '@/lib/http'
+import { recognizeUpload } from '../../recognize'
+import { CloudParseError, UnconfirmedSubmission } from '../../cloud'
 
 export const maxDuration = 300
 
-export async function POST(_request: Request, { params }: { params: Promise<{ id: string }> }) {
+export async function POST(request: Request, { params }: { params: Promise<{ id: string }> }) {
   const { id } = await params
-  let usage: CloudParseError['usage'] | undefined
-  let retryable: boolean | undefined
-  const result = await authorized(
-    (userId) =>
-      imports.recognize(userId, id).catch((error: unknown) => {
-        if (error instanceof CloudParseError) usage = error.usage
-        if (error instanceof UnconfirmedSubmission) retryable = false
-        throw error
-      }),
-    '识别任务暂时不可用，请重试',
-    id
-  )
-  // 长文档可能超过普通响应体限制。分段写出，Worker 收齐后再校验并切片。
-  const bytes = new TextEncoder().encode(JSON.stringify({ ...result, usage, retryable }))
-  let start = 0
-  const stream = new ReadableStream({
-    pull(controller) {
-      controller.enqueue(bytes.subarray(start, start + 65536))
-      start += 65536
-      if (start >= bytes.length) controller.close()
-    }
-  })
-  return new Response(stream, {
-    status: result.code || 200,
-    headers: { 'Content-Type': 'application/json', 'Cache-Control': 'private, no-store' }
-  })
+  try {
+    requireSameOrigin(request)
+    const userId = await requireUserId()
+    const data = await recognizeUpload(userId, id)
+    // 长文档分段传输，Worker 收齐后按普通 JSON 读取。
+    const body = JSON.stringify({ code: 0, msg: '成功', data })
+    return new Response(new Blob([body]).stream(), {
+      headers: { 'Content-Type': 'application/json', 'Cache-Control': 'private, no-store' }
+    })
+  } catch (error) {
+    if (error instanceof CloudParseError) return sendError(error, { usage: error.usage })
+    if (error instanceof UnconfirmedSubmission) return sendError(error, { retryable: false })
+    return sendError(knowledgeError(error, '识别任务暂时不可用，请重试', id))
+  }
 }

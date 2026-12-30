@@ -2,6 +2,8 @@
 
 调研日期 2026-12-28 · 适用项目 ai-chat · 仅比较能用 Node.js / TypeScript 接入的库或托管 API，无需自建 Python 或 Docker 服务。
 
+本文供扩展文件格式时参考，价格和限制按调研当时记录。现有的[文件格式](../../../app/ai/knowledge/import/formats.ts)和[云端解析方式](./pdf.md)保持不变。
+
 ## 先选哪几个
 
 **优先保留现有 PDF.js 和 DOCX 解析，用 officeParser 补 PPTX 等格式，用 SheetJS CE 处理需要精确引用的表格，扫描件和复杂版面继续评估已接入的 LlamaParse。** 文本、电子表格和扫描件各有适合的读取方式，用户仍可从同一入口导入。
@@ -18,7 +20,7 @@
 
 | #   | 方案与接入方式                                                                                                                                                | 主要输入与有用的输出                                                                                                                                                                  | 费用参考                                                                                                                                                                                                                                         | 关键限制与适用场景                                                                                                                                                                                               |
 | --- | ------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| 1   | [LlamaParse v2](https://developers.llamaindex.ai/llamaparse/general/supported_document_types/) · 云 API                                                       | 130 多种格式，含 PDF、DOC/X、PPT/X、XLS/X、CSV、EPUB、图片、音频。[逐页 Markdown 和结构化元素](https://developers.llamaindex.ai/llamaparse/parse/guides/response-format/)方便保留页码 | [按量](https://developers.llamaindex.ai/llamaparse/general/pricing/) Cost-effective 3.75 美元，Agentic 12.50 美元                                                                                                                                | Parse [上限 512 MB，默认最多选取 10,000 页](https://developers.llamaindex.ai/llamaparse/general/limitations/)。当前项目仅接了 PDF，其他格式仍要开发。适合做通用云端入口                                          |
+| 1   | [LlamaParse v2](https://developers.llamaindex.ai/llamaparse/general/supported_document_types/) · 云 API                                                       | 130 多种格式，含 PDF、DOC/X、PPT/X、XLS/X、CSV、EPUB、图片、音频。[逐页 Markdown 和结构化元素](https://developers.llamaindex.ai/llamaparse/parse/guides/response-format/)方便保留页码 | [按量](https://developers.llamaindex.ai/llamaparse/general/pricing/) Cost-effective 3.75 美元，Agentic 12.50 美元                                                                                                                                | Parse [上限 512 MB，默认最多选取 10,000 页](https://developers.llamaindex.ai/llamaparse/general/limitations/)。本项目已支持 PDF 和 DOCX 的云端识别。适合做通用云端入口                                          |
 | 2   | [officeParser](https://github.com/harshankur/officeParser) · Node.js / 浏览器                                                                                 | DOCX、PPTX、XLSX、ODT/ODS/ODP、RTF、HTML、CSV、PDF 等，可读取文档结构树，区分标题、表格、幻灯片等                                                                                     | 本地解析无按页服务费                                                                                                                                                                                                                             | 适合批量增加办公格式。优先读取原生内容，保留现有 PDF 路径。[依赖清单](https://github.com/harshankur/officeParser/blob/master/package.json)含 PDF.js、Tesseract.js，接入前验证打包体积和内存。旧 DOC/PPT 另走云端 |
 | 3   | [SheetJS CE](https://docs.sheetjs.com/docs/miscellany/formats/) · Node.js / 浏览器                                                                            | XLS、XLSX、XLSB、CSV、ODS 等，可保留[工作表和单元格范围](https://docs.sheetjs.com/docs/csf/general/)，适合回答“哪个月、哪一行、多少元”                                                | 本地解析无按页服务费，PDF 不适用                                                                                                                                                                                                                 | 表格专用。可以读[公式和已保存的结果](https://docs.sheetjs.com/docs/csf/features/formulae/)，不能假定会自动重算。截图、扫描表格另走 OCR                                                                           |
 | 4   | [阿里云 Document Mind 文档解析大模型版](https://help.aliyun.com/zh/document-mind/developer-reference/document-parsing-large-model-version) · 异步 API         | PDF、Word、PPT、Excel、图片、HTML、EPUB、MOBI、音视频等。可返回版面信息和 Markdown，可选公式及图表增强                                                                                | [基础 20 元，增强 40 元](https://help.aliyun.com/zh/document-mind/product-overview/pay-as-you-go)                                                                                                                                                | PDF 等文档最大 150 MB、15,000 页，单张图片 20 MB。完成后 24 小时内取回结果。适合中文办公、电子书和长文档                                                                                                         |
@@ -45,9 +47,9 @@
 
 ### 接入时最容易漏掉的三件事
 
-1. **定位信息要跟着文本入库。** [当前分块](../../../app/ai/knowledge/import/split.ts)和[引用查询](../../../app/ai/knowledge/server/citations.ts)主要保留标题、页码、段落。新增工作表、单元格范围和幻灯片编号时，导入、存储、分块、预览、引用都需要能传递这些信息。切换解析器版本后，保留旧版引用对应的原文。
+1. **定位信息要跟着文本入库。** [当前分块](../../../app/ai/knowledge/import/split.ts)和[引用查询](../../../app/api/knowledge/citations.ts)主要保留标题、页码、段落。新增工作表、单元格范围和幻灯片编号时，导入、存储、分块、预览、引用都需要能传递这些信息。切换解析器版本后，保留旧版引用对应的原文。
 2. **按页判断有局限。** [PDF 自动模式](../../../app/ai/knowledge/import/browser-pdf.ts)保留空白页，只发送浏览器读不全的页面。即使已读出页眉，未提取的扫描正文也可能需要识别。比较不同方案时应核对原页码、空页和实际发送范围，另行检查识别准确率。
-3. **费用由供应商管理。** [项目 PDF 说明](./pdf.md)明确不设应用内月上限，[当前云端配置](../../../app/ai/knowledge/import/server/cloud.ts)按密钥启用。批量导入前核对供应商余额、自动充值和账单告警。[提交流程](../../../app/ai/knowledge/import/server/cloud.ts)通过[任务记录](../../../app/ai/knowledge/server/documents.ts)避免在提交结果不明时自动重传，接入其他服务时也应保留这一点。
+3. **费用由供应商管理。** [当前云端配置](../../../app/api/knowledge/uploads/cloud.ts)按密钥启用，额度来源与重试方式见 [PDF 说明](./pdf.md)。批量导入前核对供应商余额、自动充值和账单告警。[提交流程](../../../app/api/knowledge/uploads/recognize.ts)通过[任务记录](../../../app/api/knowledge/documents.ts)避免在提交结果不明时自动重传，接入其他服务时也应保留这一点。
 
 ## 实际要花多少钱
 
@@ -65,7 +67,7 @@
 
 ## 如何用小样本作出决定
 
-建议准备 20 份允许用于测试的文件，每组 4 份。先人工标注每份 3 个问题的正确答案和出处，固定分块、检索和问答配置，仅更换解析方式。
+建议准备 4 组允许用于测试的文件，每组 4 份。先人工标注每份 3 个问题的正确答案和出处，固定分块、检索和问答配置，仅更换解析方式。
 
 | 样本组                                     | 首轮对照                                         | 优先核对                                                     |
 | ------------------------------------------ | ------------------------------------------------ | ------------------------------------------------------------ |

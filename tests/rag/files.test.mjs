@@ -7,7 +7,7 @@ import { readSample, pdfSample, docxSample } from './file-samples.mjs'
 const { validateUpload } = await import('@/app/ai/knowledge/import/formats')
 const { pdfBytes } = await import('@/app/ai/knowledge/import/limits')
 const { sourceText, splitDocument, makePlan } = await import('@/app/ai/knowledge/import/split')
-const { validatePlan } = await import('@/app/ai/knowledge/import/server/validate-plan')
+const { validatePlan } = await import('@/app/api/knowledge/uploads/validate-plan')
 
 test('真实 PDF 页码与 DOCX 标题和段落定位，预览偏移指向同一处原文', async () => {
   const pdf = await readSample('manual.pdf', pdfSample())

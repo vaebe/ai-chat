@@ -1,7 +1,7 @@
 import { create } from 'zustand'
 import { nanoid } from 'nanoid'
-import type { ImportInput, ImportEvent, WorkerInput, ImportUpdate } from './import-file'
-import type { BatchProgress, Checkpoint } from './index-batches'
+import type { ImportInput, ImportEvent, ImportError, WorkerInput, ImportUpdate } from './import-file'
+import type { Checkpoint } from './index-batches'
 import type { PageCounts } from '../types'
 
 type DocumentTarget = {
@@ -17,25 +17,28 @@ export type ImportTask = DocumentTarget &
     startedAt: number
     endedAt?: number
     error?: string
+    paused?: boolean
+    canResume?: boolean
   }
 
 export const useImportTasks = create<{ tasks: ImportTask[] }>(() => ({ tasks: [] }))
 const active = new Map<string, Worker>()
-const listeners = new Set<(id: string, progress?: BatchProgress) => void>()
-export function onImportChange(listener: (id: string, progress?: BatchProgress) => void) {
+const listeners = new Set<(baseId: string) => void>()
+export function onDocumentsChanged(listener: (baseId: string) => void) {
   listeners.add(listener)
   return () => {
     listeners.delete(listener)
   }
 }
-function changed(baseId: string, progress?: BatchProgress) {
-  for (const listener of listeners) listener(baseId, progress)
+function changed(baseId: string) {
+  for (const listener of listeners) listener(baseId)
 }
 
-export function currentProgress() {
-  const progress = new Map<string, BatchProgress>()
-  for (const task of useImportTasks.getState().tasks) {
-    if (!task.endedAt && task.progress) progress.set(task.progress.id, task.progress)
+export function currentProgress(tasks: ImportTask[]) {
+  const progress = new Map<string, ImportTask>()
+  for (const task of tasks) {
+    const versionId = task.progress?.id ?? task.versionId
+    if (versionId) progress.set(versionId, task)
   }
   return progress
 }
@@ -55,8 +58,7 @@ function run(task: ImportTask, input: WorkerInput) {
   const { id, baseId, documentId } = task
   if (
     active.has(id) ||
-    (task.cloudVersionId &&
-      useImportTasks.getState().tasks.some((other) => !other.endedAt && other.cloudVersionId === task.cloudVersionId))
+    (documentId && useImportTasks.getState().tasks.some((other) => !other.endedAt && other.documentId === documentId))
   )
     return
   const worker = new Worker(new URL('./import.worker.ts', import.meta.url), { type: 'module' })
@@ -64,33 +66,32 @@ function run(task: ImportTask, input: WorkerInput) {
   useImportTasks.setState(({ tasks }) => ({
     tasks: [...tasks.filter((t) => !(t.endedAt && documentId && t.documentId === documentId)), task]
   }))
-  if (task.progress) changed(baseId, task.progress)
   function update(patch: Partial<ImportTask>) {
     task = { ...task, ...patch }
     useImportTasks.setState(({ tasks }) => ({ tasks: tasks.map((t) => (t.id === id ? task : t)) }))
   }
-  function finish(error?: string) {
+  function finish(failure?: ImportError) {
     if (active.get(id) !== worker) return
     active.delete(id)
     worker.terminate()
-    update({ endedAt: Date.now(), error })
+    update({ endedAt: Date.now(), ...failure })
     changed(baseId)
   }
-  worker.onerror = () => finish('解析进程异常，请稍后重试')
-  worker.onmessageerror = () => finish('无法读取解析结果')
+  worker.onerror = () => finish({ error: '解析进程异常，请稍后重试' })
+  worker.onmessageerror = () => finish({ error: '无法读取解析结果' })
   worker.onmessage = ({ data }: MessageEvent<ImportEvent>) => {
     if (active.get(id) !== worker) return
-    if ('error' in data) return finish(data.error)
-    if ('result' in data) return finish()
-    const first = !task.progress
+    if ('error' in data) return finish(data)
+    if ('done' in data) return finish()
+    const confirmed = task.stage === 'submit' && data.progress
     update({ ...data, documentId: data.progress?.documentId ?? data.documentId ?? task.documentId })
     // 首次保存分片后同步文档列表，重试和后续批次只更新本地进度。
-    if (data.progress) changed(baseId, first ? undefined : data.progress)
+    if (confirmed) changed(baseId)
   }
   try {
     worker.postMessage(input)
   } catch {
-    finish('无法启动导入')
+    finish({ error: '无法启动导入' })
   }
 }
 
@@ -101,7 +102,7 @@ export function startImport(input: ImportInput, baseName: string) {
       ...target,
       baseName,
       id: requestId,
-      cloudVersionId: retryVersionId,
+      versionId: retryVersionId,
       mode: input.mode,
       startedAt: Date.now(),
       stage: 'read'
@@ -119,7 +120,8 @@ export function retryCloudImport(task: ImportTask) {
 }
 
 export function resumeImport(target: DocumentTarget, checkpoint: Checkpoint, pages?: PageCounts) {
-  if (currentProgress().has(checkpoint.id)) return
+  const task = currentProgress(useImportTasks.getState().tasks).get(checkpoint.id)
+  if (task && !task.endedAt) return
   const { id, documentId, totalChunks, completedChunks } = checkpoint
   const resume = { id, documentId, totalChunks, completedChunks }
   const { name, baseId, baseName } = target

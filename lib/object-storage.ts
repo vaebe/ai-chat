@@ -40,7 +40,7 @@ function privateBucket(bucket: 'uploads' | 'rag') {
 export const getChatAttachments = privateBucket('uploads')
 export const getKnowledgeDocuments = privateBucket('rag')
 
-export type UploadOptions = {
+type UploadOptions = {
   key: string
   size: number
   contentType: string

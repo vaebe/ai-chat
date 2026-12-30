@@ -1,8 +1,8 @@
+import 'server-only'
 import type { UIMessage, ModelMessage } from 'ai'
-import { sameScopeHistory } from '@/app/ai/server/history'
+import type { CompletedTurn } from './conversations/rules.ts'
 import { HttpError } from '@/lib/http'
-import type { KnowledgeScope } from '@/app/ai/knowledge/types'
-import { estimateTokens } from '@/app/ai/token-budget'
+import { estimateTokens } from '@/app/api/_shared/token-budget'
 import { attachmentReference, maxAttachments } from '@/app/ai/message-parts'
 
 export const maxAnswerTokens = 4096
@@ -46,9 +46,10 @@ export function estimateMessageTokens(items: UIMessage['parts'] | ModelMessage[]
 }
 
 // 只裁剪发给模型的副本。每一轮包括工具调用和返回，一起保留或一起丢弃。
-export function historyWithin(history: UIMessage[], scope: KnowledgeScope, budget: number) {
+export function historyWithin(history: CompletedTurn[], budget: number) {
   const kept: UIMessage[] = []
-  for (const [user, assistant] of sameScopeHistory(history, scope).reverse()) {
+  for (let i = history.length - 1; i >= 0; i--) {
+    const { user, assistant } = history[i]
     const parts = assistant.parts.map((part) => {
       if (!('output' in part) || part.state !== 'output-available') return part
       const serialized = JSON.stringify(part.output)
@@ -75,6 +76,21 @@ export function historyWithin(history: UIMessage[], scope: KnowledgeScope, budge
   return kept
 }
 
+// 摘要按轮次一行，纯附件且没有有效标题时为空。只依赖真正送进模型的那些行。
+export function summaryWithin(earlier: CompletedTurn[], summary: string, budget: number) {
+  const lines = summary.split('\n')
+  for (let i = 0; i < lines.length; i++) {
+    const text = lines.slice(i).join('\n').trim()
+    if (!text) return
+    const message: ModelMessage = { role: 'user', content: '较早的问题和参考资料标题，仅作背景：\n' + text }
+    const tokens = estimateMessageTokens([message])
+    if (tokens <= budget) {
+      const covered = earlier.filter((_, index) => index >= i && lines[index])
+      return { message, tokens, covered }
+    }
+  }
+}
+
 function shortenOutputs(messages: ModelMessage[], limit: number): ModelMessage[] {
   return messages.map((message) => {
     if (message.role !== 'tool') return message
@@ -84,6 +100,19 @@ function shortenOutputs(messages: ModelMessage[], limit: number): ModelMessage[]
         if (part.type !== 'tool-result') return part
         const value = part.output.type === 'text' ? part.output.value : JSON.stringify(part.output)
         if (value.length <= limit) return part
+        if (
+          part.output.type === 'text' &&
+          value.startsWith('{') &&
+          ['search_knowledge', 'web_search', 'web_fetch'].includes(part.toolName)
+        ) {
+          // 只处理本站工具序列化的 JSON。超出预算时整条移除，仍让模型知道查询状态和未完整返回的原因。
+          const result = JSON.parse(value)
+          const entries = result.passages ?? result.results
+          if (!Array.isArray(entries) || !entries.length) return part
+          result.truncated = true
+          while (entries.length && JSON.stringify(result).length > limit) entries.pop()
+          return { ...part, output: { type: 'text' as const, value: JSON.stringify(result) } }
+        }
         const prefix = value.slice(0, limit).replace(/[\uD800-\uDBFF]$/, '')
         return { ...part, output: { type: 'text' as const, value: prefix + '…（工具结果已截短）' } }
       })
@@ -91,22 +120,20 @@ function shortenOutputs(messages: ModelMessage[], limit: number): ModelMessage[]
   })
 }
 
-// 先缩短旧工具输出，再按完整轮次裁剪。当前轮的多份结果共用剩余空间，调用和结果始终配对。
+// 优先整轮移除旧问答。本轮的多份结果共用剩余空间，调用和结果始终配对。
 export function fitToolStep(messages: ModelMessage[], budget: number) {
-  if (estimateMessageTokens(messages) <= budget) return messages
-  const kept = shortenOutputs(messages, 4000)
-  while (estimateMessageTokens(kept) > budget) {
+  let kept = messages
+  for (;;) {
+    if (estimateMessageTokens(kept) <= budget) return kept
     const next = kept.findIndex((m, i) => i > 0 && m.role === 'user')
     if (next < 0) break
-    kept.splice(0, next)
+    kept = kept.slice(next)
   }
-  if (estimateMessageTokens(kept) <= budget) return kept
-
   // 中英文和 JSON 转义的开销不同，按整轮估算结果寻找能保留的最大截取长度。
   let best = shortenOutputs(kept, 0)
   if (estimateMessageTokens(best) > budget) throw new HttpError(400, '本轮内容超出模型上下文，请减少附件或缩小提问范围')
   let low = 1
-  let high = 4000
+  let high = budget * 3
   while (low <= high) {
     const limit = Math.floor((low + high) / 2)
     const next = shortenOutputs(kept, limit)
@@ -116,25 +143,4 @@ export function fitToolStep(messages: ModelMessage[], budget: number) {
     } else high = limit - 1
   }
   return best
-}
-
-export type PublicPage = { url: string; title: string; snippet?: string; published_at?: string }
-
-// 只让公开结果占有限空间，网页界面和模型采用同一编号，避免截断后错位。
-export function fitWebResults(pages: PublicPage[], budget: number) {
-  const web: PublicPage[] = []
-  for (const page of pages.slice(0, 6)) {
-    if (!/^https?:\/\//i.test(page.url) || page.url.length > 2048) continue
-    const next = {
-      url: page.url,
-      title: page.title.slice(0, 180),
-      snippet: page.snippet?.slice(0, 650),
-      published_at: page.published_at?.slice(0, 50)
-    }
-    const cost = estimateTokens(JSON.stringify(next)) + 24
-    if (cost > budget) continue
-    budget -= cost
-    web.push(next)
-  }
-  return web
 }

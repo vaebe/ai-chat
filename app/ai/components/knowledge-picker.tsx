@@ -1,7 +1,7 @@
 import { useState } from 'react'
 import Link from 'next/link'
 import { BookOpenText, Check, LibraryBig } from 'lucide-react'
-import { listKnowledgeBases } from '@/app/ai/knowledge/actions'
+import { listKnowledgeBases } from '@/app/ai/knowledge/api'
 import {
   Dialog,
   DialogContent,
@@ -13,7 +13,7 @@ import {
 import { Button } from '@/components/ui/button'
 import { PromptInputButton } from '@/components/ai-elements/prompt-input'
 import type { KnowledgeScope } from '@/app/ai/knowledge/types'
-import { chooseBases } from '../context/chat-state'
+import { chooseBase } from '../context/chat-state'
 import { ResourceStatus, useResource } from '@/app/ai/components/resource'
 
 export interface ScopeControl {
@@ -29,7 +29,7 @@ export function KnowledgePicker({ scope, onChangeScope, disabled }: ScopeControl
       <PromptInputButton
         disabled={disabled}
         aria-label="选择知识库"
-        aria-pressed={scope.knowledgeMode !== 'off'}
+        aria-pressed={!!scope.baseId}
         className="h-9 font-normal aria-pressed:bg-accent aria-pressed:font-medium aria-pressed:text-gold has-[>svg]:px-2"
         onClick={() => setOpen(true)}
       >
@@ -43,8 +43,8 @@ export function KnowledgePicker({ scope, onChangeScope, disabled }: ScopeControl
 
 function PickerDialog({ scope, onChangeScope, onClose }: ScopeControl & { onClose: () => void }) {
   const { data, error, refresh } = useResource(listKnowledgeBases)
-  const [ids, setIds] = useState(scope.baseIds)
-  const selected = (data ?? []).filter((base) => ids.includes(base.id))
+  const [baseId, setBaseId] = useState(scope.baseId)
+  const selected = data?.find((base) => base.id === baseId)
 
   return (
     <Dialog
@@ -56,7 +56,7 @@ function PickerDialog({ scope, onChangeScope, onClose }: ScopeControl & { onClos
       <DialogContent className="max-w-md">
         <DialogHeader>
           <DialogTitle>选择知识库</DialogTitle>
-          <DialogDescription>最多选择 3 个库。你可以在任意一轮调整提问范围。</DialogDescription>
+          <DialogDescription>选择一个知识库供 AI 按需检索，再次点击可取消选择。</DialogDescription>
         </DialogHeader>
         {!data ? (
           <ResourceStatus error={error} refresh={refresh} />
@@ -65,16 +65,14 @@ function PickerDialog({ scope, onChangeScope, onClose }: ScopeControl & { onClos
         ) : (
           <div className="max-h-[50vh] space-y-1 overflow-y-auto">
             {data.map(({ id, name, readyCount, documentCount }) => {
-              const checked = ids.includes(id)
+              const checked = baseId === id
               return (
                 <button
                   type="button"
                   key={id}
-                  role="checkbox"
-                  aria-checked={checked}
-                  className="flex w-full items-center gap-3 rounded-lg px-3 py-2.5 text-left hover:bg-secondary disabled:opacity-50 aria-checked:bg-accent aria-checked:text-gold"
-                  disabled={!checked && selected.length >= 3}
-                  onClick={() => setIds(checked ? ids.filter((item) => item !== id) : [...ids, id])}
+                  aria-pressed={checked}
+                  className="flex w-full items-center gap-3 rounded-lg px-3 py-2.5 text-left hover:bg-secondary aria-pressed:bg-accent aria-pressed:text-gold"
+                  onClick={() => setBaseId(checked ? null : id)}
                 >
                   <BookOpenText className="size-4 shrink-0" />
                   <span className="min-w-0 flex-1 truncate">{name}</span>
@@ -96,23 +94,18 @@ function PickerDialog({ scope, onChangeScope, onClose }: ScopeControl & { onClos
             <LibraryBig className="size-4" />
             管理知识库
           </Link>
-          <Button type="button" variant="ghost" onClick={() => setIds([])}>
+          <Button type="button" variant="ghost" onClick={() => setBaseId(null)}>
             清空
           </Button>
           <Button
             type="button"
             disabled={!data}
             onClick={() => {
-              onChangeScope(
-                chooseBases(
-                  scope,
-                  selected.map(({ id, name }) => ({ id, name }))
-                )
-              )
+              onChangeScope(chooseBase(scope, selected ?? null))
               onClose()
             }}
           >
-            {selected.length ? `确认选择（${selected.length}）` : '使用普通聊天'}
+            {selected ? '确认选择' : '不使用知识库'}
           </Button>
         </DialogFooter>
       </DialogContent>

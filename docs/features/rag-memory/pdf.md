@@ -27,19 +27,19 @@ DOCX 默认选择「浏览器提取文字」，按段落引用。选择「云端
 
 ## 启用与部署
 
-1. 新库按[README 的知识库配置](../../../README.md#启用知识库)初始化。已有知识库也要在升级前应用 [knowledge.sql](../../../prisma/knowledge.sql) 和 [llamaparse.sql](../../../prisma/llamaparse.sql)。前者增加云端任务来源、密钥摘要和暂存点数，后者保存每个账号的解析来源和个人 Key。已有预览和引用无需重建。
+1. 新库按 [README 的知识库配置](../../../README.md#启用知识库)初始化。旧库对照 [knowledge.sql](../../../prisma/knowledge.sql) 核对 `document_version` 的 `cloudSource`、`cloudKeyHash` 和 `document_pdf` 的 `credits`，按 [llamaparse.sql](../../../prisma/llamaparse.sql) 核对个人配置表。补齐缺失项即可，已有预览和引用无需重建。
 2. 按 [.env.example](../../../.env.example) 配好数据库、存储和向量服务。确认私有桶允许浏览器签名直传和桶内复制。用 `pnpm dev` 或 `pnpm build` 生成浏览器 worker、字符映射和字体，见[准备脚本](../../../scripts/pdf-assets.mjs)。[Next.js 配置](../../../next.config.ts)给服务端校验和旧版预览打包服务端资源。
 3. 浏览器逐批调用 [处理接口](../../../app/api/knowledge/versions/%5Bid%5D/process/route.ts)，每批同步写入向量。无需配置队列或导入调度器。
-4. [Vercel 生产环境](../../../README.md#部署到-vercel)每天自动清理过期文件、聊天附件和取消标记。其他部署环境可自行定时调用 `GET /api/knowledge/jobs`，携带 `Authorization: Bearer <CRON_SECRET>`。维护接口不会推进导入。
+4. 按[部署说明](../../../README.md#部署到-vercel)配置 Vercel 后，定时任务每天清理过期文件、聊天附件和取消标记。其他部署环境可自行定时调用 `GET /api/knowledge/jobs`，携带 `Authorization: Bearer <CRON_SECRET>`。维护接口不会推进导入。
 5. 站点默认使用 `LLAMA_CLOUD_API_KEY`。用户可在「个人配置」里启用自己的项目 Key，无需站点提供 Key。个人 Key 以明文存入数据库，配置页面只显示末四位。如果两种来源都没启用，仍可在浏览器提取文字，需要识别时会提示页码。
 
 ## 文件限制、费用和恢复
 
-- **文件限制**为 PDF 200 MiB、2,000 页，DOCX 10 MiB，正文统一 200 万个 Unicode 码点和 12,000 段。超出 4 MiB的分片数据单独签名直传，最多 32 MiB。普通上传授权 5 分钟，大于 10 MiB 或需要云端识别时为 30 分钟。云端轮询与最终提交均需要在授权有效期内完成。服务端仍会读取原件并验证摘要，实际处理能力受内存、超时和[供应商限制](https://developers.llamaindex.ai/llamaparse/general/limitations/)影响。
+- **文件限制**为 PDF 200 MiB、2,000 页，DOCX 10 MiB，正文统一 200 万个 Unicode 码点和 12,000 段。超出 4 MiB 的分片数据单独签名直传，最多 32 MiB。普通上传授权 5 分钟，大于 10 MiB 或需要云端识别时为 30 分钟。云端轮询与最终提交均需要在授权有效期内完成。服务端仍会读取原件并验证摘要，实际处理能力受内存、超时和[供应商限制](https://developers.llamaindex.ai/llamaparse/general/limitations/)影响。
 - **云端识别**使用 Cost-effective 档，由 [LlamaParse 管理计费](https://developers.llamaindex.ai/llamaparse/general/billing/)。确认前显示来源，浮窗按文件显示服务返回的点数。缺少用量时显示「暂不可查」，不额外请求。个人配置中的月额度属于整个项目，只有上限和用量都可确认时才显示剩余。
 - **切换来源**只影响新提交。原任务沿用提交时的来源，Key 更换或移除后会提示无法继续。额度不足时提示对应来源，任何失败都不会自动改用另一方的 Key。
 - **向量索引**每批最多 16 段，同一份文档一次一批。项目记录实际用量，不设每日 token 上限。模型服务仍可能限流或收费，整本书的处理时间取决于解析和向量服务的响应速度。
-- **向量服务限流（429）**时，浮窗会显示倒计时。同一批最多自动重试 3 次，优先按服务端指示等待，未指定时依次等待 5、15、30 秒。仍然失败时暂停。断网等无法确认结果的情况不自动重发。
+- **向量服务限流或导入任务繁忙时**，系统会在原进度上自动尝试。每批遇到 HTTP 429 最多重试 5 次，累计等待最多 90 秒。列表和浮窗会保留已处理段数和已用时间。如果仍然受限，确认暂停后会显示「导入已暂停」。刷新后仍可查看已完成段数。断网等无法确认结果的情况不自动重发，请先刷新核对进度。
 - **从断点继续**。点「继续导入」从第一段未写入的内容开始，无需再次上传或识别。重新选择相同文件并选中原文档，处理配置一致时也能沿用进度。「另存为新文档」会独立导入。新版全部完成前，检索仍使用上一可用版本。
 - **云端识别重试**。遇到临时故障，在文档列表或导入浮窗点「重试」。当前标签页会保留浏览器已提取的页面。刷新页面或移除浮窗记录后，从列表点「重试」并重新选择原文件。系统会核对文件内容和选页，沿用原件和原来的额度来源。已有云端任务时只查询结果，提交结果不明时会停止，避免重复扣费。
 - **恢复范围**。云端识别可在版本创建后 24 小时内重试。未完成版本被清理后需重新导入。
@@ -52,17 +52,13 @@ DOCX 默认选择「浏览器提取文字」，按段落引用。选择「云端
 
 运行 `pnpm test:rag` 检查[页序和文件上限](../../../tests/rag/pdf.test.mjs)、[文件解析](../../../tests/rag/files.test.mjs)和[分片位置](../../../tests/rag/documents.test.mjs)。功能验收在真实桌面浏览器中进行，使用已配置的存储、解析和向量服务，检查导入、替换、跨页面通知、预览和来源跳转。
 
-用混合 PDF 做桌面验证时，先对照浏览器提取和云端识别的页数，再点开回答中的引用核对原页码。真实云端解析和向量请求可能产生费用。
+用混合 PDF 做桌面验证时，先对照浏览器提取和云端识别的页数，再点开回答中的引用核对原页码。真实云端解析和向量请求可能产生费用。实测结果见[验收记录](../../records/chat-knowledge-acceptance.md)。
 
-## 更换插件
+## 浏览器检查和云端任务
 
-[统一接口](../../../app/ai/knowledge/import/pdf.ts) 接收文件字节或已有任务编号。云端首次处理 PDF 时收到整份原件或按原页序抽出的子文档，以及实际发送的页数。云端每次调用返回以下两种结果之一。
-
-```ts
-{ status: 'ready', pages: [{ page: 1, text: '第一页' }, { page: 2, text: '' }] }
-{ status: 'pending', jobId: '任务编号' }
-```
-
-- **浏览器**　替换 [browserPdf](../../../app/ai/knowledge/import/browser-pdf.ts) 的实现，一次调用返回 `ready`、原始总页数 `pageCount`、全部页面 `pages` 和待识别清单 `needsRecognition`。页码从 1 连续递增，保留空页。清单使用原页码，原因只在浏览器显示。
-- **云端**　实现 `CloudPdfParser`，在 [cloudPdf](../../../app/ai/knowledge/import/server/cloud.ts) 返回新的实例。为每个平台分配独立的英文标识，保留 `browser` 给浏览器。将平台返回值转换为统一结构。当前实现参考 [LlamaParse REST API](https://developers.llamaindex.ai/llamaparse/parse/guides/api-reference/) 和[逐页结果格式](https://developers.llamaindex.ai/llamaparse/parse/guides/response-format/)。
+- **浏览器检查**由 [inspectPdf(file)](../../../app/ai/knowledge/import/browser-pdf.ts) 返回总页数 `pageCount`、全部页面 `pages` 和待识别清单 `needsRecognition`。页码从 1 连续递增，保留空页。清单使用原页码，原因只在浏览器显示。
+- **选择处理方式**见[格式入口](../../../app/ai/knowledge/import/formats.ts)。选择「云端」时返回 `null`。「自动」模式下有待识别页就返回整个检查结果，即使所有页都要识别。没有待识别页时直接返回页数组。
+- **云端任务**在[服务端](../../../app/api/knowledge/uploads/cloud.ts)提交。`submitCloud` 返回 `{ status: 'pending', jobId }`。`queryCloud` 按任务号查询，完成后返回 `{ status: 'ready', pages, credits }`，未知点数为 `null`。
+- **浏览器轮询**[识别接口](../../../app/api/knowledge/uploads/%5Bid%5D/recognize/route.ts)。[识别流程](../../../app/api/knowledge/uploads/recognize.ts)复用结果或原任务，任务号只留在服务端。等待时 `data` 包含 `status: 'pending'` 和可选的 `pageCount`，完成时包含 `status: 'ready'`、`pages` 和 `usage`（来源及点数）。
+- **更换云端服务**时，为每个平台分配独立标识，将新服务的结果转换为上述结构。现有实现参考 [LlamaParse REST API](https://developers.llamaindex.ai/llamaparse/parse/guides/api-reference/) 和[逐页结果格式](https://developers.llamaindex.ai/llamaparse/parse/guides/response-format/)。
 - **切换前**　先让旧平台的识别请求完成。不要在轮询期间更换平台，以免把一个平台的任务号交给另一个平台。解析完成后按版本保存正文，预览不再请求解析平台。切换后用 `pnpm test:rag` 回归，并用经授权的真实样本核对页码、表格和计费。

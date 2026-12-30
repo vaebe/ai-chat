@@ -1,7 +1,21 @@
-import type { FileUIPart } from 'ai'
+import { isToolUIPart, type FileUIPart, type UIMessage } from 'ai'
 import { z } from 'zod'
 
+// 同一步可能有多个文本块。只有最后一次工具调用或新步骤之后的文字属于回答正文。
+export function answerStart(parts: UIMessage['parts']) {
+  return parts.findLastIndex((part) => part.type === 'step-start' || isToolUIPart(part)) + 1
+}
+
+export function answerText(parts: UIMessage['parts']) {
+  return parts
+    .slice(answerStart(parts))
+    .filter((part) => part.type === 'text')
+    .map((part) => part.text)
+    .join('')
+}
+
 export const maxAttachments = 20
+export const maxMessageLength = 100000
 const mb = 1024 * 1024
 const categories = [
   {
@@ -63,33 +77,41 @@ export const uploadInput = z.object({
     .min(1)
     .max(maxAttachments, countError)
 })
+export type AttachmentUpload = z.infer<typeof uploadInput>
 
-// 历史附件最高为 10.5 MiB，预览、追问和清理仍要能读旧引用。新消息另按类型校验。
+const maxAttachmentBytes = Math.max(...categories.map(({ limit }) => limit)) * mb
+
 export function attachmentReference(url: string) {
   const match =
     /^\/api\/chat\/attachments\?message=([\w-]{1,128})&file=(\d{13})-([1-9]?\d)-([1-9]\d{0,7})-([a-f0-9]{64})$/.exec(
       url
     )
-  if (!match || Number(match[3]) >= maxAttachments || Number(match[4]) > 10.5 * mb) return
+  if (!match || Number(match[3]) >= maxAttachments || Number(match[4]) > maxAttachmentBytes) return
   return { turnId: match[1], issuedAt: Number(match[2]), size: Number(match[4]), digest: match[5] }
 }
 
-const file = fileInfo.extend({ type: z.literal('file'), url: z.string().max(256).refine(attachmentReference) })
-const text = z.object({ type: z.literal('text'), text: z.string().max(100000, '消息不能超过 10 万字') })
-export const storedChatParts = z
+function messageError(text: string, fileCount: number) {
+  if (fileCount > maxAttachments) return countError
+  if (text.length > maxMessageLength) return '消息不能超过 10 万字'
+  if (!fileCount && !text.trim()) return '请输入问题或添加附件'
+}
+
+const file = fileInfo
+  .extend({ type: z.literal('file'), url: z.string().max(256) })
+  .refine(
+    ({ url, mediaType }) => (attachmentReference(url)?.size ?? Infinity) <= attachmentLimit(mediaType),
+    '附件引用无效或超出大小限制'
+  )
+const text = z.object({ type: z.literal('text'), text: z.string() })
+export const chatParts = z
   .array(z.discriminatedUnion('type', [text, file]))
   .min(1)
   .max(maxAttachments + 1, countError)
-  .refine((parts) => parts.filter((p) => p.type === 'file').length <= maxAttachments, countError)
-  .refine((parts) => parts.some((p) => p.type === 'file' || p.text.trim()), '请输入问题或添加附件')
-
-export const chatParts = storedChatParts.refine(
-  (parts) =>
-    parts.every(
-      (p) => p.type !== 'file' || (attachmentReference(p.url)?.size ?? Infinity) <= attachmentLimit(p.mediaType)
-    ),
-  '附件超出大小限制'
-)
+  .superRefine((parts, ctx) => {
+    const texts = parts.filter((part) => part.type === 'text')
+    const message = messageError(texts.map((part) => part.text).join(''), parts.length - texts.length)
+    if (message) ctx.addIssue({ code: 'custom', message })
+  })
 
 // 本地草稿在首页跳转、失败重试时仍可预览。发送前会换成站内引用。
 export const draftFile = fileInfo
@@ -104,10 +126,8 @@ export const draftFile = fileInfo
   })
 
 export function draftError(draft: { files: (FileUIPart & { localFile: File })[]; text: string }) {
-  if (draft.files.length > maxAttachments) return countError
-  const message = text.shape.text.safeParse(draft.text)
-  if (!message.success) return message.error.issues[0].message
-  if (!draft.files.length && !draft.text.trim()) return '请输入问题或添加附件'
+  const message = messageError(draft.text, draft.files.length)
+  if (message) return message
   for (const [i, part] of draft.files.entries()) {
     const result = draftFile.safeParse(part)
     if (!result.success) return `「${part.filename || '附件 ' + (i + 1)}」${result.error.issues[0].message}`

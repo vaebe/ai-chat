@@ -17,12 +17,13 @@ export const Tool = ({ className, ...props }: ToolProps) => (
 
 export type ToolHeaderProps = {
   title?: string
+  badge?: string
   type: ToolUIPart['type']
   state: ToolUIPart['state']
   className?: string
 }
 
-export const getStatusBadge = (status: ToolUIPart['state']) => {
+export const getStatusBadge = (status: ToolUIPart['state'], badge?: string) => {
   const labels: Record<ToolUIPart['state'], string> = {
     'input-streaming': 'Pending',
     'input-available': 'Running',
@@ -45,13 +46,13 @@ export const getStatusBadge = (status: ToolUIPart['state']) => {
 
   return (
     <Badge className="gap-1.5 rounded-sm text-xs" variant="secondary">
-      {icons[status]}
-      {labels[status]}
+      {!badge && icons[status]}
+      {badge ?? labels[status]}
     </Badge>
   )
 }
 
-export const ToolHeader = ({ className, title, type, state, ...props }: ToolHeaderProps) => (
+export const ToolHeader = ({ className, title, badge, type, state, ...props }: ToolHeaderProps) => (
   <CollapsibleTrigger
     className={cn('group flex w-full items-center justify-between gap-3 rounded-xl p-3 hover:bg-accent', className)}
     {...props}
@@ -59,7 +60,7 @@ export const ToolHeader = ({ className, title, type, state, ...props }: ToolHead
     <span className="flex min-w-0 flex-wrap items-center gap-2">
       <WrenchIcon className="size-4 shrink-0 text-gold" />
       <span className="min-w-0 text-sm font-medium wrap-anywhere">{title ?? type.split('-').slice(1).join('-')}</span>
-      {getStatusBadge(state)}
+      {getStatusBadge(state, badge)}
     </span>
     <ChevronDownIcon className="size-4 shrink-0 text-muted-foreground transition-transform group-data-panel-open:rotate-180" />
   </CollapsibleTrigger>

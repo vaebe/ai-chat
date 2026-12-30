@@ -15,10 +15,10 @@ import {
   DialogTitle
 } from '@/components/ui/dialog'
 import { Input } from '@/components/ui/input'
-import type { ApiResponse } from '@/lib/http'
-import type { LlamaSettings } from './server/llamaparse'
-import { readLlamaSettings, removeLlamaKey, setLlamaSource, testLlamaKey } from './actions'
-import { quotaLabel, readQuota } from './quota'
+import { ApiError } from '@/lib/request'
+import type { LlamaSettings } from '@/app/api/config/llamaparse'
+import { readLlamaSettings, readQuota, removeLlamaKey, saveKey, setLlamaSource, testLlamaKey } from './api'
+import { quotaLabel } from './quota'
 
 export default function ConfigPage() {
   const { data, error, refresh } = useResource(readLlamaSettings)
@@ -28,16 +28,6 @@ export default function ConfigPage() {
       {data ? <LlamaCard initial={data} /> : <ResourceStatus error={error} refresh={refresh} />}
     </div>
   )
-}
-
-async function saveKey(key: string): Promise<ApiResponse<LlamaSettings>> {
-  const response = await fetch('/api/config/llamaparse', {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ key }),
-    redirect: 'error'
-  })
-  return response.json()
 }
 
 function ProjectQuota({ disabled }: { disabled: boolean }) {
@@ -77,21 +67,21 @@ function LlamaCard({ initial }: { initial: LlamaSettings }) {
   const { source, last4 } = settings
   const personal = source === 'personal'
 
-  async function run(action: () => Promise<ApiResponse<LlamaSettings>>, success: string) {
+  async function run(action: () => Promise<{ data: LlamaSettings }>, success: string) {
     if (busy) return
     setBusy(true)
     try {
-      const { code, data, msg } = await action()
-      if (code !== 0 || !data) {
-        toast.error(msg)
-        return
-      }
+      const { data } = await action()
       setSettings(data)
       setEditing(false)
       setRemoving(false)
       toast.success(success)
-    } catch {
-      toast.error('操作未确认，请刷新页面检查当前配置')
+    } catch (error) {
+      toast.error(
+        error instanceof ApiError && error.statusCode && error.code !== -1
+          ? error.message
+          : '操作未确认，请刷新页面检查当前配置'
+      )
     } finally {
       setBusy(false)
     }

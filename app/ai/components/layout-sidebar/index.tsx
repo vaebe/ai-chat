@@ -1,3 +1,4 @@
+import { useState } from 'react'
 import Link from 'next/link'
 import { usePathname } from 'next/navigation'
 import { BookOpenText, Settings2 } from 'lucide-react'
@@ -8,11 +9,10 @@ import { ThemeSwitch } from '@/components/theme-switch'
 import { SidebarToggleIcon } from '@/app/ai/components/icon/sidebar-toggle'
 import { NewChat } from '@/app/ai/components/icon/new-chat'
 import { ConversationList } from './conversation/list'
-import { useUIStore } from '@/app/ai/store/ui-store'
 import { cn } from '@/lib/utils'
 
 function LayoutSidebar({ pending = false }: { pending?: boolean }) {
-  const compact = useUIStore((state) => !state.showSidebar)
+  const [compact, setCompact] = useState(false)
   const pathname = usePathname()
   const navItem = cn(
     'flex shrink-0 items-center gap-3 rounded-lg border-0 text-sm font-medium text-sidebar-foreground transition-colors hover:bg-gold/7 dark:hover:bg-gold/10 aria-[current=page]:bg-sidebar-accent aria-[current=page]:text-gold',
@@ -41,7 +41,7 @@ function LayoutSidebar({ pending = false }: { pending?: boolean }) {
             className="h-[1.08em] min-w-0 shrink flex-wrap overflow-clip text-2xl leading-none"
           />
         </Link>
-        <SidebarToggleIcon />
+        <SidebarToggleIcon expanded={!compact} onToggle={() => setCompact(!compact)} />
       </div>
 
       <nav aria-label="快捷入口" className="flex shrink-0 flex-col gap-1">

@@ -1,40 +1,28 @@
-import { auth } from '@clerk/nextjs/server'
+import { requireUserId } from '@/lib/auth'
 import {
   consumeStream,
   createUIMessageStream,
   createUIMessageStreamResponse,
-  type UIMessage,
   type UIMessageStreamWriterWithOutcome
 } from 'ai'
 import { ZodError } from 'zod'
-import { HttpError } from '@/lib/http'
-import { readConversation } from '@/app/ai/server/conversations'
-import { modelContextWindow } from '@/app/ai/server/model-catalog'
-import { modelMessage } from '@/app/ai/server/attachments'
-import { checkActive, claimTurn, completeTurn, failRecordedTurn, fingerprint, type Turn } from '@/app/ai/server/turns'
-import { ChatRequestSchema, validateQuestion } from './request.ts'
+import { HttpError, readJson, requireSameOrigin } from '@/lib/http'
+import { readConversation } from '@/app/api/chat/conversations'
+import { getModelContextWindow } from '@/app/api/chat/model-catalog'
+import { loadMessageAttachments } from './attachments.ts'
+import { checkActive, startTurn, saveTurnReply, failRecordedTurn, fingerprint, type Turn } from './turns.ts'
+import { pickDisplayMetadata } from '@/app/api/chat/client-messages'
+import { checkRevision } from '@/app/api/_shared/conversation-knowledge'
+import { ChatRequestSchema } from './request.ts'
 import { estimateMessageTokens, inputBudget } from './context.ts'
-import { ordinaryChat } from './ordinary.ts'
-import { knowledgeChat } from './knowledge.ts'
+import { estimateTokens } from '@/app/api/_shared/token-budget'
+import { prepareHistory } from './history.ts'
+import { getChatTools } from './tools/index.ts'
+import { chatPrompt } from './prompts.ts'
+import { chat } from './chat.ts'
+import { createTurnSources } from './tools/sources.ts'
 
 export const maxDuration = 300
-
-async function loadChatHistory(userId: string, id: string) {
-  const { conversation, scope } = await readConversation(userId, id).catch((error) => {
-    if (error instanceof HttpError) throw error
-    throw new HttpError(503, '加载聊天历史失败')
-  })
-  type HistoryPart = UIMessage['parts'][number]
-  const history = conversation.messages.map<UIMessage>((item) => ({
-    id: item.id,
-    role: item.role as UIMessage['role'],
-    metadata: JSON.parse(item.metadata ?? '{}'),
-    parts: (JSON.parse(item.parts) as HistoryPart[]).filter(
-      (part: HistoryPart) => part.type !== 'data-thinking-summary'
-    )
-  }))
-  return { history, scope }
-}
 
 // 浏览器断开时继续消费 SSE。只有服务端记录的主动停止、删除或超时才中止模型调用。
 function watchTurn(turn: Turn) {
@@ -42,12 +30,12 @@ function watchTurn(turn: Turn) {
   const { signal } = controller
   const timeout = setTimeout(() => controller.abort(), 270000)
   let pending = false
-  let versions: string[] = []
+  const sources = createTurnSources()
   const timer = setInterval(async () => {
     if (pending || signal.aborted) return
     pending = true
     try {
-      await checkActive(turn, versions)
+      await checkActive(turn, sources.versionIds)
     } catch (error) {
       controller.abort(error)
     } finally {
@@ -55,10 +43,8 @@ function watchTurn(turn: Turn) {
     }
   }, 2000)
   return {
-    signal,
-    track(ids: string[]) {
-      versions = ids
-    },
+    controller,
+    sources,
     close() {
       clearInterval(timer)
       clearTimeout(timeout)
@@ -67,28 +53,23 @@ function watchTurn(turn: Turn) {
 }
 
 export async function POST(request: Request) {
-  const { userId } = await auth()
-  if (!userId) return new Response('请先登录', { status: 401 })
   try {
-    const input = ChatRequestSchema.parse(await request.json())
+    const userId = await requireUserId()
+    requireSameOrigin(request)
+    const input = ChatRequestSchema.parse(await readJson(request))
     const { id, message, model } = input
-    const { history, scope } = await loadChatHistory(userId, id)
-    const question = validateQuestion(input, scope)
-    const budget = inputBudget(model, message.parts, await modelContextWindow(model))
-    if (message.parts.some((part) => part.type === 'file') && estimateMessageTokens(message.parts) > budget)
+    const { conversation, scope } = await readConversation(userId, id).catch((error) => {
+      if (error instanceof HttpError) throw error
+      throw new HttpError(503, '加载聊天历史失败')
+    })
+    checkRevision(scope, input.scopeRevision)
+    const inputLimit = inputBudget(model, message.parts, await getModelContextWindow(model))
+    if (estimateMessageTokens(message.parts) > inputLimit)
       throw new HttpError(400, '本轮内容超出模型上下文，请减少附件或缩小提问范围')
     // 校验原件成功后才保存消息。包含字节的副本仅用于本次模型调用。
-    const current = await modelMessage(userId, id, message)
-    const turn = { id, userId, turnId: message.id, scope }
-    const digest = fingerprint({
-      message,
-      model,
-      scopeRevision: scope.scopeRevision,
-      reasoningEffort: input.reasoningEffort,
-      publicQuery: input.publicQuery,
-      userTools: input.userTools
-    })
-    const previous = await claimTurn(turn, message, digest)
+    const { message: current } = await loadMessageAttachments(userId, id, message, 'current')
+    const turn: Turn = { id, userId, turnId: message.id, scope, historyDependencies: [] }
+    const previous = await startTurn(turn, message, fingerprint(input))
     if (previous) {
       const states = {
         completed: '本轮已完成',
@@ -103,32 +84,24 @@ export async function POST(request: Request) {
       async execute({ writer }: { writer: UIMessageStreamWriterWithOutcome }) {
         const monitor = watchTurn(turn)
         try {
-          const chat = { writer, input, turn, history, budget, signal: monitor.signal }
-          const answer =
-            scope.knowledgeMode === 'off'
-              ? await ordinaryChat(chat, current)
-              : await knowledgeChat(chat, question, monitor.track)
-          monitor.signal.throwIfAborted()
-          const saved = await completeTurn(
-            { ...turn, dependencies: answer.dependencies },
-            answer.reply,
-            answer.metadata
-          ).catch(() => {
-            throw new HttpError(503, '回复未保存，刷新后将丢失，请先复制需要的内容')
-          })
-          if (!saved.written) {
-            if (saved.turnStatus === 'cancelled') throw new HttpError(409, '本轮已停止')
-            throw new HttpError(
-              409,
-              saved.turnStatus === 'failed' ? '资料已失效，回复未保存' : '本轮已结束，当前回复未保存'
-            )
-          }
-          writer.write({ type: 'finish', finishReason: answer.finishReason, messageMetadata: answer.displayMetadata })
+          const tools = getChatTools(turn, !!input.userTools?.enableWebSearch, monitor.sources, monitor.controller)
+          const instructions = chatPrompt(input.date, input.timestamp, tools)
+          const overhead = { system: estimateTokens(instructions), tools: Object.keys(tools).length * 200 }
+          const budget = inputLimit - overhead.system - overhead.tools
+          const context = await prepareHistory(conversation.messages, turn, current, budget, monitor.controller.signal)
+          turn.historyDependencies = context.dependencies
+
+          const answer = await chat({ writer, input, turn, context, tools, instructions, overhead, budget, ...monitor })
+          monitor.controller.signal.throwIfAborted()
+          await saveTurnReply(turn, answer)
+          const visible = pickDisplayMetadata(answer.displayMetadata)
+          writer.write({ type: 'finish', finishReason: answer.finishReason, messageMetadata: visible })
         } catch (error) {
+          const cause = monitor.controller.signal.reason ?? error
           await failRecordedTurn(turn).catch(() => undefined)
           writer.write({
             type: 'error',
-            errorText: error instanceof HttpError ? error.message : '生成回复失败，未能确认保存，请重试'
+            errorText: cause instanceof HttpError ? cause.message : '生成回复失败，未能确认保存，请重试'
           })
         } finally {
           monitor.close()

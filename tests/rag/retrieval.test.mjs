@@ -2,9 +2,14 @@ import './paths.mjs'
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 
-const { expandQuestion, rankPassages, selectEvidence } = await import('@/app/ai/knowledge/search/retrieval')
-const { tokenize } = await import('@/app/ai/knowledge/search/profile')
-const previous = { text: '联网工具可以读取几个网页？', titles: ['联网手册.md'] }
+const { prepareSearch, emptySearch, rankPassages, buildSearchReport } =
+  await import('@/app/api/knowledge/search/retrieval')
+const { tokenize } = await import('@/app/api/knowledge/search/profile')
+const documents = [
+  { id: 'd0', versionId: 'v0', name: '员工手册.pdf', totalChunks: 1 },
+  { id: 'd1', versionId: 'v1', name: '新版员工手册.pdf', totalChunks: 1 }
+]
+
 function hit(id, overrides = {}) {
   return {
     documentId: 'd' + id,
@@ -36,10 +41,80 @@ test('检索测试沿用排名的归一化得分和原始分片序号，不增�
   assert.equal('relevance' in ranked.items[0], false)
 })
 
-test('中文和技术标识符分词，独立问题无需补全', () => {
+test('中文和技术标识符分词', () => {
   const terms = tokenize('搜索 Ｅ-２０４，api.search、v1.2.3')
   for (const term of ['搜索', 'e-204', 'api.search', 'v1.2.3']) assert.ok(terms.includes(term))
-  assert.equal(expandQuestion('公司年假有几天？', previous), '公司年假有几天？')
+})
+
+test('比较同库两份文档时，向量使用完整查询，关键词排除文件名', () => {
+  const query = '对比《员工手册》和《新版员工手册.pdf》的年假'
+  const search = prepareSearch(query, documents)
+  assert.equal(search.question, query)
+  assert.deepEqual(search.targetIds, ['d0', 'd1'])
+  assert.deepEqual(search.terms, ['年假'])
+})
+
+test('资料未就绪或需要明确比较对象时，报告保留原因和已用时间', () => {
+  const { clarification } = prepareSearch('比较两份文档的年假', documents)
+  assert.match(clarification, /两份文档名称/)
+  const result = emptySearch('ready', clarification, 42)
+  assert.equal(result.clarification, clarification)
+  assert.deepEqual(result.report, { items: [], estimatedTokens: 0, elapsedMs: 42 })
+  for (const status of ['empty', 'indexing', 'failed']) {
+    const unavailable = emptySearch(status, undefined, 25)
+    assert.equal(unavailable.status, status)
+    assert.equal(unavailable.report.elapsedMs, 25)
+  }
+})
+
+test('只有排序后零入选才说明原因，预算再小也不把低相关候选算成上下文不足', () => {
+  const low = hit(0, { score: 0.2 })
+  const relevant = hit(1, { score: 0.2, keywordRank: 1, keywordScore: 0.5 })
+  const report = (hits, budget) => buildSearchReport(rankPassages(hits, { budget }), documents, undefined, 1)
+  assert.equal(report([], 0).reason, 'no_match')
+  assert.equal(report([low], 0).reason, 'no_match')
+  const limited = report([low, relevant], 0)
+  assert.equal(limited.status, 'ready')
+  assert.equal(limited.reason, 'context_budget')
+  assert.equal(limited.preview.length, 2)
+  assert.equal(limited.selected.length, 0)
+  assert.equal(report([relevant, hit(0, { text: '长文'.repeat(5000) })], 6000).reason, undefined)
+  assert.equal(emptySearch('ready', '请明确文档').reason, undefined)
+})
+
+test('同一文件的两种写法不能当作两份资料比较', () => {
+  const result = prepareSearch('对比《员工手册》和《员工手册.pdf》的年假', documents)
+  assert.match(result.clarification, /两份不同的文档/)
+})
+
+test('同库比较保留内容相同的两份出处，只选到一侧时提示未覆盖', () => {
+  const { targetIds } = prepareSearch('对比《员工手册》和《新版员工手册》的年假', documents)
+  const a = hit(0, { text: '年假五天' })
+  const b = hit(1, { text: '年假五天', score: 0.6 })
+  const all = buildSearchReport(rankPassages([a, b], { targetIds }), documents, targetIds, 100)
+  assert.deepEqual(
+    all.selected.map((item) => item.documentId),
+    ['d0', 'd1']
+  )
+  assert.equal(all.allChunksSelected, true)
+  assert.equal(all.notice, undefined)
+  const partial = buildSearchReport(rankPassages([a], { targetIds }), documents, targetIds, 75)
+  assert.equal(partial.allChunksSelected, false)
+  assert.match(partial.notice, /部分比较资料/)
+  assert.equal(partial.report.elapsedMs, 75)
+  assert.equal(partial.preview[0].text, '年假五天')
+  assert.equal('text' in partial.report.items[0], false)
+  const limited = buildSearchReport(rankPassages([a, b], { targetIds, budget: 0 }), documents, targetIds, 75)
+  assert.equal(limited.reason, 'context_budget')
+  assert.equal(limited.notice, undefined)
+})
+
+test('两份文档中只有一份可查时，即使选中它的全文也不算覆盖两份', () => {
+  const { targetIds } = prepareSearch('对比《员工手册》和《福利政策》', documents)
+  assert.deepEqual(targetIds, ['d0'])
+  const result = buildSearchReport(rankPassages([hit(0)], { targetIds }), documents, targetIds, 60)
+  assert.equal(result.allChunksSelected, false)
+  assert.match(result.notice, /部分比较资料/)
 })
 
 test('向量和关键词分别除以本路最高分，再按 70/30 合并，改变分值单位不改变结果', () => {
@@ -113,14 +188,33 @@ test('两路按片段合并，MMR 优先选择互补内容，保留原始分数�
   assert.equal(limited.items.filter((i) => i.reason.includes('上限')).length, 4)
 })
 
-test('按相似度先取 20 段，过滤、去重后最多 5 段，保留上下文空间', () => {
-  const source = { documentId: 'd', versionId: 'v', name: '手册.md', headingPath: '网页', chunkId: 'c', text: '正文' }
-  const hits = Array.from({ length: 25 }, (_, i) => ({ ...source, text: String(i), chunkId: String(i), score: i / 25 }))
-  const selected = selectEvidence([...hits, hits.at(-1)])
+test('按实际向量排名只取前 20 段，合并重复 ID 后最多选 5 段且遵守预算', () => {
+  const hits = Array.from({ length: 25 }, (_, i) => hit(i, { score: i / 25, vectorRank: 25 - i }))
+  const rows = [...hits, hits.at(-1)]
+  const { selected, items } = rankPassages(rows)
   assert.deepEqual(
-    selected.map((h) => h.chunkId),
-    ['24', '23', '22', '21', '20']
+    selected.map((item) => item.chunkId),
+    ['c24', 'c23', 'c22', 'c21', 'c20']
   )
-  assert.equal(selectEvidence(hits, 1).length, 0)
-  assert.equal(selectEvidence([...Array(20).fill(hits.at(-1)), hits[18]]).length, 1)
+  assert.equal(items.length, 20)
+  assert.equal(items.at(-1).chunkId, 'c5')
+  assert.equal(rankPassages(rows, { budget: 1 }).selected.length, 0)
+  const repeated = rankPassages([...Array(20).fill(hits.at(-1)), hits[18]])
+  assert.deepEqual(
+    repeated.selected.map((item) => item.chunkId),
+    ['c24', 'c18']
+  )
+})
+
+test('已有可检索版本优先，其次是处理中、暂停、失败与空库', async () => {
+  const { documentStatus } = await import('@/app/api/knowledge/search/query')
+  const paused = { id: 'a', versionId: null, pending: true, paused: true }
+  const active = { ...paused, versionId: 'active' }
+  const indexing = { ...paused, id: 'b', paused: false }
+  const failed = { ...indexing, pending: false }
+  assert.equal(documentStatus([active, indexing]), 'ready')
+  assert.equal(documentStatus([paused, indexing]), 'indexing')
+  assert.equal(documentStatus([paused, failed]), 'paused')
+  assert.equal(documentStatus([failed]), 'failed')
+  assert.equal(documentStatus([{ ...failed, id: null }]), 'empty')
 })

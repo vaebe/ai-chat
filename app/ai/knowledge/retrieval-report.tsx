@@ -1,21 +1,23 @@
-import { useCallback, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import { ChevronRight, ListFilter, Search } from 'lucide-react'
-import { testRetrieval } from './actions'
+import { readExcerpt, testRetrieval, type RetrievalTestResult } from './api'
 import type { KnowledgeCitation, RetrievalPreview, RetrievalReport, UsageDetails } from '@/app/ai/knowledge/types'
 import { Button } from '@/components/ui/button'
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from '@/components/ui/dialog'
 import { Input } from '@/components/ui/input'
 import { ChunkList } from './document-viewer'
 import { ResourceStatus, useResource } from '@/app/ai/components/resource'
-import { resultOf } from '@/lib/http'
-import { documentLocation, readExcerpt } from './excerpts'
+import { documentLocation, excerptUnavailable } from './excerpts'
+import { unselectedStatus } from './retrieval-status'
 
 function Candidate({ messageId, chunkId }: { messageId: string; chunkId: string }) {
   const load = useCallback(() => readExcerpt('candidates', messageId, chunkId), [messageId, chunkId])
   const { data, error, refresh } = useResource(load)
   if (!data)
-    return error === '来源不可用' ? (
-      <p className="text-muted-foreground">{error}</p>
+    return excerptUnavailable(error) ? (
+      <p className="text-muted-foreground" role="alert">
+        来源不可用
+      </p>
     ) : (
       <ResourceStatus error={error} refresh={refresh} />
     )
@@ -45,16 +47,16 @@ function Report({
   return (
     <section className="min-h-0 space-y-3 overflow-y-auto pr-2">
       <header className="flex flex-wrap items-baseline gap-2 text-xs text-muted-foreground">
-        <span>找到 {report.items.length} 段</span>
+        <span>候选 {report.items.length} 段</span>
         <span>
           {citations ? '送入模型' : '预计选用'} {selected} 段
         </span>
         {citations && <span>引用 {citations.length} 段</span>}
+        {'allChunksSelected' in report && <span>{report.allChunksSelected ? '覆盖全部分片' : '未覆盖全部分片'}</span>}
         <span className="ml-auto">
           {report.elapsedMs} ms · 约 {report.estimatedTokens} tokens
         </span>
       </header>
-      {!report.items.length && <p className="py-5 text-center text-muted-foreground">没有找到相关段落</p>}
       <ol className="divide-y border-y">
         {report.items.map((item: RetrievalReport['items'][number] | RetrievalPreview['items'][number], index) => {
           const preview = 'text' in item ? item : undefined
@@ -195,23 +197,30 @@ export function TurnReport({
 export function RetrievalTest({ baseId, onClose }: { baseId: string; onClose: () => void }) {
   const [location, setLocation] = useState<ChunkLocation>()
   const [query, setQuery] = useState('')
-  const [result, setResult] = useState<RetrievalPreview>()
-  const [notice, setNotice] = useState('')
+  const [result, setResult] = useState<RetrievalTestResult>()
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
+  const active = useRef<AbortController | null>(null)
+  useEffect(() => () => active.current?.abort(), [])
+
   async function search() {
-    if (busy || !query.trim()) return
+    if (active.current || !query.trim()) return
+    const controller = new AbortController()
+    active.current = controller
+    const { signal } = controller
     setBusy(true)
     setError('')
     setResult(undefined)
     try {
-      const response = await testRetrieval({ baseIds: [baseId], query: query.trim() })
-      setResult(resultOf(response))
-      setNotice(response.msg)
+      const { data } = await testRetrieval({ baseId, query: query.trim() }, signal)
+      if (!signal.aborted) setResult(data)
     } catch (error) {
-      setError(error instanceof Error ? error.message : '检索失败，请重试')
+      if (!signal.aborted) setError(error instanceof Error ? error.message : '检索失败，请重试')
     } finally {
-      setBusy(false)
+      if (!signal.aborted) {
+        active.current = null
+        setBusy(false)
+      }
     }
   }
 
@@ -219,7 +228,10 @@ export function RetrievalTest({ baseId, onClose }: { baseId: string; onClose: ()
     <Dialog
       open
       onOpenChange={(open) => {
-        if (!open) onClose()
+        if (!open) {
+          active.current?.abort()
+          onClose()
+        }
       }}
     >
       <DialogContent className="flex max-h-[85vh] max-w-3xl flex-col gap-4 p-6 data-nested-dialog-open:invisible">
@@ -259,12 +271,16 @@ export function RetrievalTest({ baseId, onClose }: { baseId: string; onClose: ()
             {error}
           </p>
         )}
-        {result && notice && (
-          <p role="status" className="text-xs text-muted-foreground">
-            {notice}
-          </p>
+        {result && (
+          <>
+            <p role="status" className="text-xs text-muted-foreground">
+              {result.report.items.some((item) => item.selected)
+                ? (result.notice ?? '检索完成')
+                : unselectedStatus(result.reason).title}
+            </p>
+            <Report report={result.report} onLocate={setLocation} />
+          </>
         )}
-        {result && <Report report={result} onLocate={setLocation} />}
       </DialogContent>
       {location && <ChunkList baseId={baseId} {...location} onClose={() => setLocation(undefined)} />}
     </Dialog>

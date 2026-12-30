@@ -15,8 +15,8 @@ export const ConversationList = () => {
   const fetchConversationList = useConversationStore((state) => state.fetchConversationList)
 
   useEffect(() => {
-    void fetchConversationList()
-  }, [fetchConversationList])
+    if (status === 'idle') void fetchConversationList()
+  }, [fetchConversationList, status])
 
   return (
     <nav aria-label="历史对话" className="min-h-0 flex-1 space-y-0.5 overflow-y-auto overscroll-contain pb-4">
@@ -27,7 +27,7 @@ export const ConversationList = () => {
       {status === 'error' && (
         <div role="alert" className="flex items-center justify-between px-2 py-2 text-sm text-muted-foreground">
           加载对话失败
-          <Button type="button" variant="link" size="sm" onClick={() => fetchConversationList(hasMore)}>
+          <Button type="button" variant="link" size="sm" onClick={fetchConversationList}>
             重试
           </Button>
         </div>
@@ -39,11 +39,7 @@ export const ConversationList = () => {
         <Pagination aria-label="历史对话分页" className="mt-1">
           <PaginationContent className="w-full">
             <PaginationItem className="w-full">
-              <PaginationLink
-                size="default"
-                className="w-full justify-start"
-                onClick={() => fetchConversationList(true)}
-              >
+              <PaginationLink size="default" className="w-full justify-start" onClick={fetchConversationList}>
                 <ChevronDown data-icon="inline-start" />
                 加载更多
               </PaginationLink>

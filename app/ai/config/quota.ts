@@ -1,12 +1,6 @@
-import type { ApiResponse } from '@/lib/http'
-import type { getProjectQuota } from './server/quota'
+import type { getProjectQuota } from '@/app/api/config/quota'
 
-type ProjectQuota = Awaited<ReturnType<typeof getProjectQuota>>
-
-export async function readQuota(): Promise<ApiResponse<ProjectQuota>> {
-  const response = await fetch('/api/config/llamaparse', { cache: 'no-store' })
-  return response.json()
-}
+export type ProjectQuota = Awaited<ReturnType<typeof getProjectQuota>>
 
 export function quotaLabel(quota: ProjectQuota) {
   if (!quota) return '额度暂不可见'

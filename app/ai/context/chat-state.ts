@@ -1,9 +1,12 @@
-import type { ApiResponse } from '@/lib/http'
+import { ApiError } from '@/lib/request'
+import { getTurnStatus } from '@/app/ai/api'
+import { answerStart, maxMessageLength } from '@/app/ai/message-parts'
 import type { UIMessage } from 'ai'
-import type { AiMessage, ChatDraft } from '@/app/ai/conversation'
+import { DEFAULT_CONVERSATION_NAME, type ChatDraft } from '@/app/ai/conversation'
+import type { WebSource } from '@/app/ai/knowledge/citation-text'
 import type { KnowledgeScope, KnowledgeCitation, RetrievalReport, UsageDetails } from '@/app/ai/knowledge/types'
 
-export type KnowledgeStage = 'uploading' | 'searching' | 'answering' | 'verifying'
+export type KnowledgeStage = 'uploading' | 'searching' | 'answering'
 export type ChatMetadata = {
   turnId?: string
   thinkingElapsedMs?: number
@@ -11,46 +14,36 @@ export type ChatMetadata = {
   turnStatus?: string
   deadline?: number
   scopeRevision?: number
-  knowledgeMode?: KnowledgeScope['knowledgeMode']
-  answerStatus?: 'answered' | 'partial' | 'insufficient' | 'unverified' | 'failed' | 'cancelled'
+  baseId?: string | null
+  answerStatus?: 'answered' | 'partial' | 'failed' | 'cancelled'
   citations?: KnowledgeCitation[]
-  webSources?: { url: string; title: string; order?: number }[]
+  webSources?: WebSource[]
   retrieval?: RetrievalReport
   usageDetails?: UsageDetails
   notice?: string
 }
 
-export const ordinaryScope: KnowledgeScope = {
-  knowledgeMode: 'off',
-  scopeRevision: 0,
-  baseIds: [],
-  bases: [],
-  needsReselection: false
-}
-
-export function chooseBases(scope: KnowledgeScope, bases: KnowledgeScope['bases']): KnowledgeScope {
+export function chooseBase(scope: KnowledgeScope, base: { id: string; name: string } | null): KnowledgeScope {
   return {
-    ...scope,
+    scopeRevision: scope.scopeRevision,
     needsReselection: false,
-    bases,
-    baseIds: bases.map((base) => base.id),
-    knowledgeMode: !bases.length ? 'off' : scope.knowledgeMode === 'mixed' ? 'mixed' : 'strict'
+    baseId: base?.id ?? null,
+    baseName: base?.name ?? null
   }
 }
 
-// 只发用户消息和本轮已确认的查询词，选库范围以服务端保存的版本为准。
-export function prepareTurn(draft: ChatDraft, scope: KnowledgeScope, webSearchEnabled: boolean) {
+// 只提交版本和本轮设置，选库以服务端保存的记录为准。
+export function prepareTurn(draft: ChatDraft, scope: KnowledgeScope) {
   if (scope.needsReselection) throw new Error('所选知识库已删除，请重新选择')
-  if (scope.knowledgeMode !== 'off' && draft.files.length) throw new Error('请先移除附件或导入知识库')
-  const query = scope.knowledgeMode === 'mixed' ? draft.publicQuery?.trim() : undefined
-  const parts: UIMessage['parts'] = [...draft.files, { type: 'text', text: draft.text || 'Sent with attachments' }]
+  const parts: UIMessage['parts'] = [...draft.files]
+  if (draft.text) parts.push({ type: 'text', text: draft.text })
   return {
     parts,
     body: {
-      ...(draft.model ? { model: draft.model, reasoningEffort: draft.reasoningEffort } : {}),
+      model: draft.model,
+      reasoningEffort: draft.reasoningEffort,
       scopeRevision: scope.scopeRevision,
-      userTools: { enableWebSearch: scope.knowledgeMode === 'off' && webSearchEnabled },
-      ...(query ? { publicQuery: query } : {})
+      userTools: { enableWebSearch: draft.webSearchEnabled }
     }
   }
 }
@@ -60,7 +53,8 @@ export function isScopeConflict(error: unknown) {
 }
 
 export function restoreDraft(text: string, next?: string) {
-  return [text, next].filter(Boolean).join('\n')
+  const merged = [text, next].filter(Boolean).join('\n')
+  if (merged.length <= maxMessageLength) return merged
 }
 
 export function interruptedTurn(
@@ -79,33 +73,48 @@ export function interruptedTurn(
     turnStatus: status,
     answerStatus: status === 'local' ? undefined : status,
     citations: [],
-    knowledgeMode: current?.knowledgeMode,
+    baseId: current?.baseId,
     thinkingDurationMs: current?.thinkingDurationMs
   }
   if (status === 'failed') metadata.notice = '未能确认保存，请先复制需要的文字。'
-  return [...messages.slice(0, -1), { ...last, metadata }]
+  // 工具结果和流式引用也可能含有出处。未确认保存时只保留已显示的文字和公开思考摘要。
+  const parts: UIMessage['parts'] = []
+  const start = answerStart(last.parts)
+  for (const [index, part] of last.parts.entries()) {
+    if (part.type === 'text' && index >= start) parts.push({ type: 'text', text: part.text })
+    if (part.type === 'data-thinking-summary') parts.push(part)
+  }
+  return [...messages.slice(0, -1), { ...last, parts, metadata }]
 }
 
-export function replayMessages(messages: AiMessage[], now = Date.now()): UIMessage[] {
-  return messages.map(({ parts, metadata, id, role, createdAt }) => {
-    const meta = JSON.parse(metadata ?? '{}')
-    if (role === 'user' && meta?.turnId === id && meta.turnStatus === 'processing') {
-      // 路由最长运行 300 秒。刷新不会给已经卡住的轮次重置等待时间。
-      const started = new Date(createdAt).getTime()
-      meta.deadline = Math.min(now, Number.isFinite(started) ? started : now) + 300_000
-      if (meta.deadline <= now) meta.turnStatus = 'timeout'
-    }
-    return { parts: JSON.parse(parts), metadata: meta, role: role as UIMessage['role'], id }
+export type ClientMessage = Pick<UIMessage, 'id' | 'role' | 'parts'> & {
+  createdAt: string
+  metadata: ChatMetadata
+}
+
+export function replayMessages(messages: ClientMessage[], now = Date.now()): UIMessage[] {
+  return messages.map((message) => {
+    const { id, role, createdAt, metadata } = message
+    if (role !== 'user' || metadata.turnId !== id || metadata.turnStatus !== 'processing') return message
+    // 路由最长运行 300 秒。刷新不会给已经卡住的轮次重置等待时间。
+    const deadline = Math.min(now, Date.parse(createdAt)) + 300_000
+    const turnStatus = deadline <= now ? 'timeout' : 'processing'
+    return { ...message, metadata: { ...metadata, deadline, turnStatus } }
   })
 }
 
-type TurnResponse = ApiResponse<{ status: string }>
+export function canStopLocally(error: unknown, scope: KnowledgeScope | undefined, sending: boolean) {
+  return (
+    sending &&
+    scope?.baseId === null &&
+    !scope.needsReselection &&
+    error instanceof ApiError &&
+    error.statusCode === 501
+  )
+}
 
-export function cancelResult(response: TurnResponse, localOnlyAllowed: boolean) {
-  if (response.code === 501 && localOnlyAllowed) return 'local'
-  const status = response.data?.status
-  if (response.code === 0 && (status === 'completed' || status === 'failed' || status === 'cancelled')) return status
-  throw new Error('未能确认停止状态，请重试')
+export function retryTurnStatus(error: unknown) {
+  return error instanceof ApiError && (error.statusCode === 0 || error.statusCode === 503)
 }
 
 export function waitingTurn(messages: UIMessage[]) {
@@ -117,10 +126,18 @@ export function waitingTurn(messages: UIMessage[]) {
   if (pending && deadline !== undefined) return { turnId: pending.id, deadline }
 }
 
+export function shouldTitleAfterReload(name: string, previous: UIMessage[], first?: ClientMessage) {
+  if (name !== DEFAULT_CONVERSATION_NAME || first?.role !== 'user' || first.metadata.turnId !== first.id) return false
+  // 首次打开时回答可能已经保存。后续重读只有从等待首轮转到结束时才补取一次。
+  if (previous.length && waitingTurn(previous)?.turnId !== first.id) return false
+  const { turnStatus } = first.metadata
+  return turnStatus === 'completed' || turnStatus === 'failed' || turnStatus === 'cancelled'
+}
+
 // 只查轮次状态，结束后再取一次完整对话。单次请求慢时不叠加查询，离页后忽略未完成的响应。
 export function watchRecordedTurn(
+  key: { id: string; turnId: string },
   deadline: number,
-  read: () => Promise<TurnResponse>,
   finish: (result: 'reload' | 'timeout' | 'unavailable') => void
 ) {
   let disposed = false
@@ -137,11 +154,13 @@ export function watchRecordedTurn(
     finish(result)
   }
   async function check() {
-    const res = await read().catch(() => undefined)
-    if (disposed) return
-    if (res?.code === 0 && res.data?.status !== 'processing') return done('reload')
-    if (res && ![0, 503].includes(res.code)) return done('unavailable')
-    timer = setTimeout(check, 2000)
+    try {
+      const { data } = await getTurnStatus(key)
+      if (data.status !== 'processing') return done('reload')
+    } catch (error) {
+      if (!retryTurnStatus(error)) return done('unavailable')
+    }
+    if (!disposed) timer = setTimeout(check, 2000)
   }
   return dispose
 }
