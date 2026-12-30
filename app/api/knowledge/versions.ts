@@ -5,7 +5,7 @@ import { z } from 'zod'
 import { HttpError } from '@/lib/http'
 import type { CloudSource, PdfSelection } from '@/app/ai/knowledge/import/pdf'
 import type { ImportResult, KnowledgeCitation, VersionProgress } from '@/app/ai/knowledge/types'
-import { indexProfile } from '@/app/api/knowledge/search/profile'
+import { embeddingBatchSize, indexProfile } from '@/app/api/knowledge/search/profile'
 
 export const id = z
   .string()
@@ -87,6 +87,46 @@ export function canResume(v: Version) {
   )
 }
 
+// 迟到的请求只读进度，不能替浏览器启动下一批。
+export function indexBatchSize(v: Version, offset: number, resume = false) {
+  if (offset > v.completedChunks) throw new HttpError(409, '分片顺序不一致，请刷新文档列表')
+  if (offset < v.completedChunks || v.status === 'ready' || v.status === 'superseded') return 0
+  if (!v.uploaded || !v.totalChunks) throw new HttpError(409, '请重新上传原件')
+  if (v.indexProfile !== indexProfile) throw new HttpError(409, '索引配置已变更，请重新导入')
+  if (v.status === 'failed' && !resume) return 0
+  if (!canResume(v)) throw new HttpError(409, '无法继续处理该版本')
+  return Math.min(embeddingBatchSize, v.totalChunks - offset)
+}
+
+export function advanceIndexBatch(current: Version, claimed: Version, count: number, now: number) {
+  checkClaim(current, claimed.leaseId, now)
+  if (
+    current.status !== 'indexing' ||
+    current.totalChunks !== claimed.totalChunks ||
+    count <= 0 ||
+    count !== indexBatchSize(current, claimed.completedChunks)
+  )
+    throw new HttpError(409, '任务进度已变化')
+  const next = { ...current, completedChunks: current.completedChunks + count }
+  release(next)
+  if (next.completedChunks === next.totalChunks) next.status = 'ready'
+  return next
+}
+
+// 超时后仍可释放自己的租约，不能覆盖已提交的进度或其他请求新领的批次。
+export function interruptIndexBatch(
+  current: Version,
+  claimed: Version,
+  status: 'pending' | 'failed',
+  errorCode: string
+) {
+  if (!claimed.leaseId || current.leaseId !== claimed.leaseId || current.completedChunks !== claimed.completedChunks)
+    return null
+  const next = { ...current, status, errorCode }
+  release(next)
+  return next
+}
+
 export function progress(
   v: Version & { pageCount?: number; cloudBlocked?: boolean },
   now = Date.now()
@@ -136,7 +176,7 @@ export function claim(v: Version, now: number) {
 
 export function checkClaim(v: Version, claimId: string | null, now: number) {
   if (!claimId || v.leaseId !== claimId || !v.leaseUntil || +v.leaseUntil <= now) {
-    throw new HttpError(409, '请求已过期，请重新导入')
+    throw new HttpError(409, '请求已过期，请检查文档状态')
   }
 }
 

@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto'
 import { z } from 'zod'
 import { knowledgeError } from '@/app/ai/knowledge/server/response'
-import { id } from '@/app/ai/knowledge/server/versions'
+import { id } from '@/app/api/knowledge/versions'
 import { requireUserId } from '@/lib/auth'
 import { HttpError, readJson, requireSameOrigin } from '@/lib/http'
 import { sendError, sendJson } from '@/lib/response'

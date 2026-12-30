@@ -10,7 +10,7 @@ import {
   type DocumentConfirmation,
   type BaseInput
 } from '@/app/ai/knowledge/server/bases'
-import { previewDocument } from '@/app/ai/knowledge/server/documents'
+import { previewDocument } from '@/app/api/knowledge/documents'
 import { authorized } from '@/app/ai/knowledge/server/response'
 import { availableCloudSource } from '@/app/api/config/llamaparse'
 

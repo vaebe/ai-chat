@@ -3,7 +3,8 @@ import { lockImports } from '@/app/api/_shared/conversation-knowledge'
 import { hash, randomUUID } from 'node:crypto'
 import { HttpError, missing } from '@/lib/http'
 import { z } from 'zod'
-import { id, type metadata, type Version } from './versions.ts'
+import { id, progress, type metadata, type Version } from '@/app/api/knowledge/versions'
+import type { VersionProgress } from '@/app/ai/knowledge/types'
 import { decodeText, sourceText, type Chunk } from '@/app/ai/knowledge/import/split'
 import { pluginFor } from '@/app/ai/knowledge/import/formats'
 import { previewPageSize } from '@/app/ai/knowledge/import/limits'
@@ -27,7 +28,8 @@ export type ImportTx = {
   version: (versionId: string) => Promise<Version>
   discardPending: (documentId: string, versionId: string) => Promise<void>
   insert: (version: Version, replaced: string | null) => Promise<void>
-  save: (version: Version) => Promise<void>
+  saveProgress: (version: Version) => Promise<VersionProgress>
+  publishVersion: (version: Version) => Promise<VersionProgress>
   persistChunks: (version: Version, chunks: Chunk[]) => Promise<void>
   batch: (version: Version, count: number) => Promise<string[]>
   persistBatch: (version: Version, vectors: number[][]) => Promise<void>
@@ -39,34 +41,47 @@ function keywordParts(chunk: { prefix: string; text: string }) {
   return { title: tokenize(chunk.prefix).join(' '), body: tokenize(chunk.text).join(' ') }
 }
 
-async function publish(q: Query, v: Version) {
+async function publishVersion(q: Query, v: Version) {
+  const [doc] = await q<{ baseId: string; activeVersionId: string | null }>(
+    `SELECT "baseId","activeVersionId" FROM knowledge_document
+    WHERE "userId"=$1 AND id=$2 AND "pendingVersionId"=$3 AND "deletedAt" IS NULL FOR UPDATE`,
+    [v.userId, v.documentId, v.id]
+  )
+  if (!doc) missing()
+  // ordinal 在同一版本内唯一且非负，段数和范围同时匹配才能证明整本书都已写完。
   const [ready] = await q(
     `SELECT count(*) FROM document_chunk WHERE "versionId"=$1
-    AND embedding IS NOT NULL AND "indexProfile"=$2 AND ordinal < $3 HAVING count(*)=$3`,
+    HAVING count(*)=$3 AND bool_and(embedding IS NOT NULL AND "indexProfile"=$2 AND ordinal < $3)`,
     [v.id, v.indexProfile, v.totalChunks]
   )
   if (!ready) throw new HttpError(409, '文档片段不完整')
+  if (doc.activeVersionId) {
+    const [previous] = await q(
+      `UPDATE document_version SET status='superseded', "purgeAt"=now()+interval '30 days', "updatedAt"=now()
+      WHERE "userId"=$1 AND "documentId"=$2 AND status='ready' AND id=$3 AND "deletedAt" IS NULL RETURNING id`,
+      [v.userId, v.documentId, doc.activeVersionId]
+    )
+    if (!previous) throw new HttpError(409, '生效版本已变化，请刷新文档列表')
+  }
   await q(
-    `UPDATE document_version SET status='superseded', "purgeAt"=now()+interval '30 days', "updatedAt"=now()
-    WHERE "userId"=$1 AND "documentId"=$2 AND status='ready' AND id<>$3`,
-    [v.userId, v.documentId, v.id]
-  )
-  const changed = await q(
-    `UPDATE knowledge_document SET "activeVersionId"=$3,"pendingVersionId"=null,name=$4
-    WHERE "userId"=$1 AND id=$2 AND "pendingVersionId"=$3 AND "deletedAt" IS NULL RETURNING id`,
+    `UPDATE knowledge_document SET "activeVersionId"=$3,"pendingVersionId"=null,name=$4,"updatedAt"=now()
+    WHERE "userId"=$1 AND id=$2`,
     [v.userId, v.documentId, v.id, v.name]
   )
-  if (!changed.length) missing()
+  return writeVersion(q, v, doc.baseId)
 }
 
-async function save(q: Query, v: Version) {
+async function saveProgress(q: Query, v: Version) {
   const [doc] = await q<{ baseId: string }>(
     `UPDATE knowledge_document SET "updatedAt"=now()
     WHERE "userId"=$1 AND id=$2 AND "pendingVersionId"=$3 AND "deletedAt" IS NULL RETURNING "baseId"`,
     [v.userId, v.documentId, v.id]
   )
   if (!doc) missing()
-  if (v.status === 'ready') await publish(q, v)
+  return writeVersion(q, v, doc.baseId)
+}
+
+async function writeVersion(q: Query, v: Version, baseId: string) {
   const changed = await q(
     `UPDATE document_version SET status=$3,uploaded=$4,"totalChunks"=$5,"completedChunks"=$6,
     "leaseId"=$7,"leaseUntil"=$8,"errorCode"=$9,
@@ -91,7 +106,8 @@ async function save(q: Query, v: Version) {
     ]
   )
   if (!changed.length) missing()
-  await q('UPDATE knowledge_base SET "updatedAt"=now() WHERE "userId"=$1 AND id=$2', [v.userId, doc.baseId])
+  await q('UPDATE knowledge_base SET "updatedAt"=now() WHERE "userId"=$1 AND id=$2', [v.userId, baseId])
+  return progress(v)
 }
 
 function importTx(userId: string, q: Query): ImportTx {
@@ -198,7 +214,8 @@ function importTx(userId: string, q: Query): ImportTx {
         [userId, v.documentId, v.id]
       )
     },
-    save: (v) => save(q, v),
+    saveProgress: (v) => saveProgress(q, v),
+    publishVersion: (v) => publishVersion(q, v),
     async persistChunks(v, chunks) {
       // 整本书分批写入，避免构造过大的 JSON 参数。各批次仍在同一事务中提交。
       for (let start = 0; start < chunks.length; start += 256) {
@@ -221,7 +238,8 @@ function importTx(userId: string, q: Query): ImportTx {
     async batch(v, count) {
       const chunks = await q<{ input: string }>(
         `SELECT prefix || text AS input FROM document_chunk
-        WHERE "versionId"=$1 AND ordinal >= $2 AND "indexProfile"=$3 AND embedding IS NULL ORDER BY ordinal LIMIT $4`,
+        WHERE "versionId"=$1 AND ordinal >= $2 AND ordinal < $2::integer + $4::integer
+        AND "indexProfile"=$3 AND embedding IS NULL ORDER BY ordinal`,
         [v.id, v.completedChunks, v.indexProfile, count]
       )
       return chunks.map((c) => c.input)

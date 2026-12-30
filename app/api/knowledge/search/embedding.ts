@@ -1,7 +1,7 @@
 import 'server-only'
 import { gateway } from '@ai-sdk/gateway'
 import { embedMany } from 'ai'
-import { embeddingModel, dimensions } from './profile.ts'
+import { embeddingModel, dimensions, embeddingBatchSize } from './profile.ts'
 import {
   isRateLimited,
   RateLimitError,
@@ -35,7 +35,8 @@ function retryAfterMs(error: unknown) {
 }
 
 async function embedBatch(key: UsageKey, values: string[], guard?: QueryGuard) {
-  if (values.length < 1 || values.length > 16 || values.some((v) => !v.trim())) throw new HttpError(400, '向量输入无效')
+  if (values.length < 1 || values.length > embeddingBatchSize || values.some((v) => !v.trim()))
+    throw new HttpError(400, '向量输入无效')
   await retryDatabase(() => reserveUsage(key, values.length * 2048))
   let tokens: number | undefined
   let rejected = false

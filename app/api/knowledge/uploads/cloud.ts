@@ -6,7 +6,7 @@ import { z } from 'zod'
 import { availableCloudSource, getPersonalKey } from '@/app/api/config/llamaparse'
 import { pluginFor } from '@/app/ai/knowledge/import/formats'
 import { HttpError } from '@/lib/http'
-import { unconfirmedCloudMessage, type Version } from '@/app/ai/knowledge/server/versions'
+import { unconfirmedCloudMessage, type Version } from '@/app/api/knowledge/versions'
 import {
   cloudSourceLabels,
   maxPages,
