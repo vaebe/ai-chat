@@ -126,11 +126,13 @@ export function waitingTurn(messages: UIMessage[]) {
   if (pending && deadline !== undefined) return { turnId: pending.id, deadline }
 }
 
-// 刷新打断了首次发送的收尾。只在同一个首问从等待变为结束时补发，普通打开会话不重复起标题。
 export function shouldTitleAfterReload(name: string, previous: UIMessage[], first?: ClientMessage) {
-  if (name !== DEFAULT_CONVERSATION_NAME || !first || first.id !== waitingTurn(previous)?.turnId) return false
-  const status = first.metadata.turnStatus
-  return status === 'completed' || status === 'failed' || status === 'cancelled'
+  if (name !== DEFAULT_CONVERSATION_NAME || first?.role !== 'user' || first.metadata.turnId !== first.id) return false
+  const { baseId, turnStatus } = first.metadata
+  // 刷新后第一次读取时回答可能已经保存。选库首轮只截取首问，未选库时避免重开重复调用标题模型。
+  if (previous.length === 0) return Boolean(baseId) && turnStatus === 'completed'
+  if (waitingTurn(previous)?.turnId !== first.id) return false
+  return turnStatus === 'completed' || turnStatus === 'failed' || turnStatus === 'cancelled'
 }
 
 // 只查轮次状态，结束后再取一次完整对话。单次请求慢时不叠加查询，离页后忽略未完成的响应。

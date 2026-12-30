@@ -263,7 +263,23 @@ test('刷新后只等待原轮次，期限从创建时算起，只有断网或 5
   assert.equal(retryTurnStatus(new Error('unknown')), false)
 })
 
-test('只在刷新等待中的首轮结束后补取标题，手动改名、普通重开和后续轮次跳过', () => {
+test('刷新首次加载时选库首问已完成，仍为默认名才补取标题，未选库时不重复调用标题模型', () => {
+  const first = {
+    id: 'u',
+    role: 'user',
+    parts: [],
+    metadata: { turnId: 'u', turnStatus: 'completed', baseId: 'A' }
+  }
+  assert.equal(shouldTitleAfterReload('New Chat', [], first), true)
+  assert.equal(shouldTitleAfterReload('手动命名', [], first), false)
+  assert.equal(shouldTitleAfterReload('New Chat', [first], first), false)
+  const ordinary = { ...first, metadata: { ...first.metadata, baseId: null } }
+  assert.equal(shouldTitleAfterReload('New Chat', [], ordinary), false)
+  const pending = { ...first, metadata: { ...first.metadata, turnStatus: 'processing' } }
+  assert.equal(shouldTitleAfterReload('New Chat', [], pending), false)
+})
+
+test('刷新等待中的首轮结束后补取标题，手动改名、普通重开和后续轮次跳过', () => {
   const first = {
     id: 'u',
     role: 'user',
