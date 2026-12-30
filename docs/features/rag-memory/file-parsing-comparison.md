@@ -2,7 +2,7 @@
 
 调研日期 2026-12-28 · 适用项目 ai-chat · 仅比较能用 Node.js / TypeScript 接入的库或托管 API，无需自建 Python 或 Docker 服务。
 
-本文供扩展文件格式时参考。价格和限制按调研当时记录。[本次重构](../../ai-architecture-simplification.md)保留现有解析服务和文件格式，不新增供应商或格式。
+本文供扩展文件格式时参考，价格和限制按调研当时记录。现有的[文件格式](../../../app/ai/knowledge/import/formats.ts)和[云端解析方式](./pdf.md)保持不变。
 
 ## 先选哪几个
 
@@ -47,9 +47,9 @@
 
 ### 接入时最容易漏掉的三件事
 
-1. **定位信息要跟着文本入库。** [当前分块](../../../app/ai/knowledge/import/split.ts)和[引用查询](../../../app/ai/knowledge/server/citations.ts)主要保留标题、页码、段落。新增工作表、单元格范围和幻灯片编号时，导入、存储、分块、预览、引用都需要能传递这些信息。切换解析器版本后，保留旧版引用对应的原文。
+1. **定位信息要跟着文本入库。** [当前分块](../../../app/ai/knowledge/import/split.ts)和[引用查询](../../../app/api/knowledge/citations.ts)主要保留标题、页码、段落。新增工作表、单元格范围和幻灯片编号时，导入、存储、分块、预览、引用都需要能传递这些信息。切换解析器版本后，保留旧版引用对应的原文。
 2. **按页判断有局限。** [PDF 自动模式](../../../app/ai/knowledge/import/browser-pdf.ts)保留空白页，只发送浏览器读不全的页面。即使已读出页眉，未提取的扫描正文也可能需要识别。比较不同方案时应核对原页码、空页和实际发送范围，另行检查识别准确率。
-3. **费用由供应商管理。** [项目 PDF 说明](./pdf.md)明确不设应用内月上限，[当前云端配置](../../../app/ai/knowledge/import/server/cloud.ts)按密钥启用。批量导入前核对供应商余额、自动充值和账单告警。[提交流程](../../../app/ai/knowledge/import/server/cloud.ts)通过[任务记录](../../../app/ai/knowledge/server/documents.ts)避免在提交结果不明时自动重传，接入其他服务时也应保留这一点。
+3. **费用由供应商管理。** [当前云端配置](../../../app/api/knowledge/uploads/cloud.ts)按密钥启用，额度来源与重试方式见 [PDF 说明](./pdf.md)。批量导入前核对供应商余额、自动充值和账单告警。[提交流程](../../../app/api/knowledge/uploads/recognize.ts)通过[任务记录](../../../app/api/knowledge/documents.ts)避免在提交结果不明时自动重传，接入其他服务时也应保留这一点。
 
 ## 实际要花多少钱
 

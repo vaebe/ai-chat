@@ -1,6 +1,8 @@
 # 聊天与知识库重构复审
 
-**上轮两位审查者都给出「有条件通过」。** [Spec](./spec.md) 和[实施清单](../../docs/ai-architecture-simplification.md)已按复核结果修订。一套聊天、知识库可选一个、联网独立、模型自主调用工具，这些决定一致。最大的收益是以后改回答逻辑只改一处。能否做到，取决于旧分支是否真的删干净。
+**这是实施前的方案复审。** 两位审查者当时均给出「有条件通过」。[规格](./spec.md)和[清单](../../docs/ai-architecture-simplification.md)已按复审意见修订。下文的旧源码路径与行号对应 `5b4fba7`。
+
+现行代码见[聊天入口](../../app/api/chat/route.ts)、[生成回复](../../app/api/chat/chat.ts)、[查库工具](../../app/api/chat/tools/knowledge.ts)和[检索排序](../../app/api/knowledge/search/retrieval.ts)。
 
 ## 从用户角度看，选库会发生什么
 
@@ -15,16 +17,16 @@
 
 ## 根据最新确认修正的两处规则
 
-1. **选库前后都能发长消息和附件。** 纯附件、带附件提问和超过 1800 字的消息都按普通聊天规则处理。附件不会自动入库。除了[输入框和失败草稿](../../app/ai/components/message-composer.tsx#L97)，还要修正[发送准备](../../app/ai/context/chat-state.ts#L44)、[签名和续签](../../app/ai/server/attachments.ts#L28)、[消息校验](../../app/api/chat/request.ts#L25)。检索词长度不限制聊天消息。
+1. **选库前后都能发长消息和附件。** 纯附件、带附件提问和超过 1800 字的消息都按普通聊天规则处理。附件不会自动入库。除了输入框和失败草稿（`app/ai/components/message-composer.tsx:97`），还要修正发送准备（`app/ai/context/chat-state.ts:44`）、签名和续签（`app/ai/server/attachments.ts:28`）、消息校验（`app/api/chat/request.ts:25`）。检索词长度不限制聊天消息。
 2. **选库改变检索范围，聊天继续。** 比如先发合同，选 A 库对照手册，切到 B 库说「把刚才的结论改短」，取消后再问合同。AI 都能接着之前的问题、回答正文和附件聊。新检索只能查当前库，取消后不查。旧回答里已经写出的内容仍可讨论，旧库工具返回的原文和来源编号不会重新带入。
 
-最容易漏掉的是[前文筛选](../../app/ai/server/history.ts#L25)和[保存时的版本复核](../../app/ai/server/turns.ts#L139)。前者不能因选库变更而丢掉问答，后者不能拿 B 库去验证 A 库的历史资料。具体调整见[前文处理](../../docs/ai-architecture-simplification.md#history)。
+最容易漏掉的是前文筛选（`app/ai/server/history.ts:25`）和保存时的版本复核（`app/ai/server/turns.ts:139`）。前者不能因选库变更而丢掉问答，后者不能拿 B 库去验证 A 库的历史资料。具体调整见[前文处理](../../docs/ai-architecture-simplification.md#history)。
 
 ## 从读代码的角度看，怎样判断改得值
 
 | 下次要改什么 | 重构后应该能直接找到的地方 |
 | --- | --- |
-| 所有回答的停止和保存 | 从聊天路由顺着读到开始、准备前文、回答、保存。无需在[两个回答入口](../../app/api/chat/route.ts#L107)之间对照 |
+| 所有回答的停止和保存 | 从聊天路由顺着读到开始、准备前文、回答、保存。无需在两个回答入口（`app/api/chat/route.ts:107`）之间对照 |
 | AI 应该什么时候查、怎么写查询词 | 看聊天工具里的 `knowledgeTool`。可用工具由开关决定，检索层不再猜上文 |
 | 哪段原文排在前面 | 看知识库的 `rankPassages`。手动检索与聊天共用这一套排序 |
 
@@ -34,11 +36,11 @@
 
 | 原方案容易做错的地方 | 核对依据与修订 |
 | --- | --- |
-| 正常回答没引用就被标为未核实，追问接不上 | [旧回答判定](../../app/api/chat/knowledge.ts#L183)与[前文过滤](../../app/ai/server/history.ts#L99)会相互影响。完成状态与引用分开判断，区分没查和查过无命中 |
-| 只改页面里的引用，刷新后编号失效 | [收集回复与页面输出](../../app/api/chat/ordinary.ts#L81)共用转换后的正文。移除[从工具结果再列一份网页](../../app/ai/%5Bid%5D/components/message-list.tsx#L236)的逻辑 |
-| 把换库误判成文档失效 | [服务端](../../app/ai/server/history.ts#L78)保留原轮次的资料版本。切换选库仍能续聊，文档实际换版或删除时才按原规则排除失效问答。内部清单不发给浏览器 |
-| 把复杂逻辑搬到新目录 | 前文只配对一次，去掉[单一实现的包装](../../app/ai/server/history.ts#L12)。把[旧检索测试](../../tests/rag/retrieval.test.mjs#L116)迁到实际排序函数，删除测试专用入口 |
-| 重发、提前停止或刷新又启动生成 | 保留[生成前的状态判断](../../app/ai/server/turns.ts#L76)。刷新沿用[查状态再加载](../../app/ai/context/chat-state.ts#L120)，维持原截止时间 |
-| 换成 HTTP 后仍等旧结构返回错误 | [请求失败会抛异常](../../lib/request.ts#L52)。停止和等待直接读 HTTP 状态，检查每个操作的全部调用方 |
+| 正常回答没引用就被标为未核实，追问接不上 | 旧回答判定（`app/api/chat/knowledge.ts:183`）与前文过滤（`app/ai/server/history.ts:99`）会相互影响。完成状态与引用分开判断，区分没查和查过无命中 |
+| 只改页面里的引用，刷新后编号失效 | 收集回复与页面输出（`app/api/chat/ordinary.ts:81`）共用转换后的正文。移除从工具结果再列一份网页（`app/ai/[id]/components/message-list.tsx:236`）的逻辑 |
+| 把换库误判成文档失效 | 服务端（`app/ai/server/history.ts:78`）保留原轮次的资料版本。切换选库仍能续聊，文档实际换版或删除时才按原规则排除失效问答。内部清单不发给浏览器 |
+| 把复杂逻辑搬到新目录 | 前文只配对一次，去掉单一实现的包装（`app/ai/server/history.ts:12`）。把旧检索测试（`tests/rag/retrieval.test.mjs:116`）迁到实际排序函数，删除测试专用入口 |
+| 重发、提前停止或刷新又启动生成 | 保留生成前的状态判断（`app/ai/server/turns.ts:76`）。刷新沿用查状态再加载（`app/ai/context/chat-state.ts:120`），维持原截止时间 |
+| 换成 HTTP 后仍等旧结构返回错误 | 请求失败会抛异常（`lib/request.ts:52`）。停止和等待直接读 HTTP 状态，检查每个操作的全部调用方 |
 
-上轮对照讨论、流程图、正式文档、源码基线 `5b4fba7`、调用方和现有测试做静态复核。本次按用户最新确认同步修订三份文档，未实施重构或切换数据。[九组真实桌面浏览器验收](../../docs/ai-architecture-simplification.md#acceptance)留到开发完成后执行，未实际观察到的模型路径单独标为未验证。
+复审只核对当时的方案、源码、调用方和测试。[九组场景](../../docs/ai-architecture-simplification.md#acceptance)保留原验收标准。实际切换及验证情况分别见[共享库切换记录](./cutover.md)和[验收记录](./acceptance.md)，未观察到的模型路径单列为未验证。
