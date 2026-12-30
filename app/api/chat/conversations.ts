@@ -35,3 +35,20 @@ export async function readConversation(userId: string, id: string) {
   const scope = await readScope(sql, userId, id)
   return { conversation, scope }
 }
+
+export async function removeConversation(userId: string, id: string) {
+  return transaction(async (q) => {
+    const rows = await q(
+      'UPDATE ai_conversation SET "deletedAt"=now(),"updatedAt"=now() WHERE id=$1 AND "userId"=$2 AND "deletedAt" IS NULL RETURNING id',
+      [id, userId]
+    )
+    if (!rows.length) throw new HttpError(404, '对话不存在或已删除')
+    await q(
+      'UPDATE ai_message SET "deletedAt"=now() WHERE "conversationId"=$1 AND "userId"=$2 AND "deletedAt" IS NULL',
+      [id, userId]
+    )
+    await q('DELETE FROM conversation_summary WHERE "conversationId"=$1 AND "userId"=$2', [id, userId])
+    // 选库关联随范围级联删除，知识库和文档保留。
+    await q('DELETE FROM conversation_scope WHERE "conversationId"=$1 AND "userId"=$2', [id, userId])
+  })
+}

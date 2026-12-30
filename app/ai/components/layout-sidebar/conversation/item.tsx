@@ -1,10 +1,10 @@
-import type { AiConversation } from '@/app/ai/conversation'
+import type { ConversationListItem } from '@/app/ai/conversation'
 import { cn } from '@/lib/utils'
 import { useOperations } from './use-operations'
 import { ConversationOperations } from './operations'
 
 interface ConversationItemProps {
-  item: AiConversation
+  item: ConversationListItem
   isActive: boolean
 }
 

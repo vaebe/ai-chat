@@ -1,6 +1,6 @@
 import { useRef, useState } from 'react'
 import { Ellipsis, PenLine, Trash2 } from 'lucide-react'
-import type { AiConversation } from '@/app/ai/conversation'
+import type { ConversationListItem } from '@/app/ai/conversation'
 import { useOperations } from './use-operations'
 import {
   DropdownMenu,
@@ -22,7 +22,7 @@ import { Input } from '@/components/ui/input'
 import { cn } from '@/lib/utils'
 
 interface ConversationOperationsProps {
-  conversation: AiConversation
+  conversation: ConversationListItem
   className?: string
 }
 

@@ -1,26 +1,27 @@
 import { create } from 'zustand'
-import type { AiConversation, ChatDraft } from '@/app/ai/conversation'
+import { getAiConversationList } from '@/app/ai/api'
+import type { AiConversation, ChatDraft, ConversationListItem } from '@/app/ai/conversation'
 import type { KnowledgeScope } from '@/app/ai/knowledge/types'
 
 type PendingMessage = { message: ChatDraft; scope: AiConversation & KnowledgeScope }
 
 interface ConversationState {
   accountId?: string
-  conversationList: AiConversation[]
+  conversationList: ConversationListItem[]
   conversationListStatus: 'idle' | 'loading' | 'success' | 'error'
   hasMoreConversations: boolean
-  currentConversation: AiConversation | null
+  currentConversation: ConversationListItem | null
   pendingFirstMessages: Map<string, PendingMessage>
   failedDrafts: Record<string, { turnId: string; draft: ChatDraft }[]>
 }
 
 interface ConversationActions {
-  setCurrentConversation: (conversation: AiConversation) => void
+  setCurrentConversation: (conversation: ConversationListItem) => void
   renameConversation: (id: string, name: string, expectedName?: string) => void
   removeConversation: (id: string) => void
   startConversation: (conversation: AiConversation & KnowledgeScope, message: ChatDraft) => void
   takeFirstMessage: (conversationId: string) => PendingMessage | undefined
-  fetchConversationList: (loadMore?: boolean) => Promise<void>
+  fetchConversationList: () => Promise<void>
   keepFailedDraft: (accountId: string, id: string, turnId: string, draft: ChatDraft) => void
   dismissFailedDraft: (id: string, turnId: string) => void
   resetConversationState: (accountId?: string) => void
@@ -41,7 +42,7 @@ export const useConversationStore = create<ConversationState & ConversationActio
   setCurrentConversation: (currentConversation) => set({ currentConversation }),
 
   renameConversation: (id, name, expectedName) => {
-    const rename = (item: AiConversation) => {
+    const rename = (item: ConversationListItem) => {
       if (item.id !== id || (expectedName !== undefined && item.name !== expectedName)) return item
       return { ...item, name }
     }
@@ -84,7 +85,7 @@ export const useConversationStore = create<ConversationState & ConversationActio
 
   startConversation: (conversation, message) =>
     set((state) => ({
-      conversationList: [conversation, ...state.conversationList],
+      conversationList: [conversation, ...state.conversationList.filter((item) => item.id !== conversation.id)],
       pendingFirstMessages: new Map(state.pendingFirstMessages).set(conversation.id, { message, scope: conversation })
     })),
 
@@ -99,29 +100,21 @@ export const useConversationStore = create<ConversationState & ConversationActio
     return pending
   },
 
-  fetchConversationList: async (loadMore = false) => {
+  fetchConversationList: async () => {
     const { conversationList, conversationListStatus, hasMoreConversations, accountId } = get()
-    if (conversationListStatus === 'loading' || (loadMore && !hasMoreConversations)) return
+    if (conversationListStatus === 'loading' || (conversationListStatus === 'success' && !hasMoreConversations)) return
 
-    // 新建或删除对话会改变已加载的条数，按当前位置继续取，避免跨页漏项。
-    const offset = loadMore ? conversationList.length : 0
-    set({ conversationListStatus: 'loading', hasMoreConversations: loadMore })
+    set({ conversationListStatus: 'loading' })
 
     try {
-      const { getAiConversationList } = await import('@/app/ai/actions')
-      const res = await getAiConversationList({ offset })
+      const { data } = await getAiConversationList(conversationList.length)
       if (get().accountId !== accountId) return
-      if (res.code !== 0 || !res.data) {
-        set({ conversationListStatus: 'error' })
-        return
-      }
-      const { list, total } = res.data
+      // 首屏请求返回前也可能已新建会话，保留当前列表并按 ID 去重。
       set((state) => {
-        const previous = loadMore ? state.conversationList : []
-        const ids = new Set(previous.map((item) => item.id))
+        const ids = new Set(state.conversationList.map((item) => item.id))
         return {
-          conversationList: [...previous, ...list.filter((item) => !ids.has(item.id))],
-          hasMoreConversations: offset + list.length < total,
+          conversationList: [...state.conversationList, ...data.list.filter((item) => !ids.has(item.id))],
+          hasMoreConversations: data.hasMore,
           conversationListStatus: 'success'
         }
       })
