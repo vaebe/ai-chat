@@ -9,8 +9,6 @@ export const turnKey = z.object({ id, turnId: id })
 export const ChatRequestSchema = z.object({
   id,
   message: z.object({ id, role: z.literal('user'), parts: chatParts }),
-  timestamp: z.number().int().positive(),
-  date: z.string().regex(/^\d{4}-\d\d-\d\d \d\d:\d\d:\d\d$/),
   model: z.string().trim().min(1).max(256),
   reasoningEffort: reasoningEffortSchema.optional(),
   userTools: z.object({ enableWebSearch: z.boolean().optional() }).optional(),

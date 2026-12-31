@@ -1,5 +1,4 @@
 import { DefaultChatTransport, type ChatTransport, type UIMessage } from 'ai'
-import dayjs from 'dayjs'
 import { requestAttachmentTickets } from '../api'
 import { getFileHash, uploadFile } from '@/lib/browser-upload'
 import { draftFile, attachmentReference, maxAttachments } from '@/app/ai/message-parts'
@@ -67,13 +66,10 @@ export function createChatTransport(onUploading: (active: boolean) => void): Cha
     fetch: request,
     prepareSendMessagesRequest({ messages, id, body }) {
       const last = messages.at(-1)!
-      const day = dayjs()
       return {
         body: {
           message: { id: last.id, role: last.role, parts: last.parts },
           id,
-          timestamp: day.unix(),
-          date: day.format('YYYY-MM-DD HH:mm:ss'),
           model: body?.model,
           reasoningEffort: body?.reasoningEffort,
           scopeRevision: body?.scopeRevision,

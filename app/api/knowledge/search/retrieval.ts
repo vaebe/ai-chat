@@ -1,6 +1,7 @@
 import { z } from 'zod'
 import { estimateTokens } from '@/app/api/_shared/token-budget'
 import { tokenize } from './profile.ts'
+import { stopWords } from './stop-words.ts'
 import type {
   KnowledgeCitation,
   RetrievalItem,
@@ -29,6 +30,7 @@ type SearchStatus = 'empty' | 'indexing' | 'paused' | 'failed' | 'ready'
 export type SearchDocument = { id: string; name: string; versionId: string; totalChunks: number }
 export type SearchResult = {
   status: SearchStatus
+  totalDocuments?: number
   reason?: RetrievalReason
   selected: Evidence[]
   report: RetrievalReport
@@ -214,12 +216,6 @@ function comparisonTargets(query: string, documents: SearchDocument[]) {
   return { targets }
 }
 
-const stopWords = new Set(
-  '的 和 与 在 了 是 吗 呢 怎么 办 如何 这个 这些 它 能 可以 什么 有 那 一 几 请问 几个 多少 多少个 一次 条 几条 分别 对比 比较 区别 不同 各自 差异'.split(
-    ' '
-  )
-)
-
 function keywords(query: string, targets?: SearchDocument[]) {
   // 比较对象的文件名只用于限定文档，不能单独作为关键词命中依据。
   let text = normalize(query)
@@ -258,6 +254,7 @@ export function buildSearchReport(
     scope.every((doc) => selected.filter((item) => item.versionId === doc.versionId).length === doc.totalChunks)
   return {
     status: 'ready',
+    totalDocuments: documents.length,
     reason: selected.length ? undefined : ranked.excludedByBudget ? 'context_budget' : 'no_match',
     report: { items, estimatedTokens, elapsedMs },
     preview,

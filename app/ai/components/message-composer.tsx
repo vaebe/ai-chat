@@ -36,6 +36,7 @@ interface MessageComposerProps extends ScopeControl {
   onSubmit: (message: ChatDraft) => Promise<void>
   status: ChatStatus
   onStop?: () => void
+  savingScope?: boolean
   compact?: boolean
   className?: string
 }
@@ -146,6 +147,7 @@ export function MessageComposer({
   status,
   onStop,
   disabled,
+  savingScope = false,
   compact,
   className
 }: MessageComposerProps) {
@@ -157,7 +159,8 @@ export function MessageComposer({
   const setWebSearchEnabled = useInputStore((state) => state.setWebSearchEnabled)
 
   const active = status === 'submitted' || status === 'streaming'
-  const locked = disabled || active
+  const attachmentsDisabled = disabled || active
+  const locked = attachmentsDisabled || savingScope
   const blocked = locked || scope.needsReselection
   async function submit(message: PromptInputMessage) {
     if (blocked) throw new Error('当前无法发送')
@@ -173,7 +176,7 @@ export function MessageComposer({
     <PromptInput
       onSubmit={submit}
       submitDisabled={blocked}
-      attachmentsDisabled={locked}
+      attachmentsDisabled={attachmentsDisabled}
       accept={attachmentAccept}
       maxFiles={maxAttachments}
       prepareFile={prepareChatFile}
@@ -201,7 +204,7 @@ export function MessageComposer({
       <PromptInputFooter className="flex-wrap">
         <PromptInputTools className="shrink-0 gap-1">
           <PromptInputActionMenu>
-            <PromptInputActionMenuTrigger aria-label="添加附件" className="size-9" disabled={locked} />
+            <PromptInputActionMenuTrigger aria-label="添加附件" className="size-9" disabled={attachmentsDisabled} />
             <PromptInputActionMenuContent className="w-max max-w-sm">
               <PromptInputActionAddAttachments label="添加文件" />
               <p className="mt-1 border-t px-2 pt-2 pb-1 text-xs leading-5 whitespace-pre-line text-muted-foreground">

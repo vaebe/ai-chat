@@ -1,5 +1,5 @@
 import { useCallback } from 'react'
-import { BookOpenText, ChevronDown, Globe } from 'lucide-react'
+import { BookOpenText, Globe } from 'lucide-react'
 import type { KnowledgeCitation } from '@/app/ai/knowledge/types'
 import { readExcerpt } from '@/app/ai/knowledge/api'
 import { documentLocation, excerptUnavailable } from '@/app/ai/knowledge/excerpts'
@@ -16,11 +16,10 @@ export function KnowledgeSources({
   open: (source: KnowledgeCitation) => void
 }) {
   return (
-    <Sources className="mt-3 mb-1">
+    <Sources>
       <SourcesTrigger count={items.length}>
-        <BookOpenText className="size-4" />
-        参考资料 · {items.length}
-        <ChevronDown className="size-4 transition-transform group-data-panel-open:rotate-180" />
+        <BookOpenText className="size-4.5" />
+        参考资料
       </SourcesTrigger>
       <SourcesContent>
         {items.map((source) => (
@@ -43,11 +42,10 @@ export function KnowledgeSources({
 
 export function WebSources({ items }: { items: WebSource[] }) {
   return (
-    <Sources className="mt-3 mb-1">
+    <Sources>
       <SourcesTrigger count={items.length}>
-        <Globe className="size-4" />
-        网页来源 · {items.length}
-        <ChevronDown className="size-4 transition-transform group-data-panel-open:rotate-180" />
+        <Globe className="size-4.5" />
+        网页来源
       </SourcesTrigger>
       <SourcesContent>
         {items.map(({ order, url, title }) => (

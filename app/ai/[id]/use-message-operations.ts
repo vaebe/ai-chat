@@ -18,6 +18,7 @@ import {
   watchRecordedTurn,
   type KnowledgeStage,
   isScopeConflict,
+  prepareScopeUpdate,
   prepareTurn,
   replayMessages,
   interruptedTurn,
@@ -55,7 +56,8 @@ export function useMessageOperations(id: string) {
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState<Error>()
   const [unavailable, setUnavailable] = useState(false)
-  const [saving, setSaving] = useState(false)
+  const [pendingScope, setPendingScope] = useState<KnowledgeScope>()
+  const saving = !!pendingScope
   const [cancelling, setCancelling] = useState(false)
   const [requests] = useState(latestRequest)
   const activeTurn = useRef<string | null>(null)
@@ -170,13 +172,15 @@ export function useMessageOperations(id: string) {
 
   async function changeScope(next: KnowledgeScope) {
     if (!scope || loading || saving || recovering || activeTurn.current) return
+    const update = prepareScopeUpdate(scope, next.baseId)
+    if (!update) {
+      if (scope.baseName !== next.baseName) setScope(next)
+      return
+    }
     const current = requests.start()
-    setSaving(true)
+    setPendingScope(next)
     try {
-      const { data } = await updateConversationKnowledge(id, {
-        baseId: next.baseId,
-        expectedRevision: scope.scopeRevision
-      })
+      const { data } = await updateConversationKnowledge(id, update)
       if (current()) setScope(data)
     } catch (error) {
       if (!current()) return
@@ -188,7 +192,7 @@ export function useMessageOperations(id: string) {
       toast.error(error instanceof Error ? error.message : '选库失败，请重试')
       if (error instanceof ApiError && error.statusCode === 404) await reload()
     } finally {
-      setSaving(false)
+      setPendingScope(undefined)
     }
   }
 
@@ -231,7 +235,7 @@ export function useMessageOperations(id: string) {
     messages,
     status: recovering ? ('submitted' as const) : status,
     stage,
-    scope,
+    scope: pendingScope ?? scope,
     loading,
     error,
     unavailable,

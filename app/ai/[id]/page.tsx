@@ -45,7 +45,8 @@ function ChatContent({ conversationId }: { conversationId: string }) {
           draftId={conversationId}
           status={status}
           scope={scope}
-          disabled={loading || saving || !!error || cancelling}
+          disabled={loading || !!error || cancelling}
+          savingScope={saving}
           onChangeScope={changeScope}
           onSubmit={submit}
           onStop={stop}

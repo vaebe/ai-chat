@@ -99,7 +99,7 @@ export async function chat({
       // 同一步发出多条查询时按顺序分配剩余容量和引用编号。
       toolCallConcurrency: 1,
       prepareStep({ messages, stepNumber }) {
-        const fitted = fitToolStep(messages, budget)
+        const fitted = fitToolStep(messages, budget, sources.countDocuments)
         const currentTurn = fitted.slice(fitted.findLastIndex((message) => message.role === 'user'))
         sources.recordStep(currentTurn)
         sources.remainingTokens = Math.max(0, budget - estimateMessageTokens(currentTurn) - 256)

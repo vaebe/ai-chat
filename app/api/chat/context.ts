@@ -91,7 +91,9 @@ export function summaryWithin(earlier: CompletedTurn[], summary: string, budget:
   }
 }
 
-function shortenOutputs(messages: ModelMessage[], limit: number): ModelMessage[] {
+type CountDocuments = (passages: { ref: string }[]) => number
+
+function shortenOutputs(messages: ModelMessage[], limit: number, countDocuments?: CountDocuments): ModelMessage[] {
   return messages.map((message) => {
     if (message.role !== 'tool') return message
     return {
@@ -111,6 +113,9 @@ function shortenOutputs(messages: ModelMessage[], limit: number): ModelMessage[]
           if (!Array.isArray(entries) || !entries.length) return part
           result.truncated = true
           while (entries.length && JSON.stringify(result).length > limit) entries.pop()
+          if (part.toolName === 'search_knowledge' && result.matchedDocuments !== undefined) {
+            result.matchedDocuments = entries.length ? countDocuments?.(entries) : 0
+          }
           return { ...part, output: { type: 'text' as const, value: JSON.stringify(result) } }
         }
         const prefix = value.slice(0, limit).replace(/[\uD800-\uDBFF]$/, '')
@@ -121,7 +126,7 @@ function shortenOutputs(messages: ModelMessage[], limit: number): ModelMessage[]
 }
 
 // 优先整轮移除旧问答。本轮的多份结果共用剩余空间，调用和结果始终配对。
-export function fitToolStep(messages: ModelMessage[], budget: number) {
+export function fitToolStep(messages: ModelMessage[], budget: number, countDocuments?: CountDocuments) {
   let kept = messages
   for (;;) {
     if (estimateMessageTokens(kept) <= budget) return kept
@@ -130,13 +135,13 @@ export function fitToolStep(messages: ModelMessage[], budget: number) {
     kept = kept.slice(next)
   }
   // 中英文和 JSON 转义的开销不同，按整轮估算结果寻找能保留的最大截取长度。
-  let best = shortenOutputs(kept, 0)
+  let best = shortenOutputs(kept, 0, countDocuments)
   if (estimateMessageTokens(best) > budget) throw new HttpError(400, '本轮内容超出模型上下文，请减少附件或缩小提问范围')
   let low = 1
   let high = budget * 3
   while (low <= high) {
     const limit = Math.floor((low + high) / 2)
-    const next = shortenOutputs(kept, limit)
+    const next = shortenOutputs(kept, limit, countDocuments)
     if (estimateMessageTokens(next) <= budget) {
       best = next
       low = limit + 1

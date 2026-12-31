@@ -32,6 +32,12 @@ export function chooseBase(scope: KnowledgeScope, base: { id: string; name: stri
   }
 }
 
+export function prepareScopeUpdate(scope: KnowledgeScope, baseId: string | null) {
+  // 原库已删除时，即使两边都是 null，也要明确提交清空选择。
+  if (!scope.needsReselection && scope.baseId === baseId) return null
+  return { baseId, expectedRevision: scope.scopeRevision }
+}
+
 // 只提交版本和本轮设置，选库以服务端保存的记录为准。
 export function prepareTurn(draft: ChatDraft, scope: KnowledgeScope) {
   if (scope.needsReselection) throw new Error('所选知识库已删除，请重新选择')

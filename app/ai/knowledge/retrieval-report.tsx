@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
-import { ChevronRight, ListFilter, Search } from 'lucide-react'
+import { ChartColumn, ChevronRight, Search } from 'lucide-react'
 import { readExcerpt, testRetrieval, type RetrievalTestResult } from './api'
 import type { KnowledgeCitation, RetrievalPreview, RetrievalReport, UsageDetails } from '@/app/ai/knowledge/types'
 import { Button } from '@/components/ui/button'
@@ -177,7 +177,7 @@ export function TurnReport({
         className="h-8 gap-1.5 text-xs font-normal text-muted-foreground"
         onClick={() => setOpen(true)}
       >
-        <ListFilter />
+        <ChartColumn className="size-4" />
         本轮详情
       </Button>
       <Dialog open={open} onOpenChange={setOpen}>

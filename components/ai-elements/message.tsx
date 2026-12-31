@@ -257,7 +257,8 @@ export const MessageResponse = memo(
       {...props}
     />
   ),
-  (prevProps, nextProps) => prevProps.children === nextProps.children
+  (prevProps, nextProps) =>
+    prevProps.children === nextProps.children && prevProps.parseIncompleteMarkdown === nextProps.parseIncompleteMarkdown
 )
 
 MessageResponse.displayName = 'MessageResponse'

@@ -3,6 +3,7 @@
 import { CopyIcon } from 'lucide-react'
 import { useState } from 'react'
 import { defaultComponents } from 'streamdown'
+import { cn } from '@/lib/utils'
 import { answerText } from '@/app/ai/message-parts'
 import type { KnowledgeCitation } from '@/app/ai/knowledge/types'
 import { linkCitations, webSourcesForTurn } from '@/app/ai/knowledge/citation-text'
@@ -123,6 +124,7 @@ const IMessage = ({ message, isDone, isLastMessage, messageIndex }: IMessageProp
   const answered = saved && info.answerStatus === 'answered'
   const citations = answered ? (info.citations ?? []) : []
   const web = answered ? webSourcesForTurn(info.webSources) : []
+  const hasSources = citations.length > 0 || web.length > 0
   const scopedAnswer = !!info?.baseId
   const files = message.parts.filter(isFileUIPart)
   const text = answerText(message.parts)
@@ -145,6 +147,7 @@ const IMessage = ({ message, isDone, isLastMessage, messageIndex }: IMessageProp
           <MessageContent>
             <MessageResponse
               key={`${message.id}-${messageIndex}`}
+              parseIncompleteMarkdown={!completed}
               components={
                 scopedAnswer || citations.length || web.length
                   ? {
@@ -194,11 +197,21 @@ const IMessage = ({ message, isDone, isLastMessage, messageIndex }: IMessageProp
       {completed && info?.answerStatus === 'failed' && (
         <p className="mt-2 text-sm text-destructive">回答未完成，请重试</p>
       )}
-      {citations.length > 0 && <KnowledgeSources items={citations} open={setSource} />}
-      {web.length > 0 && <WebSources items={web} />}
+      {hasSources && (
+        <div className="mt-4 space-y-2">
+          {citations.length > 0 && <KnowledgeSources items={citations} open={setSource} />}
+          {web.length > 0 && <WebSources items={web} />}
+        </div>
+      )}
       {source && <CitationPreview messageId={message.id} source={source} close={() => setSource(undefined)} />}
       {(showCopyAction || showReport) && (
-        <Actions className={message.role === 'user' ? 'mt-1 justify-end' : 'mt-1'}>
+        <Actions
+          className={cn(
+            'mt-1',
+            message.role === 'user' && 'justify-end',
+            hasSources && 'mt-2 -ml-1.5 gap-1.5 [&>button]:text-[13px]'
+          )}
+        >
           {showCopyAction && (
             <Action className="h-8 w-auto gap-1.5 text-xs font-normal" onClick={() => handleCopy(text)}>
               <CopyIcon className="size-4" />

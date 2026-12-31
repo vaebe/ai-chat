@@ -46,12 +46,41 @@ test('中文和技术标识符分词', () => {
   for (const term of ['搜索', 'e-204', 'api.search', 'v1.2.3']) assert.ok(terms.includes(term))
 })
 
-test('比较同库两份文档时，向量使用完整查询，关键词排除文件名', () => {
-  const query = '对比《员工手册》和《新版员工手册.pdf》的年假'
-  const search = prepareSearch(query, documents)
+test('只过滤关键词里的口语和疑问词，保留完整查询和技术标识符', () => {
+  const query = '请问 Java 里有哪些命名规范？'
+  const search = prepareSearch(query, [])
   assert.equal(search.question, query)
-  assert.deepEqual(search.targetIds, ['d0', 'd1'])
-  assert.deepEqual(search.terms, ['年假'])
+  assert.deepEqual(search.terms, ['java', '命名', '规范'])
+  assert.deepEqual(prepareSearch('请帮我看看 Ｅ-２０４ 怎么办？', []).terms, ['e-204'])
+  assert.deepEqual(prepareSearch('这个知识库里都有什么？', []).terms, tokenize('知识库'))
+})
+
+test('否定和限制条件保留在查询关键词中', () => {
+  for (const word of ['不得', '不能', '禁止', '必须']) {
+    assert.ok(prepareSearch(`哪些 SQL 操作${word}使用？`, []).terms.includes(word))
+  }
+  assert.notDeepEqual(prepareSearch('可以使用索引吗？', []).terms, prepareSearch('不可以使用索引吗？', []).terms)
+})
+
+test('保留技术术语中的比较、对比、一次和差异', () => {
+  for (const topic of ['比较运算符', '对比度', '一次性密码', '差异备份']) {
+    assert.deepEqual(prepareSearch(`什么是${topic}？`, []).terms, tokenize(topic))
+  }
+  const query = '对比《员工手册》和《新版员工手册》的比较运算符'
+  assert.deepEqual(prepareSearch(query, documents).terms, ['对比', ...tokenize('比较运算符')])
+})
+
+test('比较同库两份文档时，向量使用完整查询，关键词排除文件名并保留比较用语', () => {
+  for (const [query, terms] of [
+    ['对比《员工手册》和《新版员工手册.pdf》的年假', ['对比', '年假']],
+    ['比较“员工手册”和“新版员工手册”的年假', ['比较', '年假']],
+    ['《员工手册》和《新版员工手册》的年假有什么区别？', ['年假', '区别']]
+  ]) {
+    const search = prepareSearch(query, documents)
+    assert.equal(search.question, query)
+    assert.deepEqual(search.targetIds, ['d0', 'd1'])
+    assert.deepEqual(search.terms, terms)
+  }
 })
 
 test('资料未就绪或需要明确比较对象时，报告保留原因和已用时间', () => {

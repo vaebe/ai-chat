@@ -1,6 +1,7 @@
 import './paths.mjs'
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
+import { asSchema } from 'ai'
 
 const { getChatTools } = await import('@/app/api/chat/tools')
 const { chatPrompt } = await import('@/app/api/chat/prompts')
@@ -8,7 +9,9 @@ const { createTurnSources } = await import('@/app/api/chat/tools/sources')
 const { estimateMessageTokens, fitToolStep } = await import('@/app/api/chat/context')
 const { emptyScope } = await import('@/app/ai/knowledge/types')
 
-test('选库与联网独立，四种组合的提示只列出实际可用工具，GitHub 始终可用', () => {
+test('聊天提示的固定前缀不随选库和联网变化，末尾只列出实际可用的工具名', async () => {
+  const common = chatPrompt({})
+  assert.doesNotMatch(common, /当前时间|时间戳|知识库|查库|不要输出外部图片或链接|引用[^。]*编号/)
   for (const [baseId, web, expected] of [
     [null, false, []],
     [null, true, ['web_search', 'web_fetch']],
@@ -20,16 +23,17 @@ test('选库与联网独立，四种组合的提示只列出实际可用工具�
     const names = Object.keys(tools)
     assert.ok(names.includes('github_get_commit'))
     assert.deepEqual(names.filter((name) => !name.startsWith('github_')).sort(), expected.sort())
-    const prompt = chatPrompt('2026-12-28 00:00:00', 1798416000000, tools)
-    assert.deepEqual(prompt.match(/(?:github|web|search)_\w+/g), names)
-    assert.equal(prompt.includes('不要输出外部图片或链接'), !!baseId)
-    assert.doesNotMatch(prompt, /引用[^。]*编号/)
+    const prompt = chatPrompt(tools)
+    assert.equal(prompt, `${common}\n可用工具有 ${names.sort().join('、')}。`)
+    assert.equal(chatPrompt(Object.fromEntries(Object.entries(tools).reverse())), prompt)
     if (baseId) {
-      const { description } = tools.search_knowledge
-      assert.match(description, /\[K\d+\]/)
-      assert.match(description, /rate_limited.*prior_rate_limit.*停止.*查库/)
-      assert.match(description, /问题向量化.*HTTP 429.*检索未完成/)
-      assert.match(description, /无法确认/)
+      const search = tools.search_knowledge
+      assert.equal(search.inputSchema.safeParse({}).success, false)
+      assert.equal(search.inputSchema.safeParse({ query: '主题', baseId: 'other' }).success, false)
+      assert.deepEqual(search.inputSchema.parse({ query: ' 主题 ' }), { query: '主题' })
+      assert.match(search.description, /\[K\d+\]/)
+      const schema = await asSchema(search.inputSchema).jsonSchema
+      assert.match(schema.properties.query.description, /上下文.*术语.*编号/)
     }
     if (web) {
       assert.match(tools.web_search.description, /\[W\d+\]/)
@@ -39,6 +43,35 @@ test('选库与联网独立，四种组合的提示只列出实际可用工具�
 })
 
 const { emptySearch } = await import('@/app/api/knowledge/search/retrieval')
+
+test('模型收到全库可检索文档数，按本次片段的文档 ID 去重，不向页面或模型暴露内部 ID', async () => {
+  const { buildSearchReport, rankPassages } = await import('@/app/api/knowledge/search/retrieval')
+  const documents = ['A', 'B', 'C'].map((id) => ({ id, versionId: 'v' + id, name: '同名.pdf', totalChunks: 3 }))
+  const hits = [documents[0], documents[0], documents[1]].map((doc, i) => ({
+    documentId: doc.id,
+    versionId: doc.versionId,
+    name: doc.name,
+    chunkId: 'chunk' + i,
+    headingPath: '',
+    text: '资料' + i,
+    vectorRank: i + 1,
+    vector: [Number(i === 0), Number(i === 1), Number(i === 2)],
+    score: 0.9 - i * 0.1,
+    keywordScore: 0
+  }))
+  const sources = createTurnSources()
+  const search = (toolCallId, rows, targets) => {
+    const result = buildSearchReport(rankPassages(rows, { targetIds: targets }), documents, targets, 5)
+    const output = sources.addKnowledge(toolCallId, result)
+    assert.deepEqual(output, { status: 'ready', count: rows.length })
+    const { value } = sources.toModelOutput({ toolCallId, output })
+    assert.doesNotMatch(value, /documentId|versionId|chunkId/)
+    const { totalDocuments, matchedDocuments } = JSON.parse(value)
+    return { totalDocuments, matchedDocuments }
+  }
+  assert.deepEqual(search('both', hits, ['A', 'B']), { totalDocuments: 3, matchedDocuments: 2 })
+  assert.deepEqual(search('one', hits.slice(0, 2)), { totalDocuments: 3, matchedDocuments: 1 })
+})
 
 test('裁剪后模型仍能区分问题向量化限流、后续跳过和普通失败，保留已交付的报告和引用', async () => {
   const { buildSearchReport, rankPassages } = await import('@/app/api/knowledge/search/retrieval')
@@ -124,8 +157,9 @@ test('同轮多次查库的原因各自保留，后续裁剪至空也不改变�
     score: 0.9,
     keywordScore: 0
   }
+  const documents = [{ id: 'd', name: '手册', versionId: 'v', totalChunks: 1 }]
   const add = (id, hits, budget) =>
-    sources.addKnowledge(id, buildSearchReport(rankPassages(hits, { budget }), [], undefined, 5))
+    sources.addKnowledge(id, buildSearchReport(rankPassages(hits, { budget }), documents, undefined, 5))
   const outputs = [add('a', [hit], 6000), add('b', [{ ...hit, score: 0.1 }], 0), add('c', [hit], 0)]
   assert.deepEqual(outputs, [
     { status: 'ready', count: 1 },
@@ -138,12 +172,12 @@ test('同轮多次查库的原因各自保留，后续裁剪至空也不改变�
     toolCallId,
     output: sources.toModelOutput({ toolCallId, output: outputs[i] })
   }))
-  const fitted = fitToolStep([{ role: 'tool', content }], 500)
+  const fitted = fitToolStep([{ role: 'tool', content }], 500, sources.countDocuments)
   const results = fitted[0].content.map(({ output }) => JSON.parse(output.value))
   assert.deepEqual(results, [
-    { status: 'ready', truncated: true, passages: [] },
-    { status: 'ready', reason: 'no_match', passages: [] },
-    { status: 'ready', reason: 'context_budget', passages: [] }
+    { status: 'ready', totalDocuments: 1, matchedDocuments: 0, truncated: true, passages: [] },
+    { status: 'ready', totalDocuments: 1, matchedDocuments: 0, reason: 'no_match', passages: [] },
+    { status: 'ready', totalDocuments: 1, matchedDocuments: 0, reason: 'context_budget', passages: [] }
   ])
   sources.recordStep(fitted)
   assert.deepEqual(sources.knowledge, [])
@@ -166,7 +200,8 @@ test('同一步查库和网页超出模型窗口时只交付完整条目，来�
     score: 0.9,
     keywordScore: 0
   }))
-  const kb = sources.addKnowledge('k', buildSearchReport(rankPassages(hits), [], undefined, 5))
+  const documents = hits.map(({ documentId, name, versionId }) => ({ id: documentId, name, versionId, totalChunks: 1 }))
+  const kb = sources.addKnowledge('k', buildSearchReport(rankPassages(hits), documents, undefined, 5))
   const pages = hits.map(({ name, text }) => ({ url: 'https://example.org/' + name, content: text }))
   const web = sources.addWeb('w', pages)
   const calls = [
@@ -185,10 +220,13 @@ test('同一步查库和网页超出模型窗口时只交付完整条目，来�
       }))
     }
   ]
-  const fitted = fitToolStep(messages, 1800)
+  const fitted = fitToolStep(messages, 1800, sources.countDocuments)
   assert.ok(estimateMessageTokens(fitted) <= 1800)
   const [knowledge, online] = fitted.at(-1).content.map((part) => JSON.parse(part.output.value))
   assert.equal(knowledge.status, 'ready')
+  assert.equal(knowledge.totalDocuments, 2)
+  assert.equal(knowledge.matchedDocuments, 1)
+  assert.equal(online.matchedDocuments, undefined)
   assert.deepEqual(
     knowledge.passages.map((item) => item.text),
     [hits[0].text]
@@ -216,7 +254,11 @@ test('比较对象不明确时提示澄清，只有实际查询后才显示检�
   const sources = createTurnSources()
   assert.equal(sources.retrieval, undefined)
   for (const status of ['empty', 'indexing', 'failed']) {
-    assert.deepEqual(sources.addKnowledge(status, emptySearch(status)), { status, count: 0 })
+    const output = sources.addKnowledge(status, emptySearch(status))
+    assert.deepEqual(output, { status, count: 0 })
+    const model = JSON.parse(sources.toModelOutput({ toolCallId: status, output }).value)
+    assert.equal(model.totalDocuments, status === 'empty' ? 0 : undefined)
+    assert.equal(model.matchedDocuments, status === 'empty' ? 0 : undefined)
     assert.equal(sources.retrieval, undefined)
   }
   const output = sources.addKnowledge('q1', emptySearch('ready', '请指明要比较的两份文件。', 8))
@@ -228,6 +270,7 @@ test('比较对象不明确时提示澄清，只有实际查询后才显示检�
   assert.equal(answer.clarification, '请指明要比较的两份文件。')
   assert.equal(answer.status, 'clarification')
   assert.equal(answer.reason, undefined)
+  assert.equal(answer.matchedDocuments, undefined)
   assert.deepEqual(answer.passages, [])
   assert.deepEqual(sources.addKnowledge('q2', emptySearch('ready', undefined, 12)), { status: 'ready', count: 0 })
   assert.deepEqual(sources.retrieval, { items: [], elapsedMs: 12, estimatedTokens: 0 })

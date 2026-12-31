@@ -16,8 +16,6 @@ const reply = { id: 'r', role: 'assistant', parts: [{ type: 'text', text: '答�
 const input = {
   id: 'chat',
   message: user,
-  timestamp: 1000,
-  date: '2026-12-27 20:00:00',
   model: 'test',
   scopeRevision: 1
 }
@@ -30,15 +28,17 @@ const completed = {
   documentVersionIds: ['v']
 }
 
+test('聊天请求不需要客户端时间，旧版传入的时间字段也不会保留', () => {
+  assert.deepEqual(ChatRequestSchema.parse(input), input)
+  assert.deepEqual(ChatRequestSchema.parse({ ...input, timestamp: 1000, date: '2026-12-27 20:00:00' }), input)
+})
+
 test('相同轮次只能登记一次，重复请求保留原状态，不能换内容、模型或选库版本', () => {
   const digest = fingerprint(input)
   assert.equal(repeatStatus(undefined, digest), undefined)
   for (const turnStatus of ['processing', 'completed', 'cancelled', 'failed']) {
     const previous = { turnStatus, requestDigest: digest }
-    assert.equal(
-      repeatStatus(previous, fingerprint({ ...input, timestamp: 1001, date: '2026-12-27 20:00:01' })),
-      turnStatus
-    )
+    assert.equal(repeatStatus(previous, fingerprint(input)), turnStatus)
     for (const changed of [
       { message: { ...user, parts: [] } },
       { model: 'other' },

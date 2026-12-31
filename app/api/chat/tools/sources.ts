@@ -15,8 +15,20 @@ export function createTurnSources() {
   const web = new Map<string, WebSource>()
   let webTokens = 0
   let retrieval: RetrievalReport | undefined
+
+  // 同名文档可能不同。只统计本次返回的引用，文档 ID 留在服务端。
+  function countDocuments(passages: { ref: string }[]) {
+    const refs = new Set(passages.map((passage) => passage.ref))
+    const ids = new Set<string>()
+    for (const { ref, documentId } of knowledge.values()) {
+      if (refs.has(ref)) ids.add(documentId)
+    }
+    return ids.size
+  }
+
   return {
     remainingTokens: 0,
+    countDocuments,
     get knowledge() {
       return [...knowledge.values()].filter((source) => delivered.has(source.ref))
     },
@@ -59,7 +71,17 @@ export function createTurnSources() {
         const { name, headingPath, page, paragraph } = source
         return { ref, name, headingPath, page, paragraph, text }
       })
-      const value = JSON.stringify({ status, reason, clarification, notice, passages })
+      const totalDocuments = status === 'empty' ? 0 : result.totalDocuments
+      const matchedDocuments = totalDocuments === undefined ? undefined : countDocuments(passages)
+      const value = JSON.stringify({
+        status,
+        reason,
+        clarification,
+        notice,
+        totalDocuments,
+        matchedDocuments,
+        passages
+      })
       outputs.set(toolCallId, { value, tokens: report.estimatedTokens })
       // 库不可用或比较对象不明确时尚未检索段落，不能把这次调用记为零命中。
       if (status !== 'ready') return { status, count: 0 }

@@ -85,7 +85,7 @@ export async function POST(request: Request) {
         const monitor = watchTurn(turn)
         try {
           const tools = getChatTools(turn, !!input.userTools?.enableWebSearch, monitor.sources, monitor.controller)
-          const instructions = chatPrompt(input.date, input.timestamp, tools)
+          const instructions = chatPrompt(tools)
           const overhead = { system: estimateTokens(instructions), tools: Object.keys(tools).length * 200 }
           const budget = inputLimit - overhead.system - overhead.tools
           const context = await prepareHistory(conversation.messages, turn, current, budget, monitor.controller.signal)

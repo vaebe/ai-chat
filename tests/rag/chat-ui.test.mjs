@@ -21,6 +21,7 @@ const {
   waitingTurn,
   shouldTitleAfterReload,
   chooseBase,
+  prepareScopeUpdate,
   interruptedTurn,
   restoreDraft,
   isScopeConflict,
@@ -103,10 +104,19 @@ test('换库替换原选择，取消或改选保留版本和独立的联网偏�
   }
 })
 
+test('重复确认原库或未选库时跳过保存，换库和取消仍提交当前版本', () => {
+  assert.equal(prepareScopeUpdate(selected, 'A'), null)
+  assert.equal(prepareScopeUpdate(ordinaryScope, null), null)
+  assert.deepEqual(prepareScopeUpdate(ordinaryScope, 'A'), { baseId: 'A', expectedRevision: 0 })
+  assert.deepEqual(prepareScopeUpdate(selected, 'B'), { baseId: 'B', expectedRevision: 3 })
+  assert.deepEqual(prepareScopeUpdate(selected, null), { baseId: null, expectedRevision: 3 })
+})
+
 test('删除选库后禁止继续发送，清空选库请求保留当前范围版本', () => {
   const missing = { ...ordinaryScope, scopeRevision: 4, needsReselection: true }
   assert.throws(() => prepareTurn(draft, missing), /已删除/)
   assert.deepEqual(chooseBase(missing, null), { ...ordinaryScope, scopeRevision: 4 })
+  assert.deepEqual(prepareScopeUpdate(missing, null), { baseId: null, expectedRevision: 4 })
 })
 
 test('选库前后都能只发文件、带图提问和发长文，原文和附件保持不变', () => {
